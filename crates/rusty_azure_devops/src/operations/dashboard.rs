@@ -104,16 +104,9 @@ impl DashboardOperations {
     }
 
     /// The REST profile the adapter speaks, when it is available.
-    pub fn api_version(&self) -> Option<ApiVersion> {
+    #[cfg(test)]
+    pub(crate) fn api_version(&self) -> Option<ApiVersion> {
         self.client.as_ref().ok().map(|client| client.api_version())
-    }
-
-    /// The normalized collection base, when the adapter is available.
-    pub fn collection_base(&self) -> Option<&str> {
-        self.client
-            .as_ref()
-            .ok()
-            .map(|client| client.collection_base())
     }
 
     fn client(&self) -> Result<&Arc<dyn DashboardClient>, DashboardError> {
@@ -159,11 +152,13 @@ impl DashboardOperations {
                 .await?;
             let mut teams: Vec<TeamSummary> = upstream
                 .into_iter()
-                .map(|team| TeamSummary {
-                    id: team.id.to_ascii_lowercase(),
-                    name: team.name,
+                .map(|team| {
+                    Ok(TeamSummary {
+                        id: observed_guid(&team.id, "team_id")?,
+                        name: team.name,
+                    })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, DashboardError>>()?;
             // The upstream call already applied the offset, so the extra row only
             // answers "is there another page".
             let has_next = teams.len() > page.limit;
@@ -244,14 +239,16 @@ impl DashboardOperations {
                             None => true,
                         }
                 })
-                .map(|(dashboard, scope)| DashboardSummary {
-                    scope,
-                    dashboard_id: dashboard.id.to_ascii_lowercase(),
-                    name: dashboard.name.clone(),
-                    description: dashboard.description.clone(),
-                    web_url: None,
+                .map(|(dashboard, scope)| {
+                    Ok(DashboardSummary {
+                        scope,
+                        dashboard_id: observed_guid(&dashboard.id, "dashboard_id")?,
+                        name: dashboard.name.clone(),
+                        description: dashboard.description.clone(),
+                        web_url: dashboard.web_url.clone(),
+                    })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, DashboardError>>()?;
             summaries.sort_by(|left, right| {
                 left.name
                     .to_lowercase()
@@ -279,15 +276,8 @@ impl DashboardOperations {
             let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
             let client = self.client()?;
 
-            let wire = client
-                .get_dashboard(&scope.to_client(), &dashboard_id, deadline.clone())
-                .await?;
-            if wire.id.to_ascii_lowercase() != dashboard_id {
-                return Err(DashboardError::scope_unverified(format!(
-                    "the dashboard read at {dashboard_id} reported a different id"
-                )));
-            }
-            self.confirm_dashboard_scope(&scope, &wire, deadline.clone())
+            let wire = self
+                .load_scoped_dashboard(&scope, &dashboard_id, deadline.clone())
                 .await?;
 
             let mut widgets = self.full_widgets(&scope, &wire, deadline).await?;
@@ -306,16 +296,7 @@ impl DashboardOperations {
 
             let summaries: Vec<WidgetSummary> = widgets
                 .iter()
-                .map(|widget| WidgetSummary {
-                    scope: scope.clone(),
-                    dashboard_id: dashboard_id.clone(),
-                    widget_id: widget.id.to_ascii_lowercase(),
-                    name: widget.name.clone(),
-                    contribution_id: widget.contribution_id.clone(),
-                    position: widget.position.map(Position::from),
-                    size: widget.size.map(Size::from),
-                    revision: widget.revision.clone(),
-                })
+                .map(|widget| widget_summary(&scope, &dashboard_id, widget))
                 .collect();
 
             Ok(GetDashboardResult {
@@ -399,48 +380,33 @@ impl DashboardOperations {
         params: GetDashboardWidgetParams,
     ) -> Result<GetDashboardWidgetResult, DashboardError> {
         self.with_operation("get_dashboard_widget", |deadline| async move {
-        let scope = params.scope.canonical()?;
-        let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
-        let widget_id = canonical_guid(&params.widget_id, "widget_id")?;
-        let include_settings = params.include_settings.unwrap_or(false);
-        let client = self.client()?;
+            let scope = params.scope.canonical()?;
+            let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
+            let widget_id = canonical_guid(&params.widget_id, "widget_id")?;
+            let include_settings = params.include_settings.unwrap_or(false);
 
-        // The parent dashboard is read first: a widget is only addressable in a
-        // verified scope, and its revision belongs to that dashboard.
-        let dashboard = client
-            .get_dashboard(&scope.to_client(), &dashboard_id, deadline.clone())
-            .await?;
-        if dashboard.id.to_ascii_lowercase() != dashboard_id {
-            return Err(DashboardError::scope_unverified(format!(
-                "the dashboard read at {dashboard_id} reported a different id"
-            )));
-        }
-        self.confirm_dashboard_scope(&scope, &dashboard, deadline.clone())
-            .await?;
+            // The parent dashboard is read first: a widget is only addressable in a
+            // verified scope, and its revision belongs to that dashboard.
+            self.load_scoped_dashboard(&scope, &dashboard_id, deadline.clone())
+                .await?;
 
-        let wire = client
-            .get_widget(&scope.to_client(), &dashboard_id, &widget_id, deadline)
-            .await?;
-        if wire.id.to_ascii_lowercase() != widget_id {
-            return Err(DashboardError::new(
-                DashboardReason::NotFound,
-                format!("the dashboard {dashboard_id} does not report widget {widget_id}"),
-            ));
-        }
+            let wire = self
+                .load_widget(&scope, &dashboard_id, &widget_id, deadline)
+                .await?;
 
-        validate_widget_record(&wire, include_settings)?;
-        let widget = widget_from_record(&scope, &dashboard_id, &wire, include_settings);
-        if let Some(Some(settings)) = &widget.settings
-            && settings.len() > MAX_SETTINGS_BYTES
-        {
-            return Err(DashboardError::new(
-                DashboardReason::ResponseTooLarge,
-                format!(
-                    "the widget settings exceed {MAX_SETTINGS_BYTES} bytes; read them without include_settings"
-                ),
-            ));
-        }
-        Ok(GetDashboardWidgetResult { widget })
+            validate_widget_record(&wire, include_settings)?;
+            let widget = widget_from_record(&scope, &dashboard_id, &wire, include_settings);
+            if let Some(Some(settings)) = &widget.settings
+                && settings.len() > MAX_SETTINGS_BYTES
+            {
+                return Err(DashboardError::new(
+                    DashboardReason::ResponseTooLarge,
+                    format!(
+                        "the widget settings exceed {MAX_SETTINGS_BYTES} bytes; read them without include_settings"
+                    ),
+                ));
+            }
+            Ok(GetDashboardWidgetResult { widget })
         })
         .await
     }
@@ -534,103 +500,96 @@ impl DashboardOperations {
         params: UpdateDashboardParams,
     ) -> Result<UpdateDashboardResult, DashboardError> {
         self.with_operation("update_dashboard", |deadline| async move {
-        let scope = params.scope.canonical()?;
-        let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
-        let expected = validated_token(&params.expected_revision, "expected_revision")?;
-        if params.changes.is_empty() {
-            return Err(DashboardError::invalid_input(
-                "changes",
-                "must change at least one of name, description or refresh_enabled",
-            ));
-        }
+            let scope = params.scope.canonical()?;
+            let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
+            let expected = validated_token(&params.expected_revision, "expected_revision")?;
+            if params.changes.is_empty() {
+                return Err(DashboardError::invalid_input(
+                    "changes",
+                    "must change at least one of name, description or refresh_enabled",
+                ));
+            }
 
-        let client = self.client()?;
-        let observed = client
-            .get_dashboard(&scope.to_client(), &dashboard_id, deadline.clone())
-            .await?;
-        if !observed.id.eq_ignore_ascii_case(&dashboard_id) {
-            return Err(DashboardError::scope_unverified(format!(
-                "the dashboard read at {dashboard_id} reported a different id"
-            )));
-        }
-        self.confirm_dashboard_scope(&scope, &observed, deadline.clone())
-            .await?;
-        let Some(observed_revision) = observed.revision.as_deref() else {
-            return Err(DashboardError::new(
-                DashboardReason::RevisionUnavailable,
-                "the server did not report a dashboard revision, so the metadata update cannot be guarded against concurrent changes",
-            )
-            .with_hint("Read a dashboard representation that includes its revision, then retry.")
-            .with_write_outcome(DashboardWriteOutcome::NotApplied));
-        };
-        if observed_revision != expected {
-            return Err(DashboardError::new(
-                DashboardReason::RevisionConflict,
-                format!("the dashboard changed after revision {expected}"),
-            )
-            .with_write_outcome(DashboardWriteOutcome::NotApplied));
-        }
-        if observed.refresh.is_none() && params.changes.refresh_enabled.is_none() {
-            return Err(DashboardError::new(
-                DashboardReason::UnsupportedOperation,
-                "the server did not report refreshInterval, so a metadata replacement cannot safely preserve it",
-            )
-            .with_hint(
-                "Read a dashboard representation that includes refreshInterval, or explicitly set refresh_enabled.",
-            ));
-        }
-
-        let mut body = UpdateDashboardMetadataRequest::from_observed(&observed);
-        if let Some(name) = params.changes.name.as_deref() {
-            body = body.with_name(validated_name(name)?);
-        }
-        if let Some(description) = params.changes.description.as_deref() {
-            body = body.with_description(validated_description(description)?);
-        }
-        if let Some(refresh_enabled) = params.changes.refresh_enabled {
-            // Turning refresh on keeps a positive interval the dashboard
-            // already had, otherwise it asks for the documented default.
-            let interval = if refresh_enabled {
-                match observed.refresh {
-                    Some(RefreshInterval::EveryMinutes(minutes)) => minutes,
-                    _ => DEFAULT_REFRESH_MINUTES,
-                }
-            } else {
-                0
+            let client = self.client()?;
+            let observed = self
+                .load_scoped_dashboard(&scope, &dashboard_id, deadline.clone())
+                .await?;
+            let Some(observed_revision) = observed.revision.as_deref() else {
+                return Err(DashboardError::new(
+                    DashboardReason::RevisionUnavailable,
+                    "the server did not report a dashboard revision, so the metadata update cannot be guarded against concurrent changes",
+                )
+                .with_hint("Read a dashboard representation that includes its revision, then retry.")
+                .with_write_outcome(DashboardWriteOutcome::NotApplied));
             };
-            body = body.with_refresh_interval_minutes(interval);
-        }
+            if observed_revision != expected {
+                return Err(DashboardError::new(
+                    DashboardReason::RevisionConflict,
+                    format!("the dashboard changed after revision {expected}"),
+                )
+                .with_write_outcome(DashboardWriteOutcome::NotApplied));
+            }
+            let current = UpdateDashboardMetadataRequest::from_observed(&observed);
+            let mut body = current.clone();
+            if let Some(name) = params.changes.name.as_deref() {
+                body = body.with_name(validated_name(name)?);
+            }
+            if let Some(description) = params.changes.description.as_deref() {
+                body = body.with_description(validated_description(description)?);
+            }
+            if let Some(refresh_enabled) = params.changes.refresh_enabled {
+                // Turning refresh on keeps a positive interval the dashboard
+                // already had, otherwise it asks for the documented default.
+                let interval = if refresh_enabled {
+                    match observed.refresh {
+                        Some(RefreshInterval::EveryMinutes(minutes)) => minutes,
+                        _ => DEFAULT_REFRESH_MINUTES,
+                    }
+                } else {
+                    0
+                };
+                body = body.with_refresh_interval_minutes(interval);
+            }
 
-        if body == UpdateDashboardMetadataRequest::from_observed(&observed) {
-            return Ok(UpdateDashboardResult {
-                dashboard: dashboard_from_record(&scope, &observed),
-                changed: false,
-            });
-        }
+            if body == current {
+                return Ok(UpdateDashboardResult {
+                    dashboard: dashboard_from_record(&scope, &observed),
+                    changed: false,
+                });
+            }
+            if body.refresh_interval_minutes.is_none() {
+                return Err(DashboardError::new(
+                    DashboardReason::UnsupportedOperation,
+                    "the server did not report refreshInterval, so a metadata replacement cannot safely preserve it",
+                )
+                .with_hint(
+                    "Read a dashboard representation that includes refreshInterval, or explicitly set refresh_enabled.",
+                ));
+            }
 
-        match client
-            .replace_dashboard_metadata(&scope.to_client(), &dashboard_id, &body, deadline)
-            .await
-            .map_err(write_error)?
-        {
-            Mutation::Applied(wire) => {
-                if !wire.id.eq_ignore_ascii_case(&dashboard_id)
-                    || !matches!(
-                        observed_scope(scope.project_id(), &wire),
-                        Ok(observed) if observed == scope
-                    )
-                {
-                    return Err(applied_without_usable_result("replace_dashboard_metadata"));
+            match client
+                .replace_dashboard_metadata(&scope.to_client(), &dashboard_id, &body, deadline)
+                .await
+                .map_err(write_error)?
+            {
+                Mutation::Applied(wire) => {
+                    if !wire.id.eq_ignore_ascii_case(&dashboard_id)
+                        || !matches!(
+                            observed_scope(scope.project_id(), &wire),
+                            Ok(observed) if observed == scope
+                        )
+                    {
+                        return Err(applied_without_usable_result("replace_dashboard_metadata"));
+                    }
+                    Ok(UpdateDashboardResult {
+                        dashboard: dashboard_from_record(&scope, &wire),
+                        changed: true,
+                    })
                 }
-                Ok(UpdateDashboardResult {
-                    dashboard: dashboard_from_record(&scope, &wire),
-                    changed: true,
-                })
+                Mutation::AppliedWithoutResult => {
+                    Err(applied_without_usable_result("replace_dashboard_metadata"))
+                }
             }
-            Mutation::AppliedWithoutResult => {
-                Err(applied_without_usable_result("replace_dashboard_metadata"))
-            }
-        }
         })
         .await
     }
@@ -651,15 +610,8 @@ impl DashboardOperations {
             let confirm_name = validated_confirm_name(&params.confirm_name)?;
 
             let client = self.client()?;
-            let observed = client
-                .get_dashboard(&scope.to_client(), &dashboard_id, deadline.clone())
-                .await?;
-            if !observed.id.eq_ignore_ascii_case(&dashboard_id) {
-                return Err(DashboardError::scope_unverified(format!(
-                    "the dashboard read at {dashboard_id} reported a different id"
-                )));
-            }
-            self.confirm_dashboard_scope(&scope, &observed, deadline.clone())
+            let observed = self
+                .load_scoped_dashboard(&scope, &dashboard_id, deadline.clone())
                 .await?;
             let widgets = self
                 .full_widgets(&scope, &observed, deadline.clone())
@@ -729,32 +681,29 @@ impl DashboardOperations {
             let contribution_id = validated_token(&params.contribution_id, "contribution_id")?;
             validate_position(params.position)?;
             validate_size(params.size)?;
-            if let Some(AddWidgetConfiguration::Opaque {
-                settings_version: Some(version),
-                ..
-            }) = params.configuration.as_ref()
-            {
-                version.validate()?;
-            }
+            let (settings, settings_version) = match params.configuration {
+                None | Some(AddWidgetConfiguration::Default) => (None, None),
+                Some(AddWidgetConfiguration::Opaque {
+                    settings,
+                    settings_version,
+                }) => {
+                    validate_settings(&settings)?;
+                    if let Some(version) = &settings_version {
+                        version.validate()?;
+                    }
+                    (Some(settings), settings_version)
+                }
+            };
 
             let client = self.client()?;
 
             // Independent reads: one deadline, two requests in flight.
-            let client_scope = scope.to_client();
-            let project_id = scope.project_id().to_string();
             let (dashboard, catalog) = tokio::join!(
-                client.get_dashboard(&client_scope, &dashboard_id, deadline.clone()),
-                client.get_widget_types(&project_id, deadline.clone()),
+                self.load_scoped_dashboard(&scope, &dashboard_id, deadline.clone()),
+                client.get_widget_types(scope.project_id(), deadline.clone()),
             );
             let dashboard = dashboard?;
             let catalog = catalog?;
-            if !dashboard.id.eq_ignore_ascii_case(&dashboard_id) {
-                return Err(DashboardError::scope_unverified(format!(
-                    "the dashboard read at {dashboard_id} reported a different id"
-                )));
-            }
-            self.confirm_dashboard_scope(&scope, &dashboard, deadline.clone())
-                .await?;
 
             let widget_type = catalog
                 .iter()
@@ -797,17 +746,6 @@ impl DashboardOperations {
                 return Err(layout_conflict(params.position, params.size));
             }
 
-            let (settings, settings_version) = match params.configuration {
-                None | Some(AddWidgetConfiguration::Default) => (None, None),
-                Some(AddWidgetConfiguration::Opaque {
-                    settings,
-                    settings_version,
-                }) => {
-                    validate_settings(&settings)?;
-                    (Some(settings), settings_version)
-                }
-            };
-
             let body = AddWidgetRequest {
                 name,
                 contribution_id,
@@ -827,9 +765,7 @@ impl DashboardOperations {
                 .map_err(write_error)?
             {
                 Mutation::Applied(wire) => {
-                    if canonical_guid(&wire.id, "widget_id").is_err()
-                        || validate_widget_record(&wire, false).is_err()
-                    {
+                    if validate_widget_record(&wire, false).is_err() {
                         return Err(applied_without_usable_result("create_widget"));
                     }
                     Ok(AddDashboardWidgetResult {
@@ -850,210 +786,179 @@ impl DashboardOperations {
         params: UpdateDashboardWidgetParams,
     ) -> Result<UpdateDashboardWidgetResult, DashboardError> {
         self.with_operation("update_dashboard_widget", |deadline| async move {
-        let mut params = params;
-        let scope = params.scope.canonical()?;
-        let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
-        let widget_id = canonical_guid(&params.widget_id, "widget_id")?;
-        let expected = validated_token(&params.expected_revision, "expected_revision")?;
-        if params.changes.is_empty() {
-            return Err(DashboardError::invalid_input(
-                "changes",
-                "must change at least one of name, position, size or configuration",
-            ));
-        }
-        if let Some(position) = params.changes.position {
-            validate_position(position)?;
-        }
-        if let Some(size) = params.changes.size {
-            validate_size(size)?;
-        }
-        let configuration = match params.changes.configuration.take() {
-            None => None,
-            Some(UpdateWidgetConfiguration::Opaque {
-                settings,
-                settings_version,
-            }) => {
-                let WidgetSettingsInput::Value(settings) = settings else {
-                    return Err(DashboardError::new(
-                        DashboardReason::UnsupportedConfiguration,
-                        "Azure DevOps ignores a null settings payload, so the settings cannot be cleared here",
-                    )
-                    .with_hint(
-                        "Clear or replace the settings in the web interface, or pass a full settings payload with --settings-file.",
-                    ));
-                };
-                validate_settings(&settings)?;
-                if let Some(version) = settings_version.as_ref() {
-                    version.validate()?;
-                }
-                Some((settings, settings_version))
+            let scope = params.scope.canonical()?;
+            let dashboard_id = canonical_guid(&params.dashboard_id, "dashboard_id")?;
+            let widget_id = canonical_guid(&params.widget_id, "widget_id")?;
+            let expected = validated_token(&params.expected_revision, "expected_revision")?;
+            if params.changes.is_empty() {
+                return Err(DashboardError::invalid_input(
+                    "changes",
+                    "must change at least one of name, position, size or configuration",
+                ));
             }
-        };
+            if let Some(position) = params.changes.position {
+                validate_position(position)?;
+            }
+            if let Some(size) = params.changes.size {
+                validate_size(size)?;
+            }
+            let configuration = match params.changes.configuration {
+                None => None,
+                Some(UpdateWidgetConfiguration::Opaque {
+                    settings,
+                    settings_version,
+                }) => {
+                    let WidgetSettingsInput::Value(settings) = settings else {
+                        return Err(DashboardError::new(
+                            DashboardReason::UnsupportedConfiguration,
+                            "Azure DevOps ignores a null settings payload, so the settings cannot be cleared here",
+                        )
+                        .with_hint(
+                            "Clear or replace the settings in the web interface, or pass a full settings payload with --settings-file.",
+                        ));
+                    };
+                    validate_settings(&settings)?;
+                    if let Some(version) = settings_version.as_ref() {
+                        version.validate()?;
+                    }
+                    Some((settings, settings_version))
+                }
+            };
 
-        let client = self.client()?;
-        let dashboard = client
-            .get_dashboard(&scope.to_client(), &dashboard_id, deadline.clone())
-            .await?;
-        if !dashboard.id.eq_ignore_ascii_case(&dashboard_id) {
-            return Err(DashboardError::scope_unverified(format!(
-                "the dashboard read at {dashboard_id} reported a different id"
-            )));
-        }
-        self.confirm_dashboard_scope(&scope, &dashboard, deadline.clone())
-            .await?;
-        let observed = client
-            .get_widget(
-                &scope.to_client(),
-                &dashboard_id,
-                &widget_id,
-                deadline.clone(),
-            )
-            .await?;
-        if !observed.id.eq_ignore_ascii_case(&widget_id) {
-            return Err(DashboardError::new(
-                DashboardReason::NotFound,
-                format!("the dashboard {dashboard_id} does not report widget {widget_id}"),
-            ));
-        }
-        validate_widget_record(&observed, false)?;
-        // The dashboard ETag may accompany a layout patch for profiles that
-        // require it, but it never substitutes for the widget's own revision.
-        let current = observed.revision.as_deref().ok_or_else(|| {
-            DashboardError::new(
-                DashboardReason::RevisionUnavailable,
-                format!("widget {widget_id} reports no revision"),
-            )
-        })?;
-        if current != expected {
-            return Err(DashboardError::new(
-                DashboardReason::RevisionConflict,
-                format!("the widget changed after revision {expected}"),
-            )
-            .with_write_outcome(DashboardWriteOutcome::NotApplied));
-        }
-
-        let position = params
-            .changes
-            .position
-            .or(observed.position.map(Position::from));
-        let size = params.changes.size.or(observed.size.map(Size::from));
-        let touches_layout = params.changes.position.is_some() || params.changes.size.is_some();
-        if touches_layout && let (Some(position), Some(size)) = (position, size) {
-            let widgets = self
-                .full_widgets(&scope, &dashboard, deadline.clone())
+            let client = self.client()?;
+            let dashboard = self
+                .load_scoped_dashboard(&scope, &dashboard_id, deadline.clone())
                 .await?;
-            if rect_conflicts(&widgets, position, size, Some(&widget_id))? {
-                return Err(layout_conflict(position, size));
+            let observed = self
+                .load_widget(&scope, &dashboard_id, &widget_id, deadline.clone())
+                .await?;
+            validate_widget_record(&observed, false)?;
+            // The dashboard ETag may accompany a layout patch for profiles that
+            // require it, but it never substitutes for the widget's own revision.
+            let current = observed.revision.as_deref().ok_or_else(|| {
+                DashboardError::new(
+                    DashboardReason::RevisionUnavailable,
+                    format!("widget {widget_id} reports no revision"),
+                )
+            })?;
+            if current != expected {
+                return Err(DashboardError::new(
+                    DashboardReason::RevisionConflict,
+                    format!("the widget changed after revision {expected}"),
+                )
+                .with_write_outcome(DashboardWriteOutcome::NotApplied));
             }
-            if params.changes.size.is_some() {
-                let catalog = client
-                    .get_widget_types(scope.project_id(), deadline.clone())
-                    .await?;
-                let allowed = observed.contribution_id.as_deref().is_some_and(|wanted| {
-                    catalog.iter().any(|entry| {
-                        entry.contribution_id.as_deref() == Some(wanted)
-                            && entry.allowed_sizes.iter().any(|allowed| {
-                                allowed.rows == size.rows && allowed.columns == size.columns
-                            })
-                    })
-                });
-                if !allowed {
-                    return Err(DashboardError::new(
-                        DashboardReason::WidgetTypeUnavailable,
-                        format!(
-                            "this widget type does not accept {}x{} cells",
-                            size.rows, size.columns
-                        ),
-                    ));
-                }
-            }
-        }
 
-        let contribution_id = observed.contribution_id.clone().ok_or_else(|| {
-            DashboardError::new(
-                DashboardReason::UnsupportedOperation,
-                format!("widget {widget_id} reports no contributionId, so it cannot be patched"),
-            )
-            .with_hint("Use the web interface to edit this widget.")
-        })?;
-        let (position, size) = match (position, size) {
-            (Some(position), Some(size)) => (position, size),
-            _ => {
+            let name = match params.changes.name.as_deref() {
+                Some(name) => validated_name(name)?,
+                None => observed.name.clone(),
+            };
+            let position = params.changes.position.map(GridPosition::from).or(observed.position);
+            let size = params.changes.size.map(WidgetSize::from).or(observed.size);
+            let size_changed = size != observed.size;
+            let layout_changed = position != observed.position || size_changed;
+            let settings_version = configuration.as_ref().and_then(|(_, version)| {
+                version.as_ref().map(|version| SettingsFormatVersion {
+                    major: version.major,
+                    minor: version.minor,
+                    patch: version.patch,
+                })
+            });
+            let configuration_changed = configuration.as_ref().is_some_and(|(settings, _)| {
+                !matches!(&observed.settings, Explicit::Value(current) if current == settings)
+                    || settings_version.is_some_and(|version| observed.settings_version != Some(version))
+            });
+            if name == observed.name && !layout_changed && !configuration_changed {
+                return Ok(UpdateDashboardWidgetResult {
+                    widget: widget_summary(&scope, &dashboard_id, &observed),
+                    changed: false,
+                });
+            }
+
+            let (Some(position), Some(size)) = (position, size) else {
                 return Err(DashboardError::invalid_input(
                     "position",
                     "the widget reports no position or size, so the server cannot accept a patch",
                 ));
-            }
-        };
-        let name = match params.changes.name.as_deref() {
-            Some(name) => validated_name(name)?,
-            None => observed.name.clone(),
-        };
-        let mut patch = UpdateWidgetRequest::from_observed(
-            observed.revision.clone(),
-            name.clone(),
-            contribution_id,
-            GridPosition::from(position),
-            WidgetSize::from(size),
-        );
-        patch = patch.with_dashboard_revision(dashboard.revision.clone());
-        let mut configuration_changed = false;
-        if let Some((settings, settings_version)) = configuration {
-            let same_settings = matches!(
-                &observed.settings,
-                Explicit::Value(current) if current == &settings
-            );
-            let same_version = settings_version.as_ref().is_none_or(|version| {
-                observed.settings_version.is_some_and(|current| {
-                    current.major == version.major
-                        && current.minor == version.minor
-                        && current.patch == version.patch
-                })
-            });
-            configuration_changed = !same_settings || !same_version;
-            patch.settings = Some(settings);
-            patch.settings_version = settings_version.map(|version| SettingsFormatVersion {
-                major: version.major,
-                minor: version.minor,
-                patch: version.patch,
-            });
-        }
+            };
 
-        let changed = name != observed.name
-            || observed.position != Some(GridPosition::from(position))
-            || observed.size != Some(WidgetSize::from(size))
-            || configuration_changed;
-        if !changed {
-            return Ok(UpdateDashboardWidgetResult {
-                widget: widget_summary(&scope, &dashboard_id, &observed),
-                changed: false,
-            });
-        }
-
-        match client
-            .patch_widget(
-                &scope.to_client(),
-                &dashboard_id,
-                &widget_id,
-                &patch,
-                deadline,
-            )
-            .await
-            .map_err(write_error)?
-        {
-            Mutation::Applied(wire) => {
-                if !wire.id.eq_ignore_ascii_case(&widget_id)
-                    || validate_widget_record(&wire, false).is_err()
-                {
-                    return Err(applied_without_usable_result("patch_widget"));
+            if layout_changed {
+                let position = Position::from(position);
+                let size = Size::from(size);
+                let widgets = self
+                    .full_widgets(&scope, &dashboard, deadline.clone())
+                    .await?;
+                if rect_conflicts(&widgets, position, size, Some(&widget_id))? {
+                    return Err(layout_conflict(position, size));
                 }
-                Ok(UpdateDashboardWidgetResult {
-                    widget: widget_summary(&scope, &dashboard_id, &wire),
-                    changed: true,
-                })
+                if size_changed {
+                    let catalog = client
+                        .get_widget_types(scope.project_id(), deadline.clone())
+                        .await?;
+                    let allowed = observed.contribution_id.as_deref().is_some_and(|wanted| {
+                        catalog.iter().any(|entry| {
+                            entry.contribution_id.as_deref() == Some(wanted)
+                                && entry.allowed_sizes.iter().any(|allowed| {
+                                    allowed.rows == size.rows && allowed.columns == size.columns
+                                })
+                        })
+                    });
+                    if !allowed {
+                        return Err(DashboardError::new(
+                            DashboardReason::WidgetTypeUnavailable,
+                            format!(
+                                "this widget type does not accept {}x{} cells",
+                                size.rows, size.columns
+                            ),
+                        ));
+                    }
+                }
             }
-            Mutation::AppliedWithoutResult => Err(applied_without_usable_result("patch_widget")),
-        }
+
+            let contribution_id = observed.contribution_id.clone().ok_or_else(|| {
+                DashboardError::new(
+                    DashboardReason::UnsupportedOperation,
+                    format!("widget {widget_id} reports no contributionId, so it cannot be patched"),
+                )
+                .with_hint("Use the web interface to edit this widget.")
+            })?;
+            let mut patch = UpdateWidgetRequest::from_observed(
+                observed.revision.clone(),
+                name,
+                contribution_id,
+                position,
+                size,
+            )
+            .with_dashboard_revision(dashboard.revision.clone());
+            if let Some((settings, _)) = configuration {
+                patch.settings = Some(settings);
+                patch.settings_version = settings_version;
+            }
+
+            match client
+                .patch_widget(
+                    &scope.to_client(),
+                    &dashboard_id,
+                    &widget_id,
+                    &patch,
+                    deadline,
+                )
+                .await
+                .map_err(write_error)?
+            {
+                Mutation::Applied(wire) => {
+                    if !wire.id.eq_ignore_ascii_case(&widget_id)
+                        || validate_widget_record(&wire, false).is_err()
+                    {
+                        return Err(applied_without_usable_result("patch_widget"));
+                    }
+                    Ok(UpdateDashboardWidgetResult {
+                        widget: widget_summary(&scope, &dashboard_id, &wire),
+                        changed: true,
+                    })
+                }
+                Mutation::AppliedWithoutResult => Err(applied_without_usable_result("patch_widget")),
+            }
         })
         .await
     }
@@ -1071,30 +976,11 @@ impl DashboardOperations {
             let confirm_name = validated_confirm_name(&params.confirm_name)?;
 
             let client = self.client()?;
-            let dashboard = client
-                .get_dashboard(&scope.to_client(), &dashboard_id, deadline.clone())
+            self.load_scoped_dashboard(&scope, &dashboard_id, deadline.clone())
                 .await?;
-            if !dashboard.id.eq_ignore_ascii_case(&dashboard_id) {
-                return Err(DashboardError::scope_unverified(format!(
-                    "the dashboard read at {dashboard_id} reported a different id"
-                )));
-            }
-            self.confirm_dashboard_scope(&scope, &dashboard, deadline.clone())
+            let observed = self
+                .load_widget(&scope, &dashboard_id, &widget_id, deadline.clone())
                 .await?;
-            let observed = client
-                .get_widget(
-                    &scope.to_client(),
-                    &dashboard_id,
-                    &widget_id,
-                    deadline.clone(),
-                )
-                .await?;
-            if !observed.id.eq_ignore_ascii_case(&widget_id) {
-                return Err(DashboardError::new(
-                    DashboardReason::NotFound,
-                    format!("the dashboard {dashboard_id} does not report widget {widget_id}"),
-                ));
-            }
             let observed_etag = observed.revision.clone().ok_or_else(|| {
                 DashboardError::new(
                     DashboardReason::RevisionUnavailable,
@@ -1139,18 +1025,59 @@ impl DashboardOperations {
     // -- shared helpers for the mutation tasks -------------------------------
 
     /// Resolve a project name or GUID to its canonical reference.
-    pub(crate) async fn resolve_project(
+    async fn resolve_project(
         &self,
         selector: &str,
         deadline: RequestDeadline,
     ) -> Result<ProjectRef, DashboardError> {
         let selector = validated_text(selector, "project", MAX_NAME_CHARS)?;
         let project = self.client()?.get_project(&selector, deadline).await?;
-        let id = canonical_guid(&project.id, "project_id")?;
+        let id = observed_guid(&project.id, "project_id")?;
         Ok(ProjectRef {
             id,
             name: project.name,
         })
+    }
+
+    async fn load_scoped_dashboard(
+        &self,
+        scope: &Scope,
+        dashboard_id: &str,
+        deadline: RequestDeadline,
+    ) -> Result<DashboardRecord, DashboardError> {
+        let dashboard = self
+            .client()?
+            .get_dashboard(&scope.to_client(), dashboard_id, deadline.clone())
+            .await?;
+        if !dashboard.id.eq_ignore_ascii_case(dashboard_id) {
+            return Err(DashboardError::scope_unverified(format!(
+                "the dashboard read at {dashboard_id} reported a different id"
+            )));
+        }
+        self.confirm_dashboard_scope(scope, &dashboard, deadline)
+            .await?;
+        Ok(dashboard)
+    }
+
+    /// Fetch a widget after the caller has verified its parent dashboard.
+    async fn load_widget(
+        &self,
+        scope: &Scope,
+        dashboard_id: &str,
+        widget_id: &str,
+        deadline: RequestDeadline,
+    ) -> Result<WidgetRecord, DashboardError> {
+        let widget = self
+            .client()?
+            .get_widget(&scope.to_client(), dashboard_id, widget_id, deadline)
+            .await?;
+        if !widget.id.eq_ignore_ascii_case(widget_id) {
+            return Err(DashboardError::new(
+                DashboardReason::NotFound,
+                format!("the dashboard {dashboard_id} does not report widget {widget_id}"),
+            ));
+        }
+        Ok(widget)
     }
 
     /// Confirm that a dashboard belongs to the scope the caller named.
@@ -1158,54 +1085,51 @@ impl DashboardOperations {
     /// The payload decides when it reports a scope; otherwise the project
     /// directory decides, which the spec allows. A team scope additionally
     /// requires the dashboard's group to be that team.
-    pub(crate) async fn confirm_dashboard_scope(
+    async fn confirm_dashboard_scope(
         &self,
         scope: &Scope,
         dashboard: &DashboardRecord,
         deadline: RequestDeadline,
     ) -> Result<(), DashboardError> {
-        let observed = match dashboard.scope_kind.as_ref() {
-            Some(_) => Some(observed_scope(scope.project_id(), dashboard)?),
-            None => {
-                let directory = self
-                    .client()?
-                    .list_dashboards(scope.project_id(), deadline)
-                    .await?;
-                match directory
-                    .iter()
-                    .find(|entry| entry.id.eq_ignore_ascii_case(&dashboard.id))
-                {
-                    Some(entry) => Some(observed_scope(scope.project_id(), entry)?),
-                    None => {
-                        return Err(DashboardError::scope_unverified(format!(
-                            "the project directory does not list dashboard {}",
-                            dashboard.id
-                        )));
-                    }
-                }
-            }
-        };
-
-        let matches = match (scope, &observed) {
-            (Scope::Project { .. }, Some(Scope::Project { .. })) => true,
-            (
-                Scope::Team { team_id, .. },
-                Some(Scope::Team {
-                    team_id: observed_team,
-                    ..
-                }),
-            ) => observed_team == team_id,
-            _ => false,
-        };
-        if matches {
-            Ok(())
-        } else {
-            Err(DashboardError::scope_unverified(format!(
+        let scope_mismatch = || {
+            DashboardError::scope_unverified(format!(
                 "dashboard {} is not a {} dashboard of the addressed scope",
                 dashboard.id,
                 scope.kind_str()
-            )))
+            ))
+        };
+        if dashboard.scope_kind.is_some() {
+            return (observed_scope(scope.project_id(), dashboard)? == *scope)
+                .then_some(())
+                .ok_or_else(scope_mismatch);
         }
+
+        if let Some(group) = dashboard
+            .team_id
+            .as_deref()
+            .filter(|group| !is_nil_guid(group))
+            && !scope
+                .team_id()
+                .is_some_and(|team_id| group.eq_ignore_ascii_case(team_id))
+        {
+            return Err(scope_mismatch());
+        }
+        let directory = self
+            .client()?
+            .list_dashboards(scope.project_id(), deadline)
+            .await?;
+        let entry = directory
+            .iter()
+            .find(|entry| entry.id.eq_ignore_ascii_case(&dashboard.id))
+            .ok_or_else(|| {
+                DashboardError::scope_unverified(format!(
+                    "the project directory does not list dashboard {}",
+                    dashboard.id
+                ))
+            })?;
+        (observed_scope(scope.project_id(), entry)? == *scope)
+            .then_some(())
+            .ok_or_else(scope_mismatch)
     }
 
     /// The complete widget collection of a dashboard.
@@ -1213,7 +1137,7 @@ impl DashboardOperations {
     /// The embedded collection is authoritative when present; only its absence
     /// costs an extra read. A failed read is an error: an empty layout is never
     /// substituted for "we could not read it".
-    pub(crate) async fn full_widgets(
+    async fn full_widgets(
         &self,
         scope: &Scope,
         dashboard: &DashboardRecord,
@@ -1274,28 +1198,13 @@ fn observed_scope(project_id: &str, dashboard: &DashboardRecord) -> Result<Scope
                 .map_err(|_| DashboardError::scope_unverified("dashboard has an invalid group id"))
         })
         .transpose()?;
-    let has_real_group = group_id.is_some();
-    match dashboard.scope_kind {
-        Some(DashboardScopeKind::Project) if !has_real_group => Ok(Scope::Project { project_id }),
-        Some(DashboardScopeKind::Team) if has_real_group => {
-            let team_id = group_id.ok_or_else(|| {
-                DashboardError::scope_unverified("dashboard team scope has no group id")
-            })?;
-            Ok(Scope::Team {
-                project_id,
-                team_id,
-            })
-        }
-        None if has_real_group => {
-            let team_id = group_id.ok_or_else(|| {
-                DashboardError::scope_unverified("dashboard team scope has no group id")
-            })?;
-            Ok(Scope::Team {
-                project_id,
-                team_id,
-            })
-        }
-        None if dashboard.team_id.as_deref().is_some_and(is_nil_guid) => {
+    match (&dashboard.scope_kind, group_id) {
+        (Some(DashboardScopeKind::Project), None) => Ok(Scope::Project { project_id }),
+        (Some(DashboardScopeKind::Team) | None, Some(team_id)) => Ok(Scope::Team {
+            project_id,
+            team_id,
+        }),
+        (None, None) if dashboard.team_id.as_deref().is_some_and(is_nil_guid) => {
             Ok(Scope::Project { project_id })
         }
         _ => Err(DashboardError::scope_unverified(
@@ -1542,9 +1451,9 @@ fn validate_size(size: Size) -> Result<(), DashboardError> {
 
 fn validate_settings(settings: &str) -> Result<(), DashboardError> {
     if settings.len() > MAX_SETTINGS_BYTES {
-        return Err(DashboardError::new(
-            DashboardReason::ResponseTooLarge,
-            format!("settings must be at most {MAX_SETTINGS_BYTES} bytes"),
+        return Err(DashboardError::invalid_input(
+            "configuration.settings",
+            format!("must be at most {MAX_SETTINGS_BYTES} bytes"),
         ));
     }
     Ok(())
@@ -1554,6 +1463,7 @@ fn validate_widget_record(
     record: &WidgetRecord,
     include_settings: bool,
 ) -> Result<(), DashboardError> {
+    observed_guid(&record.id, "widget_id")?;
     if record
         .position
         .is_some_and(|position| !position_is_valid(Position::from(position)))
@@ -1598,6 +1508,18 @@ fn validate_widget_record(
         ));
     }
     Ok(())
+}
+
+fn observed_guid(value: &str, field: &str) -> Result<String, DashboardError> {
+    canonical_guid(value, field)
+        .ok()
+        .filter(|id| id.len() == value.len())
+        .ok_or_else(|| {
+            DashboardError::new(
+                DashboardReason::UpstreamRejected,
+                format!("Azure DevOps reported an invalid {field}"),
+            )
+        })
 }
 
 fn validate_catalog_sizes(record: &WidgetCatalogEntry) -> Result<(), DashboardError> {
@@ -1802,6 +1724,29 @@ mod tests {
             )
             .await
             .expect_err("unknown scope must block writes");
+        assert_eq!(error.reason, DashboardReason::ScopeUnverified);
+    }
+
+    #[tokio::test]
+    async fn directory_must_not_override_a_conflicting_observed_group() {
+        let client = Arc::new(FakeDashboardClient::default());
+        client.dashboards.lock().unwrap().push(wire_dashboard(
+            DASHBOARD,
+            "Board",
+            None,
+            Some(vec![]),
+        ));
+        let operations = DashboardOperations::new(client);
+        let mut wire = wire_dashboard(DASHBOARD, "Board", Some(TEAM), Some(vec![]));
+        wire.scope_kind = None;
+        let error = operations
+            .confirm_dashboard_scope(
+                &Scope::project(PROJECT),
+                &wire,
+                operations.client().expect("client").deadline(),
+            )
+            .await
+            .expect_err("a real group contradicts project scope even without dashboardScope");
         assert_eq!(error.reason, DashboardReason::ScopeUnverified);
     }
 
@@ -2068,6 +2013,55 @@ mod tests {
         assert_eq!(second.dashboards.items[0].name, "alphabet");
         assert_eq!(second.dashboards.next_offset, None);
         assert_eq!(second.dashboards.total, Some(2));
+    }
+
+    #[tokio::test]
+    async fn discovery_rejects_ids_that_cannot_address_an_object() {
+        let fake = Arc::new(FakeDashboardClient::new());
+        fake.projects.lock().unwrap().push(wire_project());
+        fake.teams.lock().unwrap().push(TeamRecord {
+            id: "00000000-0000-0000-0000-000000000000".into(),
+            name: "Team with no identity".into(),
+            description: None,
+        });
+        fake.dashboards
+            .lock()
+            .unwrap()
+            .push(wire_dashboard("not-a-guid", "Board", None, None));
+        fake.dashboards.lock().unwrap().push(wire_dashboard(
+            DASHBOARD,
+            "Board with invalid layout",
+            None,
+            Some(vec![wire_widget("not-a-guid", "Widget", None, Some("3"))]),
+        ));
+
+        let ops = operations(&fake);
+        let teams = ops
+            .list_teams(ListTeamsParams {
+                project: PROJECT_NAME.into(),
+                ..Default::default()
+            })
+            .await
+            .expect_err("the published team ID must be usable");
+        let dashboards = ops
+            .list_dashboards(ListDashboardsParams {
+                project: PROJECT_NAME.into(),
+                ..Default::default()
+            })
+            .await
+            .expect_err("the published dashboard ID must be usable");
+        let layout = ops
+            .get_dashboard(GetDashboardParams {
+                scope: Scope::project(PROJECT),
+                dashboard_id: DASHBOARD.into(),
+                offset: None,
+                limit: None,
+            })
+            .await
+            .expect_err("the published widget ID must be usable");
+        for error in [teams, dashboards, layout] {
+            assert_eq!(error.reason, DashboardReason::UpstreamRejected);
+        }
     }
 
     /// Core teams are paged upstream as `limit + 1`, so the continuation is
@@ -2796,6 +2790,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dashboard_noop_does_not_require_a_refresh_interval() {
+        let fake = Arc::new(FakeDashboardClient::new());
+        let mut observed = wire_dashboard(DASHBOARD, "Release sync", None, None);
+        observed.refresh = None;
+        fake.dashboards.lock().unwrap().push(observed);
+
+        let result = operations(&fake)
+            .update_dashboard(UpdateDashboardParams {
+                scope: Scope::project(PROJECT),
+                dashboard_id: DASHBOARD.into(),
+                expected_revision: "7".into(),
+                changes: DashboardChanges {
+                    name: Some("Release sync".into()),
+                    ..Default::default()
+                },
+            })
+            .await
+            .expect("no-op does not need metadata for a PUT");
+        assert!(!result.changed);
+        assert_eq!(fake.count("replace_dashboard_metadata"), 0);
+    }
+
+    #[tokio::test]
+    async fn explicitly_disabling_unreported_refresh_writes_the_requested_value() {
+        let fake = Arc::new(FakeDashboardClient::new());
+        let mut observed = wire_dashboard(DASHBOARD, "Release sync", None, None);
+        observed.refresh = None;
+        fake.dashboards.lock().unwrap().push(observed);
+        *fake.replace_dashboard_answer.lock().unwrap() = Some(WriteAnswer::Applied(
+            wire_dashboard(DASHBOARD, "Release sync", None, None),
+        ));
+
+        let result = operations(&fake)
+            .update_dashboard(UpdateDashboardParams {
+                scope: Scope::project(PROJECT),
+                dashboard_id: DASHBOARD.into(),
+                expected_revision: "7".into(),
+                changes: DashboardChanges {
+                    refresh_enabled: Some(false),
+                    ..Default::default()
+                },
+            })
+            .await
+            .expect("an explicit setting can replace an unreported interval");
+        assert!(result.changed);
+        assert_eq!(result.dashboard.refresh_enabled, Some(false));
+        assert_eq!(fake.count("replace_dashboard_metadata"), 1);
+        assert_eq!(
+            fake.last_replace_dashboard
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .refresh_interval_minutes,
+            Some(0)
+        );
+    }
+
+    #[tokio::test]
     async fn dashboard_rename_refuses_to_guess_an_unreported_refresh_interval() {
         let fake = Arc::new(FakeDashboardClient::new());
         fake.projects.lock().unwrap().push(wire_project());
@@ -3206,6 +3259,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn oversized_widget_settings_are_invalid_before_any_read() {
+        let fake = Arc::new(FakeDashboardClient::new());
+        widget_fixture(&fake);
+        let error = operations(&fake)
+            .add_dashboard_widget(AddDashboardWidgetParams {
+                configuration: Some(AddWidgetConfiguration::Opaque {
+                    settings: "é".repeat(32_769),
+                    settings_version: None,
+                }),
+                ..add_params((1, 0), (1, 1))
+            })
+            .await
+            .expect_err("settings larger than 65,536 UTF-8 bytes must be refused");
+
+        assert_eq!(
+            (error.reason, fake.calls()),
+            (DashboardReason::InvalidInput, vec![])
+        );
+    }
+
+    #[tokio::test]
     async fn widget_add_rejects_out_of_range_settings_version_before_write() {
         let fake = Arc::new(FakeDashboardClient::new());
         widget_fixture(&fake);
@@ -3418,6 +3492,31 @@ mod tests {
             .expect("an equal value is a successful no-op");
 
         assert!(!result.changed);
+        assert_eq!(fake.count("patch_widget"), 0);
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_widget_size_does_not_depend_on_the_catalog() {
+        let fake = Arc::new(FakeDashboardClient::new());
+        widget_fixture(&fake);
+        fake.widget_types.lock().unwrap().clear();
+
+        let result = operations(&fake)
+            .update_dashboard_widget(update_params(
+                WidgetChanges {
+                    size: Some(Size {
+                        rows: 1,
+                        columns: 1,
+                    }),
+                    ..Default::default()
+                },
+                "3",
+            ))
+            .await
+            .expect("an unchanged size is a no-op even if the type is gone from the catalog");
+
+        assert!(!result.changed);
+        assert_eq!(fake.count("get_widget_types"), 0);
         assert_eq!(fake.count("patch_widget"), 0);
     }
 

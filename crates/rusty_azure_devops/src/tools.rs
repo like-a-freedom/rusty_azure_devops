@@ -124,7 +124,7 @@ fn envelope_json<T: Serialize>(envelope: DashboardToolResult<T>) -> serde_json::
             "ok": false,
             "reason": "configuration_error",
             "detail": "the result could not be serialized",
-            "hint": "Report this as a bug; no change was attempted.",
+            "hint": "Read the target to verify its state before attempting another write.",
         })
     })
 }
@@ -534,7 +534,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "add_dashboard_widget",
-        description = "Add one catalog widget at specified grid coordinates. Look up its contribution_id, supported sizes and configuration modes with list_dashboard_widget_types first. The grid is checked before the write, so an overlapping position is refused instead of shrinking the layout.",
+        description = "Add one catalog widget at specified grid coordinates. Look up its contribution_id, supported sizes and configuration modes with list_dashboard_widget_types first. The grid is checked before the write. A widget added with default settings may require configuration in Azure DevOps.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<AddDashboardWidgetResult>>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
@@ -597,7 +597,7 @@ impl rmcp::ServerHandler for AdoMcpHandler {
             .build();
 
         rmcp::model::ServerConfig::new(capabilities).with_instructions(format!(
-            "Azure DevOps MCP server — manage work items, projects, queries, and comments. Tools: {}. Start with get_status to verify connectivity and find your default project.",
+            "Azure DevOps MCP server for work items, projects, queries, comments, dashboards, and widgets. Tools: {}. Start with get_status to verify connectivity and find your default project. Use list_dashboards to find dashboard IDs and scopes before working with existing dashboards.",
             Tool::all_names(),
         ))
     }

@@ -90,7 +90,7 @@
         },
         {
           "const": "response_too_large",
-          "description": "The response or settings payload is larger than supported.",
+          "description": "The upstream response is larger than supported.",
           "type": "string"
         },
         {
@@ -339,61 +339,62 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "detail": false,
+        "hint": false,
+        "ok": {
+          "const": true
+        },
+        "reason": false,
+        "retry_after_seconds": false,
+        "write_outcome": false
+      },
+      "required": [
+        "data"
+      ]
+    },
+    {
+      "properties": {
+        "data": false,
+        "ok": {
+          "const": false
+        }
+      },
+      "required": [
+        "reason",
+        "detail",
+        "hint"
+      ]
+    }
+  ],
   "properties": {
     "data": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/GetDashboardWidgetResult"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/GetDashboardWidgetResult"
     },
     "detail": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "hint": {
-      "type": [
-        "string",
-        "null"
-      ]
+      "type": "string"
     },
     "ok": {
       "description": "`true` for a success, `false` for a refused operation.",
       "type": "boolean"
     },
     "reason": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/DashboardReason"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/DashboardReason"
     },
     "retry_after_seconds": {
       "description": "Present when Azure DevOps sent a usable `Retry-After`.",
       "format": "uint64",
       "minimum": 0,
-      "type": [
-        "integer",
-        "null"
-      ]
+      "type": "integer"
     },
     "write_outcome": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/DashboardWriteOutcome"
-        },
-        {
-          "type": "null"
-        }
-      ],
+      "$ref": "#/$defs/DashboardWriteOutcome",
       "description": "Present for mutations only."
     }
   },

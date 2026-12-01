@@ -127,10 +127,6 @@ impl DashboardClient for FakeDashboardClient {
         &self.base
     }
 
-    fn coordinate_basis(&self) -> i32 {
-        0
-    }
-
     fn deadline(&self) -> RequestDeadline {
         RequestDeadline::new(self.budget)
     }

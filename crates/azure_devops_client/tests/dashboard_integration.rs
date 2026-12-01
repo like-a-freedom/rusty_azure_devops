@@ -445,6 +445,29 @@ async fn malformed_list_is_not_empty_success() {
     assert!(list.is_empty());
 }
 
+#[tokio::test]
+async fn incomplete_team_page_is_rejected() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/_apis/projects/{PROJECT}/teams")))
+        .and(query_param("$top", "2"))
+        .and(query_param("$skip", "4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 2,
+            "value": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let dashboard_client = client(&server.uri(), ApiVersion::V7_1);
+    let error = dashboard_client
+        .list_teams(PROJECT, 2, 4, dashboard_client.deadline())
+        .await
+        .expect_err("an incomplete page must not be reported as empty");
+    assert_eq!(error.kind(), DashboardClientErrorKind::UnexpectedResponse);
+}
+
 /// A count larger than the returned page means the directory cannot be
 /// reported as a complete list.
 #[tokio::test]

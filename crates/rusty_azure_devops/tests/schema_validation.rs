@@ -459,6 +459,20 @@ fn dashboard_schemas_have_an_object_root_and_an_ok_discriminator() {
             jsonschema::is_valid(&output, &refusal),
             "{tool}: representative serialized refusal must validate: {refusal}"
         );
+        for invalid in [
+            json!({"ok": true}),
+            json!({"ok": false}),
+            json!({"ok": true, "data": null}),
+            json!({"ok": false, "reason": "invalid_input", "detail": "invalid input"}),
+            json!({"ok": false, "reason": null, "detail": "invalid input", "hint": "Retry"}),
+            json!({"ok": true, "data": success["data"], "reason": "invalid_input"}),
+            json!({"ok": false, "data": success["data"], "reason": refusal["reason"], "detail": refusal["detail"], "hint": refusal["hint"]}),
+        ] {
+            assert!(
+                !jsonschema::is_valid(&output, &invalid),
+                "{tool}: {invalid} must not validate"
+            );
+        }
     }
 }
 

@@ -26,10 +26,6 @@ pub(crate) const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Hard cap on a single HTTP request (spec: 8 s inside the operation budget).
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Connect timeout: shorter than the request slice so a dead host fails as a
-/// transport error instead of consuming the whole budget.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// Delay before the single allowed read replay when upstream says nothing.
 const READ_REPLAY_DELAY: Duration = Duration::from_millis(100);
 
@@ -58,7 +54,6 @@ impl DashboardHttp {
         max_body_bytes: usize,
     ) -> Result<Self, DashboardClientError> {
         let mut builder = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never());

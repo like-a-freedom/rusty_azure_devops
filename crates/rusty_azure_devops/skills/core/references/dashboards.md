@@ -109,7 +109,7 @@ it needs no layout check.
 | Let the widget use its defaults | none |
 | Copy settings from another widget | `--settings-file payload.json` (or `-` from a pipe) |
 | Replace settings and pin the format | `--settings-file payload.json --settings-version 1.0.0` |
-| Clear settings | `--clear-settings` (update only) |
+| Clear settings | Unsupported. `--clear-settings` on update returns `unsupported_configuration` |
 | Configure a Query Tile from a saved query | not supported as a typed workflow; use opaque settings only when you have a known payload |
 
 Settings are at most 64 KiB (65,536 bytes). They are opaque: the CLI does not

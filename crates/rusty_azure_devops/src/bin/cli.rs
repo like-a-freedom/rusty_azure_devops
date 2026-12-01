@@ -7,7 +7,7 @@ mod dashboard;
 
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
-    create_modules, domain::*, escape_terminal, format_add_comment_result, format_comments,
+    create_modules, domain::*, escape_terminal_inline, format_add_comment_result, format_comments,
     format_create_result, format_link_result, format_list_projects, format_query_results,
     format_search, format_status, format_work_item, parse_work_item_id, run_login, run_logout,
 };
@@ -402,7 +402,7 @@ enum Command {
         refresh_enabled: Option<bool>,
     },
 
-    #[doc = "Dashboards: change name, description or automatic refresh at an observed revision.\nOmitted flags are preserved. An update that changes nothing writes nothing.\n\nExample:\n  ado-cli update-dashboard <ID> --project-id <UUID> --if-revision 7 --name 'Release sync 2027'"]
+    #[doc = "Dashboards: change name, description or automatic refresh at an observed revision.\nOmitted flags are preserved. An update that changes nothing writes nothing.\n\nExample:\n  ado-cli update-dashboard <ID> --project-id <UUID> --scope project --if-revision 7 --name 'Release sync 2027'"]
     UpdateDashboard {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -427,7 +427,7 @@ enum Command {
         refresh_enabled: Option<bool>,
     },
 
-    #[doc = "Dashboards: delete a dashboard and all its widgets.\nRead it first and pass its exact name and observed delete revision.\nWithout --confirm-name, the CLI prompts only when stdin is a terminal and --json is off; otherwise it refuses.\n\nExample:\n  ado-cli delete-dashboard <ID> --project-id <UUID> --if-delete-revision <TOKEN> --confirm-name 'Release sync'"]
+    #[doc = "Dashboards: delete a dashboard and all its widgets.\nRead it first and pass its exact name and observed delete revision.\nWithout --confirm-name, the CLI prompts only when stdin is a terminal and --json is off; otherwise it refuses.\n\nExample:\n  ado-cli delete-dashboard <ID> --project-id <UUID> --scope project --if-delete-revision <TOKEN> --confirm-name 'Release sync'"]
     DeleteDashboard {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -467,7 +467,7 @@ enum Command {
         limit: Option<u32>,
     },
 
-    #[doc = "Dashboards: inspect one widget and its revision.\nSettings are large and may contain user content, so they are returned only with --include-settings.\n\nExample:\n  ado-cli get-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --include-settings"]
+    #[doc = "Dashboards: inspect one widget and its revision.\nSettings are large and may contain user content, so they are returned only with --include-settings.\n\nExample:\n  ado-cli get-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --scope project --include-settings"]
     GetDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -483,7 +483,7 @@ enum Command {
         include_settings: bool,
     },
 
-    #[doc = "Dashboards: add one catalog widget at fixed grid coordinates.\nLook up contribution_id, allowed sizes and configuration modes with list-dashboard-widget-types first.\nAn overlapping position is refused before the write.\n\nExample:\n  ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <UUID> \\\n    --contribution-id <ID> --name 'Key requirements' --row 0 --column 0 --rows 1 --columns 1 \\\n    --settings-file query-tile-settings.json"]
+    #[doc = "Dashboards: add one catalog widget at fixed grid coordinates.\nLook up contribution_id, allowed sizes and configuration modes with list-dashboard-widget-types first.\nAn overlapping position is refused before the write.\n\nExample:\n  ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <UUID> --scope project --contribution-id <ID> --name 'Key requirements' --row 0 --column 0 --rows 1 --columns 1 --settings-file query-tile-settings.json"]
     AddDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -516,10 +516,10 @@ enum Command {
         columns: i32,
 
         #[command(flatten)]
-        configuration: dashboard::ConfigurationArgs,
+        configuration: dashboard::SettingsArgs,
     },
 
-    #[doc = "Dashboards: rename, move, resize or reconfigure one widget at an observed revision.\nOmitted flags are preserved. A move or resize is checked against the grid and the catalog.\n\nExample:\n  ado-cli update-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> \\\n    --if-revision 3 --row 1 --column 0"]
+    #[doc = "Dashboards: rename, move, resize or reconfigure one widget at an observed revision.\nOmitted flags are preserved. Moves and resizes are checked against the grid. A resize also checks the catalog.\n\nExample:\n  ado-cli update-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --scope project --if-revision 3 --row 1 --column 0"]
     UpdateDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -555,10 +555,10 @@ enum Command {
         columns: Option<i32>,
 
         #[command(flatten)]
-        configuration: dashboard::ConfigurationArgs,
+        configuration: dashboard::UpdateConfigurationArgs,
     },
 
-    #[doc = "Dashboards: remove one widget after confirming its exact name and revision.\nThe dashboard and the widget's source data stay.\n\nExample:\n  ado-cli delete-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> \\\n    --if-revision 3 --confirm-name 'Key requirements'"]
+    #[doc = "Dashboards: remove one widget after confirming its exact name and revision.\nThe dashboard and the widget's source data stay.\n\nExample:\n  ado-cli delete-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --scope project --if-revision 3 --confirm-name 'Key requirements'"]
     DeleteDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -844,18 +844,21 @@ async fn dashboard_delete_confirmation(
             "dashboard delete snapshot",
         )
         .unwrap_or_else(|error| error.report(json));
-        eprintln!(
-            "Dashboard \"{}\" has {} widget(s) that will be deleted with it.",
-            escape_terminal(&preview.dashboard.name),
-            preview.dashboard.widget_count.unwrap_or(0)
+        let dashboard = preview.dashboard;
+        let prompt = format!(
+            "About to delete dashboard: {}\nID: {}\nScope: {}\nDelete revision: {}\nWidgets to delete: {}",
+            escape_terminal_inline(&dashboard.name),
+            escape_terminal_inline(&dashboard.dashboard_id),
+            dashboard::scope_label(&dashboard.scope),
+            escape_terminal_inline(expected_delete_revision),
+            dashboard.widget_count.unwrap_or(0),
         );
-        eprintln!("This check races with a concurrent edit; the delete re-reads the snapshot.");
-        let typed = dashboard::confirm_name(None, Some(&preview.dashboard.name), true)
+        let typed = dashboard::confirm_name(None, Some(prompt))
             .await
             .unwrap_or_else(|error| error.report(json));
         return typed;
     }
-    dashboard::confirm_name(confirm_name, None, !json)
+    dashboard::confirm_name(confirm_name, None)
         .await
         .unwrap_or_else(|error| error.report(json))
 }
@@ -887,12 +890,21 @@ async fn widget_delete_confirmation(
             "widget",
         )
         .unwrap_or_else(|error| error.report(json));
-        let typed = dashboard::confirm_name(None, Some(&preview.widget.name), true)
+        let widget = preview.widget;
+        let prompt = format!(
+            "About to delete widget: {}\nID: {}\nDashboard: {}\nScope: {}\nRevision: {}",
+            escape_terminal_inline(&widget.name),
+            escape_terminal_inline(&widget.widget_id),
+            escape_terminal_inline(&widget.dashboard_id),
+            dashboard::scope_label(&widget.scope),
+            escape_terminal_inline(expected_revision),
+        );
+        let typed = dashboard::confirm_name(None, Some(prompt))
             .await
             .unwrap_or_else(|error| error.report(json));
         return typed;
     }
-    dashboard::confirm_name(confirm_name, None, !json)
+    dashboard::confirm_name(confirm_name, None)
         .await
         .unwrap_or_else(|error| error.report(json))
 }
@@ -1354,6 +1366,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .for_add()
                 .await
                 .unwrap_or_else(|detail| dashboard::invalid_input(detail).report(cli.json));
+            let uses_default_settings = configuration.is_none();
             dashboard::report(
                 dashboards
                     .add_dashboard_widget(AddDashboardWidgetParams {
@@ -1367,7 +1380,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })
                     .await,
                 cli.json,
-                dashboard::widget_added,
+                |result| dashboard::widget_added(result, uses_default_settings),
             );
         }
         Command::UpdateDashboardWidget {

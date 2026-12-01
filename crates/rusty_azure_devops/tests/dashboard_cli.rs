@@ -17,6 +17,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
 const DASHBOARD: &str = "10000000-0000-4000-8000-000000000002";
 const WIDGET: &str = "10000000-0000-4000-8000-000000000003";
+const TEAM: &str = "10000000-0000-4000-8000-000000000004";
 
 /// A fresh, empty HOME so `config.yaml` from the developer machine is invisible.
 fn isolated_home() -> PathBuf {
@@ -348,6 +349,7 @@ fn dashboard_widget_help_uses_only_supported_query_tile_configuration() {
     let help = String::from_utf8_lossy(&output.stdout);
     assert!(help.contains("--settings-file"), "{help}");
     assert!(!help.contains("--query-id"), "{help}");
+    assert!(!help.contains("--clear-settings"), "{help}");
 }
 
 /// A read returns the shared envelope on stdout and exits 0.
@@ -683,6 +685,12 @@ async fn delete_tty_closed_input_refuses_without_hanging() {
         combined.contains("Type the exact name to confirm"),
         "{combined}"
     );
+    assert!(combined.contains(DASHBOARD), "{combined}");
+    assert!(
+        combined.contains(&format!("Scope: project {PROJECT}")),
+        "{combined}"
+    );
+    assert!(combined.contains(&revision), "{combined}");
     assert!(combined.contains("delete was not confirmed"), "{combined}");
     let requests = server.received_requests().await.unwrap_or_default();
     let dashboard_reads = requests
@@ -698,6 +706,50 @@ async fn delete_tty_closed_input_refuses_without_hanging() {
     assert!(
         requests.iter().all(|request| request.method != "DELETE"),
         "closed input must not delete: {requests:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn widget_delete_tty_identifies_the_widget_and_its_parent() {
+    let server = MockServer::start().await;
+    dashboard_delete_preview_routes(&server).await;
+
+    let result = run_in_pty(
+        &server,
+        &[
+            "delete-dashboard-widget",
+            DASHBOARD,
+            WIDGET,
+            "--project-id",
+            PROJECT,
+            "--scope",
+            "project",
+            "--if-revision",
+            "3",
+        ],
+        b"",
+    )
+    .await;
+
+    let combined = format!("{}{}", result.stdout, result.stderr);
+    assert_eq!(result.status, Some(3), "{combined}");
+    assert!(combined.contains("Query"), "{combined}");
+    assert!(combined.contains(WIDGET), "{combined}");
+    assert!(combined.contains(DASHBOARD), "{combined}");
+    assert!(
+        combined.contains(&format!("Scope: project {PROJECT}")),
+        "{combined}"
+    );
+    assert!(combined.contains("Revision: 3"), "{combined}");
+    assert!(combined.contains("re-reads"), "{combined}");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .all(|request| request.method != "DELETE")
     );
 }
 
@@ -747,6 +799,87 @@ async fn project_scope_refuses_an_ignored_team_id() {
     assert!(
         requests.iter().all(|request| request.method != "POST"),
         "a supplied team id must not be silently dropped"
+    );
+}
+
+#[tokio::test]
+async fn team_widget_add_prints_a_runnable_dashboard_follow_up() {
+    let server = MockServer::start().await;
+    let dashboard_path = format!("/{PROJECT}/{TEAM}/_apis/dashboard/dashboards/{DASHBOARD}");
+    Mock::given(method("GET"))
+        .and(path(&dashboard_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": DASHBOARD,
+            "name": "Team sync",
+            "dashboardScope": "project_Team",
+            "groupId": TEAM,
+            "widgets": []
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/dashboard/widgettypes")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "widgetTypes": [{
+                "name": "Tile",
+                "contributionId": "ms.example.Tile",
+                "isVisibleFromCatalog": true,
+                "isEnabled": true,
+                "allowedSizes": [{"rowSpan": 1, "columnSpan": 1}]
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{dashboard_path}/widgets")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": WIDGET,
+            "name": "Key requirements"
+        })))
+        .mount(&server)
+        .await;
+
+    let added = run(
+        &server,
+        &[
+            "add-dashboard-widget",
+            DASHBOARD,
+            "--project-id",
+            PROJECT,
+            "--scope",
+            "team",
+            "--team-id",
+            TEAM,
+            "--contribution-id",
+            "ms.example.Tile",
+            "--name",
+            "Key requirements",
+            "--row",
+            "0",
+            "--column",
+            "0",
+            "--rows",
+            "1",
+            "--columns",
+            "1",
+        ],
+    );
+    assert_eq!(added.status, Some(0), "{}", added.stderr);
+    let follow_up = added
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Next: ado-cli "))
+        .expect("follow-up command");
+    let args: Vec<_> = follow_up.split_whitespace().collect();
+    let read = run(&server, &args);
+    assert_eq!(read.status, Some(0), "{}\n{}", added.stdout, read.stderr);
+    assert_eq!(
+        json(&read.stdout)["data"]["dashboard"]["scope"]["team_id"],
+        TEAM
+    );
+    assert!(
+        !added.stdout.contains("at row"),
+        "the POST returned no position"
     );
 }
 

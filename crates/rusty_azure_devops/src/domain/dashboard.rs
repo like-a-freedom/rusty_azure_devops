@@ -103,7 +103,7 @@ pub enum DashboardReason {
     UpstreamUnavailable,
     /// Azure DevOps asked the caller to slow down.
     Throttled,
-    /// The response or settings payload is larger than supported.
+    /// The upstream response is larger than supported.
     ResponseTooLarge,
     /// The write may or may not have been applied.
     WriteOutcomeUnknown,
@@ -764,7 +764,7 @@ pub struct WidgetType {
     pub configuration_modes: Vec<ConfigurationMode>,
 }
 
-/// Largest settings payload this surface returns.
+/// Largest settings payload this surface accepts or returns, in UTF-8 bytes.
 pub const MAX_SETTINGS_BYTES: usize = 65_536;
 
 /// Longest dashboard or widget name this surface accepts.
@@ -941,23 +941,54 @@ pub enum ScopeKind {
 /// Fields that do not apply are omitted rather than set to null, so one schema
 /// covers both branches and the root stays an object.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = distinguish_result_outcomes)]
 pub struct DashboardToolResult<T> {
     /// `true` for a success, `false` for a refused operation.
-    pub ok: bool,
+    ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<T>,
+    #[schemars(with = "T")]
+    data: Option<T>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<DashboardReason>,
+    #[schemars(with = "DashboardReason")]
+    reason: Option<DashboardReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+    #[schemars(with = "String")]
+    detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
+    #[schemars(with = "String")]
+    hint: Option<String>,
     /// Present for mutations only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub write_outcome: Option<DashboardWriteOutcome>,
+    #[schemars(with = "DashboardWriteOutcome")]
+    write_outcome: Option<DashboardWriteOutcome>,
     /// Present when Azure DevOps sent a usable `Retry-After`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub retry_after_seconds: Option<u64>,
+    #[schemars(with = "u64")]
+    retry_after_seconds: Option<u64>,
+}
+
+fn distinguish_result_outcomes(schema: &mut Schema) {
+    schema.insert(
+        "oneOf".to_string(),
+        serde_json::json!([
+            {
+                "required": ["data"],
+                "properties": {
+                    "ok": {"const": true},
+                    "reason": false,
+                    "detail": false,
+                    "hint": false,
+                    "write_outcome": false,
+                    "retry_after_seconds": false
+                }
+            },
+            {
+                "required": ["reason", "detail", "hint"],
+                "properties": {"ok": {"const": false}, "data": false}
+            }
+        ]),
+    );
 }
 
 impl<T> DashboardToolResult<T> {

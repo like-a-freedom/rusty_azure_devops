@@ -41,7 +41,7 @@ const MODERN_VERSION: &str = "2026-07-28";
 /// gets: the newest one that still has a handshake.
 const NEWEST_WITH_INITIALIZE: &str = "2025-11-25";
 
-/// Exact tool surface as of base commit `6a944f8`, sorted.
+/// Expected MCP tool names, sorted.
 const EXPECTED_TOOLS: &[&str] = &[
     "add_comment",
     "add_dashboard_widget",
@@ -975,6 +975,27 @@ async fn malformed_dashboard_arguments_use_the_structured_tool_error() {
         &incomplete_add_configuration,
         "adding opaque settings requires the payload before any remote read",
     );
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["structuredContent"]["reason"], "invalid_input");
+
+    let oversized_settings = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "add_dashboard_widget",
+                "arguments": {
+                    "scope":{"kind":"project", "project_id":"10000000-0000-4000-8000-000000000001"},
+                    "dashboard_id":"10000000-0000-4000-8000-000000000002",
+                    "contribution_id":"ms.example.Tile",
+                    "name":"Query",
+                    "position":{"row":0,"column":0},
+                    "size":{"rows":1,"columns":1},
+                    "configuration":{"mode":"opaque", "settings":"é".repeat(32_769)}
+                }
+            }),
+        )
+        .await;
+    let result = assert_ok(&oversized_settings, "settings are bounded in UTF-8 bytes");
     assert_eq!(result["isError"], true);
     assert_eq!(result["structuredContent"]["reason"], "invalid_input");
 

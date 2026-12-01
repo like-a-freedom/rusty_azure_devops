@@ -625,12 +625,6 @@ pub trait DashboardClient: Send + Sync {
     /// The normalized REST base every path is appended to (no trailing slash).
     fn collection_base(&self) -> &str;
 
-    /// The coordinate basis the declared positions use: `0` or `1`.
-    ///
-    /// The adapter publishes positions on this basis and translates them to the
-    /// basis the profile accepts, so callers always work on one convention.
-    fn coordinate_basis(&self) -> i32;
-
     /// A deadline for one operation, using the configured budget.
     fn deadline(&self) -> RequestDeadline;
 
@@ -1017,10 +1011,6 @@ impl DashboardClient for AzureDashboardClient {
         &self.collection_base
     }
 
-    fn coordinate_basis(&self) -> i32 {
-        self.coordinate_basis
-    }
-
     fn deadline(&self) -> RequestDeadline {
         RequestDeadline::new(self.operation_budget)
     }
@@ -1061,6 +1051,7 @@ impl DashboardClient for AzureDashboardClient {
             self.dispatch("list_teams", Method::GET, segments, self.api.major_minor());
         dispatch.query = vec![("$top", top.to_string()), ("$skip", skip.to_string())];
         let list: WireList<WireTeam> = self.http.read(&dispatch, deadline).await?;
+        validate_complete_collection(&list, "team page")?;
         Ok(list.value.into_iter().map(team_record).collect())
     }
 
@@ -1156,7 +1147,7 @@ impl DashboardClient for AzureDashboardClient {
             self.api.dashboards(),
         );
         dispatch.json = Some(json(
-            &DashboardReplaceBody::from_request(request),
+            &DashboardReplaceBody::from_request(request)?,
             "replace_dashboard_metadata",
         )?);
         let mutation = self.http.write(&dispatch, deadline).await?;
@@ -1334,11 +1325,19 @@ struct DashboardReplaceBody {
 }
 
 impl DashboardReplaceBody {
-    fn from_request(request: &UpdateDashboardMetadataRequest) -> Self {
-        Self {
+    fn from_request(
+        request: &UpdateDashboardMetadataRequest,
+    ) -> Result<Self, DashboardClientError> {
+        let refresh_interval = request.refresh_interval_minutes.ok_or_else(|| {
+            DashboardClientError::new(
+                DashboardClientErrorKind::UnsupportedOperation,
+                "replacing dashboard metadata requires an observed or explicit refresh interval",
+            )
+        })?;
+        Ok(Self {
             name: request.name.clone(),
             description: request.description.clone(),
-            refresh_interval: request.refresh_interval_minutes,
+            refresh_interval,
             dashboard_scope: request
                 .scope_kind
                 .as_ref()
@@ -1347,7 +1346,7 @@ impl DashboardReplaceBody {
             owner_id: request.owner_id.clone(),
             group_id: request.team_id.clone(),
             etag: request.expected_revision.clone(),
-        }
+        })
     }
 }
 

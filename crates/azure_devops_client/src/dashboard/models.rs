@@ -261,8 +261,6 @@ pub(super) struct WireDashboard {
     pub description: Option<String>,
     #[serde(rename = "eTag", default)]
     pub etag: Option<String>,
-    #[serde(default)]
-    pub url: Option<String>,
     #[serde(rename = "dashboardScope", default)]
     pub dashboard_scope: Option<String>,
     #[serde(rename = "refreshInterval", default)]
@@ -289,8 +287,6 @@ pub(super) struct WireWidget {
     pub etag: Option<String>,
     #[serde(rename = "contributionId", default)]
     pub contribution_id: Option<String>,
-    #[serde(rename = "typeId", default)]
-    pub type_id: Option<String>,
     #[serde(default)]
     pub position: Option<WirePosition>,
     #[serde(default)]
@@ -301,12 +297,6 @@ pub(super) struct WireWidget {
     pub settings: Explicit<serde_json::Value>,
     #[serde(rename = "settingsVersion", default)]
     pub settings_version: Option<WireSettingsVersion>,
-    #[serde(default)]
-    pub dashboard: Option<WireDashboardRef>,
-    #[serde(rename = "areSettingsBlocked", default)]
-    pub are_settings_blocked: Option<bool>,
-    #[serde(rename = "isNameConfigurable", default)]
-    pub is_name_configurable: Option<bool>,
 }
 
 /// One entry of the widget catalog.
@@ -316,8 +306,6 @@ pub(super) struct WireWidgetType {
     /// `typeId`; such an entry is read-only for us.
     #[serde(rename = "contributionId", default)]
     pub contribution_id: Option<String>,
-    #[serde(rename = "typeId", default)]
-    pub type_id: Option<String>,
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -373,7 +361,8 @@ impl CreateDashboardRequest {
 pub struct UpdateDashboardMetadataRequest {
     pub name: String,
     pub description: Option<String>,
-    pub refresh_interval_minutes: i64,
+    /// An observed or explicitly requested interval. A replacement needs one.
+    pub refresh_interval_minutes: Option<i64>,
     pub scope_kind: Option<DashboardScopeKind>,
     pub position: Option<i64>,
     pub owner_id: Option<String>,
@@ -387,10 +376,7 @@ impl UpdateDashboardMetadataRequest {
         Self {
             name: observed.name.clone(),
             description: observed.description.clone(),
-            refresh_interval_minutes: observed
-                .refresh
-                .map(RefreshInterval::rest_value)
-                .unwrap_or(0),
+            refresh_interval_minutes: observed.refresh.map(RefreshInterval::rest_value),
             scope_kind: observed.scope_kind.clone(),
             position: observed.position,
             owner_id: observed.owner_id.clone(),
@@ -413,7 +399,7 @@ impl UpdateDashboardMetadataRequest {
 
     /// Replace the automatic-refresh interval in minutes (`0` = off).
     pub fn with_refresh_interval_minutes(mut self, minutes: i64) -> Self {
-        self.refresh_interval_minutes = minutes;
+        self.refresh_interval_minutes = Some(minutes);
         self
     }
 }
@@ -521,7 +507,7 @@ mod tests {
 
         assert_eq!(request.expected_revision.as_deref(), Some("7"));
         assert_eq!(request.scope_kind, Some(DashboardScopeKind::Project));
-        assert_eq!(request.refresh_interval_minutes, 5);
+        assert_eq!(request.refresh_interval_minutes, Some(5));
         assert_eq!(request.position, Some(1));
     }
 

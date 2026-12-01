@@ -12,14 +12,11 @@ use rusty_azure_devops::{
     AddDashboardWidgetResult, AddWidgetConfiguration, CommandError, CreateDashboardResult,
     DashboardError, DashboardReason, DashboardToolResult, DeleteDashboardResult,
     DeleteDashboardWidgetResult, GetDashboardResult, GetDashboardWidgetResult,
-    ListDashboardWidgetTypesResult, ListDashboardsResult, ListTeamsResult, Position, Scope, Size,
-    UpdateDashboardResult, UpdateDashboardWidgetResult, UpdateWidgetConfiguration,
-    WidgetSettingsInput, escape_terminal, escape_terminal_inline,
+    ListDashboardWidgetTypesResult, ListDashboardsResult, ListTeamsResult, MAX_SETTINGS_BYTES,
+    Position, Scope, Size, UpdateDashboardResult, UpdateDashboardWidgetResult,
+    UpdateWidgetConfiguration, WidgetSettingsInput, escape_terminal, escape_terminal_inline,
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
-
-/// Largest settings payload the CLI will read from a file or stdin.
-const MAX_SETTINGS_BYTES: usize = 65_536;
 
 /// `--project-id`, `--scope`, `--team-id`, shared by every object command.
 #[derive(Args, Debug, Clone)]
@@ -60,23 +57,19 @@ impl ScopeArgs {
     }
 }
 
-/// `--settings-file`, `--clear-settings`, `--settings-version`.
+/// `--settings-file` and `--settings-version`, shared by add and update.
 #[derive(Args, Debug, Clone)]
-pub(crate) struct ConfigurationArgs {
+pub(crate) struct SettingsArgs {
     /// UTF-8 file holding the opaque settings payload; '-' reads stdin.
-    #[arg(long, value_name = "FILE", conflicts_with = "clear_settings")]
+    #[arg(long, value_name = "FILE")]
     pub(crate) settings_file: Option<String>,
-
-    /// Clear the stored settings (update only).
-    #[arg(long)]
-    pub(crate) clear_settings: bool,
 
     /// Settings format version, MAJOR.MINOR.PATCH.
     #[arg(long, value_name = "MAJOR.MINOR.PATCH")]
     pub(crate) settings_version: Option<String>,
 }
 
-impl ConfigurationArgs {
+impl SettingsArgs {
     fn version(&self) -> Result<Option<rusty_azure_devops::SettingsVersion>, String> {
         let Some(raw) = self.settings_version.as_deref() else {
             return Ok(None);
@@ -106,40 +99,58 @@ impl ConfigurationArgs {
 
     /// Build the configuration for a new widget, if one was requested.
     pub(crate) async fn for_add(&self) -> Result<Option<AddWidgetConfiguration>, String> {
-        if self.clear_settings {
-            return Err("--clear-settings is only valid on update-dashboard-widget".into());
-        }
-        if let Some(path) = &self.settings_file {
-            let settings = read_settings(path).await?;
-            return Ok(Some(AddWidgetConfiguration::Opaque {
+        Ok(self.payload().await?.map(|(settings, settings_version)| {
+            AddWidgetConfiguration::Opaque {
                 settings,
-                settings_version: self.version()?,
-            }));
+                settings_version,
+            }
+        }))
+    }
+
+    async fn payload(
+        &self,
+    ) -> Result<Option<(String, Option<rusty_azure_devops::SettingsVersion>)>, String> {
+        if let Some(path) = &self.settings_file {
+            let version = self.version()?;
+            return Ok(Some((read_settings(path).await?, version)));
         }
         if self.settings_version.is_some() {
-            return Err("--settings-version requires --settings-file or --clear-settings".into());
+            return Err("--settings-version requires --settings-file".into());
         }
         Ok(None)
     }
+}
 
+#[derive(Args, Debug, Clone)]
+pub(crate) struct UpdateConfigurationArgs {
+    #[command(flatten)]
+    pub(crate) settings: SettingsArgs,
+
+    /// Request a settings clear. Azure DevOps ignores this payload, so the
+    /// command returns unsupported_configuration without sending a write.
+    #[arg(long, conflicts_with = "settings_file")]
+    pub(crate) clear_settings: bool,
+}
+
+impl UpdateConfigurationArgs {
     /// Build a configuration change for an existing widget, if one was asked for.
     pub(crate) async fn for_update(&self) -> Result<Option<UpdateWidgetConfiguration>, String> {
         if self.clear_settings {
             return Ok(Some(UpdateWidgetConfiguration::Opaque {
                 settings: WidgetSettingsInput::Null(()),
-                settings_version: self.version()?,
+                settings_version: self.settings.version()?,
             }));
         }
-        if let Some(path) = &self.settings_file {
-            return Ok(Some(UpdateWidgetConfiguration::Opaque {
-                settings: WidgetSettingsInput::Value(read_settings(path).await?),
-                settings_version: self.version()?,
-            }));
-        }
-        if self.settings_version.is_some() {
-            return Err("--settings-version requires --settings-file or --clear-settings".into());
-        }
-        Ok(None)
+        Ok(self
+            .settings
+            .payload()
+            .await?
+            .map(
+                |(settings, settings_version)| UpdateWidgetConfiguration::Opaque {
+                    settings: WidgetSettingsInput::Value(settings),
+                    settings_version,
+                },
+            ))
     }
 }
 
@@ -196,13 +207,12 @@ pub(crate) fn invalid_input(detail: String) -> CommandError {
 /// `confirmation_required`, so an agent never deletes by guessing.
 pub(crate) async fn confirm_name(
     provided: Option<String>,
-    observed_hint: Option<&str>,
-    allow_prompt: bool,
+    preview: Option<String>,
 ) -> Result<String, CommandError> {
     if let Some(name) = provided {
         return Ok(name);
     }
-    if !allow_prompt || !std::io::stdin().is_terminal() {
+    let Some(preview) = preview.filter(|_| std::io::stdin().is_terminal()) else {
         return Err(CommandError::from(DashboardError::new(
             DashboardReason::ConfirmationRequired,
             "delete needs --confirm-name outside an interactive terminal",
@@ -210,9 +220,8 @@ pub(crate) async fn confirm_name(
         .with_hint(
             "Read the object, then pass its exact name with --confirm-name and the observed revision.",
         )));
-    }
-    let observed_hint = observed_hint.map(str::to_owned);
-    tokio::task::spawn_blocking(move || prompt_confirm_name(observed_hint))
+    };
+    tokio::task::spawn_blocking(move || prompt_confirm_name(&preview))
         .await
         .map_err(|_| confirmation_error("the confirmation input task failed"))?
 }
@@ -241,13 +250,9 @@ pub(crate) fn require_matching_revision(
     Ok(())
 }
 
-fn prompt_confirm_name(observed_hint: Option<String>) -> Result<String, CommandError> {
-    match observed_hint.as_deref() {
-        Some(name) => {
-            eprintln!("About to delete: {}", escape_terminal_inline(name));
-        }
-        None => eprintln!("About to delete the object you named."),
-    }
+fn prompt_confirm_name(preview: &str) -> Result<String, CommandError> {
+    eprintln!("{preview}");
+    eprintln!("A concurrent edit is possible. The delete re-reads the target.");
     eprintln!("Type the exact name to confirm:");
     let mut line = String::new();
     if std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line).is_err() {
@@ -311,7 +316,7 @@ fn print_page(
     }
 }
 
-fn scope_label(scope: &Scope) -> String {
+pub(crate) fn scope_label(scope: &Scope) -> String {
     match scope {
         Scope::Project { project_id } => {
             format!("project {}", escape_terminal_inline(project_id))
@@ -452,7 +457,7 @@ pub(crate) fn dashboard_created(result: &CreateDashboardResult) {
     println!("Created dashboard.");
     print_dashboard_header(&result.dashboard);
     println!(
-        "Next: ado-cli list-dashboard-widget-types --project-id {} --search 'Query Tile'",
+        "Next: ado-cli list-dashboard-widget-types --project-id {}",
         escape_terminal_inline(result.dashboard.scope.project_id())
     );
 }
@@ -584,13 +589,16 @@ pub(crate) fn widget(result: &GetDashboardWidgetResult) {
     }
 }
 
-pub(crate) fn widget_added(result: &AddDashboardWidgetResult) {
+pub(crate) fn widget_added(result: &AddDashboardWidgetResult, uses_default_settings: bool) {
     let widget = &result.widget;
-    println!(
-        "Added widget at row {} column {}.",
-        widget.position.map(|p| p.row).unwrap_or(0),
-        widget.position.map(|p| p.column).unwrap_or(0)
-    );
+    if let Some(position) = widget.position {
+        println!(
+            "Added widget at row {} column {}.",
+            position.row, position.column
+        );
+    } else {
+        println!("Added widget.");
+    }
     print_widget_identity(
         &widget.name,
         &widget.widget_id,
@@ -598,8 +606,14 @@ pub(crate) fn widget_added(result: &AddDashboardWidgetResult) {
         &widget.scope,
         widget.revision.as_deref(),
     );
+    if uses_default_settings {
+        println!("This widget may require configuration in Azure DevOps.");
+    }
+    let team_arg = widget.scope.team_id().map_or_else(String::new, |team_id| {
+        format!(" --team-id {}", escape_terminal_inline(team_id))
+    });
     println!(
-        "Next: ado-cli get-dashboard {} --project-id {} --scope {} --json",
+        "Next: ado-cli get-dashboard {} --project-id {} --scope {}{team_arg} --json",
         escape_terminal_inline(&widget.dashboard_id),
         escape_terminal_inline(widget.scope.project_id()),
         widget.scope.kind_str()
@@ -653,9 +667,8 @@ mod tests {
 
     #[test]
     fn settings_version_parses_three_components() {
-        let args = ConfigurationArgs {
+        let args = SettingsArgs {
             settings_file: Some("payload.json".into()),
-            clear_settings: false,
             settings_version: Some("1.2.3".into()),
         };
         let version = args.version().expect("version").expect("some");
@@ -663,7 +676,7 @@ mod tests {
         assert_eq!(version.minor, 2);
         assert_eq!(version.patch, 3);
 
-        let bad = ConfigurationArgs {
+        let bad = SettingsArgs {
             settings_version: Some("1.2".into()),
             ..args
         };
@@ -671,13 +684,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clear_settings_is_rejected_for_add() {
-        let args = ConfigurationArgs {
-            settings_file: None,
+    async fn clear_settings_requests_an_explicit_null() {
+        let args = UpdateConfigurationArgs {
+            settings: SettingsArgs {
+                settings_file: None,
+                settings_version: None,
+            },
             clear_settings: true,
-            settings_version: None,
         };
-        assert!(args.for_add().await.is_err());
         assert!(matches!(
             args.for_update().await,
             Ok(Some(UpdateWidgetConfiguration::Opaque {
@@ -705,7 +719,7 @@ mod tests {
 
     #[tokio::test]
     async fn delete_without_a_name_outside_a_terminal_asks_for_confirmation() {
-        let error = confirm_name(None, Some("Release sync"), true)
+        let error = confirm_name(None, Some("Release sync".into()))
             .await
             .expect_err("no TTY in tests");
         assert_eq!(error.reason, "confirmation_required");
@@ -715,7 +729,7 @@ mod tests {
     #[tokio::test]
     async fn an_explicit_name_is_used_verbatim() {
         assert_eq!(
-            confirm_name(Some("  Release sync ".into()), None, false)
+            confirm_name(Some("  Release sync ".into()), None)
                 .await
                 .expect("explicit"),
             "  Release sync ",
@@ -725,7 +739,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_delete_never_prompts_for_a_confirmation_name() {
-        let error = confirm_name(None, None, false)
+        let error = confirm_name(None, None)
             .await
             .expect_err("JSON mode cannot prompt");
         assert_eq!(error.reason, "confirmation_required");
