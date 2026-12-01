@@ -71,7 +71,8 @@
       "type": "boolean"
     },
     "scope": {
-      "$ref": "#/$defs/Scope"
+      "$ref": "#/$defs/Scope",
+      "description": "Explicit project or team scope for the new dashboard."
     }
   },
   "required": [

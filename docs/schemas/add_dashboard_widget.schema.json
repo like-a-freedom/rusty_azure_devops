@@ -5,12 +5,14 @@
       "description": "Grid cell, zero-based from the top-left corner.",
       "properties": {
         "column": {
+          "description": "Zero-based column from the left.",
           "format": "int32",
           "maximum": 999,
           "minimum": 0,
           "type": "integer"
         },
         "row": {
+          "description": "Zero-based row from the top.",
           "format": "int32",
           "maximum": 999,
           "minimum": 0,
@@ -79,12 +81,14 @@
       "description": "Widget footprint in grid cells.",
       "properties": {
         "columns": {
+          "description": "Width in cells.",
           "format": "int32",
           "maximum": 1000,
           "minimum": 1,
           "type": "integer"
         },
         "rows": {
+          "description": "Height in cells.",
           "format": "int32",
           "maximum": 1000,
           "minimum": 1,
@@ -176,6 +180,7 @@
       "type": "string"
     },
     "dashboard_id": {
+      "description": "Dashboard GUID from list_dashboards or create_dashboard.",
       "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "type": "string"
     },
@@ -186,13 +191,16 @@
       "type": "string"
     },
     "position": {
-      "$ref": "#/$defs/Position"
+      "$ref": "#/$defs/Position",
+      "description": "Zero-based position of the widget’s top-left cell."
     },
     "scope": {
-      "$ref": "#/$defs/Scope"
+      "$ref": "#/$defs/Scope",
+      "description": "Use the dashboard scope from discovery."
     },
     "size": {
-      "$ref": "#/$defs/Size"
+      "$ref": "#/$defs/Size",
+      "description": "Widget footprint in cells. Use a size from the catalog."
     }
   },
   "required": [

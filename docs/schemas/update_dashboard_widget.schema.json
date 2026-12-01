@@ -121,12 +121,14 @@
           "description": "New grid cell.",
           "properties": {
             "column": {
+              "description": "Zero-based column from the left.",
               "format": "int32",
               "maximum": 999,
               "minimum": 0,
               "type": "integer"
             },
             "row": {
+              "description": "Zero-based row from the top.",
               "format": "int32",
               "maximum": 999,
               "minimum": 0,
@@ -144,12 +146,14 @@
           "description": "New footprint.",
           "properties": {
             "columns": {
+              "description": "Width in cells.",
               "format": "int32",
               "maximum": 1000,
               "minimum": 1,
               "type": "integer"
             },
             "rows": {
+              "description": "Height in cells.",
               "format": "int32",
               "maximum": 1000,
               "minimum": 1,
@@ -184,9 +188,11 @@
   "additionalProperties": false,
   "properties": {
     "changes": {
-      "$ref": "#/$defs/WidgetChanges"
+      "$ref": "#/$defs/WidgetChanges",
+      "description": "Widget fields to change. Omitted fields keep their current values."
     },
     "dashboard_id": {
+      "description": "Dashboard GUID from list_dashboards or create_dashboard.",
       "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "type": "string"
     },
@@ -197,9 +203,11 @@
       "type": "string"
     },
     "scope": {
-      "$ref": "#/$defs/Scope"
+      "$ref": "#/$defs/Scope",
+      "description": "Use the dashboard scope from discovery."
     },
     "widget_id": {
+      "description": "Widget GUID from the dashboard layout.",
       "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "type": "string"
     }

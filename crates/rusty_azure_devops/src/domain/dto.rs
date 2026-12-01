@@ -34,10 +34,13 @@ impl WorkItemId {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct WorkItemFields {
     #[serde(rename = "System.Title", skip_serializing_if = "Option::is_none")]
+    /// Work item title. Required on creation.
     pub title: Option<String>,
     #[serde(rename = "System.Description", skip_serializing_if = "Option::is_none")]
+    /// Description in HTML when writing through MCP.
     pub description: Option<String>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    /// Other fields keyed by Azure DevOps reference name.
     pub extra: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 }
 
@@ -48,14 +51,18 @@ pub struct WorkItemFields {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RelationAttributes {
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Text attached to the relation.
     pub comment: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RelationDto {
+    /// Target REST URL or hyperlink URL.
     pub url: String,
+    /// Relation reference name, such as System.LinkTypes.Related.
     pub rel: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Optional metadata for this relation.
     pub attributes: Option<RelationAttributes>,
 }
 
@@ -73,9 +80,13 @@ impl RelationDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CommentDto {
+    /// Comment ID returned by Azure DevOps.
     pub id: Option<i64>,
+    /// Comment author reported by Azure DevOps.
     pub author: Option<String>,
+    /// Comment body.
     pub text: String,
+    /// Creation timestamp reported by Azure DevOps.
     pub created_at: Option<String>,
 }
 
@@ -192,6 +203,7 @@ pub struct ListProjectsResult {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct GetWorkitemCommentsParams {
+    /// Work item ID.
     pub id: WorkItemId,
 }
 
@@ -208,7 +220,9 @@ pub struct GetWorkitemCommentsResult {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct AddCommentParams {
+    /// Work item ID.
     pub id: WorkItemId,
+    /// Comment text to post.
     pub text: String,
 }
 

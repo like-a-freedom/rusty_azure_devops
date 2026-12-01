@@ -162,9 +162,9 @@ and `_queries/query-edit/GUID` URL shapes are accepted.
 
 ### `ado-cli skills`
 
-Serves these built-in skills from inside the binary, so they always match
-the installed version. `ado-cli skills list`, `ado-cli skills get <NAME>`,
-`ado-cli skills get <NAME> --full`, `ado-cli skills path`.
+Run `ado-cli skills list` to discover guides and `ado-cli skills get <NAME>` to
+read an entry point. Add `--ref references/<file>.md` to load one reference.
+Use `--full` to load all references or `ado-cli skills path` to see the catalog source.
 
 ### Dashboard commands
 

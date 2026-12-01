@@ -55,19 +55,17 @@ fn parse_relation(s: &str) -> Result<RelationDto, String> {
     })
 }
 
-/// Azure DevOps CLI client. Agent-first tool for work item, project, and
-/// comment operations. All commands accept --json for machine-readable output.
-/// Credentials: ado-cli login (recommended), --token flag, ADO_TOKEN env var, or config.yaml. See status.
+/// Manage Azure DevOps work items, queries, and dashboards.
 #[derive(Parser)]
 #[command(
     name = "ado-cli",
     version,
-    about = "Azure DevOps CLI client",
-    after_help = "Agent skills: run 'ado-cli skills list' to see built-in usage guides."
+    about = "Manage Azure DevOps work items, queries, and dashboards",
+    after_help = "Start with 'ado-cli login'. Find usage guides with 'ado-cli skills list'."
 )]
 struct Cli {
     /// Personal Access Token. Overrides ADO_TOKEN env var and config.yaml.
-    /// Ali: set ADO_TOKEN env var to avoid passing --token every time.
+    /// Use ADO_TOKEN to keep the token out of command arguments.
     #[arg(long, global = true)]
     token: Option<String>,
 
@@ -76,7 +74,7 @@ struct Cli {
     #[arg(long, global = true)]
     base_url: Option<String>,
 
-    /// Output as JSON instead of human-readable text.
+    /// Print machine-readable JSON.
     #[arg(long, global = true, default_value_t = false)]
     json: bool,
 
@@ -86,7 +84,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    #[doc = "Log in: save PAT + server URL to ~/.config/rusty_azure_devops/config.yaml.\nPrompts for missing --base-url / --token (TTY only, token input hidden).\nHeadless/agents: pass --base-url with --token, --token-stdin (pipe), or ADO_TOKEN env.\nValidates against the server before saving (skip with --no-verify).\nRefuses to overwrite an existing config without --force (exit 3).\nExit codes: 0 ok, 2 usage, 3 needs --force, 1 other failures.\n\nExamples:\n  ado-cli login\n  ado-cli login --base-url https://tfs.example.com/tfs/DefaultCollection\n  echo \"$PAT\" | ado-cli login --base-url https://host/tfs/Coll --token-stdin --json\n  ADO_TOKEN=pat123 ado-cli login --base-url https://host/tfs/Coll --no-verify\n  ado-cli login --base-url https://dev.azure.com/myorg --organization myorg --project Demo --force"]
+    /// Save connection settings and a personal access token.
+    ///
+    /// Missing credentials prompt on a terminal. In automation, use ADO_TOKEN or --token-stdin.
     Login {
         /// Base URL (e.g. https://tfs.example.com/tfs/DefaultCollection or https://dev.azure.com/myorg).
         /// Falls back to ADO_BASE_URL env, then prompts (TTY only).
@@ -128,13 +128,12 @@ enum Command {
         no_verify: bool,
     },
 
-    #[doc = "Log out: delete ~/.config/rusty_azure_devops/config.yaml."]
+    /// Delete the saved connection settings and token.
     Logout {},
 
-    #[doc = "Get server status. Shows connection health, project count, and configured default project.\nAlso shows config with --show-secrets (token presence, base URL, default project)."]
+    /// Check connectivity, project count, and the configured default project.
     Status {
         /// Show non-sensitive config: token presence, base URL, default project.
-        /// These are not secrets — safe to read.
         #[arg(long)]
         show_secrets: bool,
 
@@ -143,7 +142,7 @@ enum Command {
         include_projects: bool,
     },
 
-    #[doc = "List Azure DevOps team projects. Default returns all projects.\nUse --offset and --limit to page through large lists."]
+    /// List Azure DevOps projects with optional pagination.
     ListProjects {
         /// Number of projects to skip (pagination). Use with --limit.
         #[arg(long)]
@@ -154,7 +153,9 @@ enum Command {
         limit: Option<usize>,
     },
 
-    #[doc = "Get a work item by ID. Returns a curated set of fields by default:\nid, rev, type, state, title, assignee, dates, tags, team project.\nUse --fields to select specific fields, or --fields '*' for all.\nUse --description to include System.Description (HTML→Markdown).\nThe returned Markdown can be fed back via --description or\n--field 'System.Description=...' on create/update (auto-converted back to HTML).\nUse --comments to fetch the discussion thread.\nUse --expand 'relations' or --expand 'All' for Azure API expand.\n\nOn-prem TFS: --expand drops --fields (server limitation). Use --comments\ninstead of --expand 'Comments' (not supported on-prem)."]
+    /// Read a work item by ID.
+    ///
+    /// For Azure DevOps Server, use --comments for discussion and choose either --expand or --fields.
     GetWorkItem {
         /// Work item ID (integer).
         id: String,
@@ -173,7 +174,7 @@ enum Command {
         #[arg(long)]
         comments: bool,
 
-        /// Include System.Description as Markdown (HTML converted to plain text).
+        /// Include System.Description as Markdown.
         #[arg(long)]
         description: bool,
 
@@ -182,7 +183,9 @@ enum Command {
         format: Option<String>,
     },
 
-    #[doc = "Create a work item in a project. Requires --project, --type, and --title.\nUse --field to set any work item field by reference name.\nUse --field multiple times to set multiple fields.\n\nCommon field reference names:\n  System.Title                       — title (also via --title)\n  System.Description                  — description (also via --description)\n  System.AssignedTo                   — assignee (e.g. 'user@example.com')\n  System.AreaPath                     — area path (e.g. 'Project\\\\Team')\n  System.IterationPath                — iteration path\n  System.Tags                         — semicolon-separated tags (e.g. 'urgent;ops')\n  Microsoft.VSTS.CMMI.RequirementType — 'Functional', 'Business Requirement', etc.\n  Custom.*                            — custom fields\n\nExamples:\n  ado-cli create-work-item --project MyProject --type Requirement --title 'Demo'\n  ado-cli create-work-item --project MyProject --type Task --title 'Fix' \\\n    --field 'System.Tags=urgent' \\\n    --field 'System.AreaPath=MyProject\\\\Team'"]
+    /// Create a work item.
+    ///
+    /// For field names and examples, run ado-cli skills get core --ref references/fields.md.
     CreateWorkItem {
         /// Project name (e.g. 'MyProject'). List projects first.
         #[arg(long)]
@@ -217,13 +220,14 @@ enum Command {
         comments: Vec<String>,
     },
 
-    #[doc = "Update a work item by ID. Use --field KEY=VALUE for simple field updates\n(repeatable), or --patch for arbitrary JSON Patch operations.\nUse --expected-rev to prevent overwriting concurrent edits.\n\nExamples:\n  ado-cli update-work-item 123 --field 'System.Tags=urgent'\n  ado-cli update-work-item 123 --field 'System.State=Resolved'\n  ado-cli update-work-item 123 --patch '[{\"op\":\"add\",\"path\":\"/relations/-\",\"value\":...}]'\n\nTip: --field generates 'replace' ops (works on existing fields).\n     For adding tags, use --field 'System.Tags=newtag' (overwrites existing tags)."]
+    /// Update a work item by ID.
+    ///
+    /// Pass the observed revision with --expected-rev to guard against concurrent edits.
     UpdateWorkItem {
         /// Work item ID (integer).
         id: String,
 
-        /// JSON Patch array for complex updates (alternative to --field).
-        /// Use for: adding relations, nested operations, or when --field is not enough.
+        /// JSON Patch array for operations such as adding relations.
         #[arg(long)]
         patch: Option<String>,
 
@@ -238,7 +242,7 @@ enum Command {
         expected_rev: Option<u64>,
     },
 
-    #[doc = "Manage work item links (relations).\nActions: 'add' (create a link) or 'remove' (delete a link from source to target).\nLink types: System.LinkTypes.Related, Hierarchy-Forward, Dependency-Forward,\nMicrosoft.VSTS.Common.Implementation, Hyperlink, etc.\n\nExamples:\n  ado-cli manage-link add 123 456 --link-type System.LinkTypes.Related\n  ado-cli manage-link add 123 456 --link-type Hierarchy-Forward --comment 'parent'\n  ado-cli manage-link remove 123 456"]
+    /// Add or remove a relation from a work item to another work item or a URL.
     ManageLink {
         /// Action: 'add' or 'remove'.
         action: String,
@@ -259,13 +263,13 @@ enum Command {
         comment: Option<String>,
     },
 
-    #[doc = "Search work items using WIQL (Work Item Query Language).\nReturns IDs by default; add --details for full records.\nPROJECT defaults to the configured default project if omitted.\n\nExamples:\n  ado-cli search\n  ado-cli search MyProject --details\n  ado-cli search --wiql \"SELECT [Id] FROM WorkItems WHERE [State] = 'Active'\" --details\n  ado-cli search --wiql \"SELECT [Id] FROM WorkItems WHERE [System.Title] CONTAINS 'foo' AND [System.TeamProject] = 'MyProject'\""]
+    /// Search work items with WIQL. Returns IDs by default.
     Search {
         /// Project name. Defaults to configured default project if omitted.
         project: Option<String>,
 
-        /// WIQL query string. Example: "SELECT [Id] FROM WorkItems WHERE [State] = 'Active'"
-        /// When omitted, returns work items assigned to the caller (if supported).
+        /// WIQL query, such as SELECT [System.Id] FROM WorkItems WHERE [System.State] = 'Active'.
+        /// Supply a query to return matching work items.
         #[arg(long)]
         wiql: Option<String>,
 
@@ -287,13 +291,15 @@ enum Command {
         format: Option<String>,
     },
 
-    #[doc = "Get all comments (discussion thread) for a work item by ID.\nReturns comment text, author name, and creation date.\nRecommended on-prem: use 'comments' instead of --expand 'Comments'."]
+    /// Read a work item’s discussion.
     Comments {
         /// Work item ID (integer).
         id: String,
     },
 
-    #[doc = "Add a discussion comment to a work item by ID.\nThe comment appears in the work item's discussion thread.\nOn-prem TFS: falls back to System.History field if the Comments API is unavailable.\n\nExamples:\n  ado-cli add-comment 123 'Build passed'\n  ado-cli add-comment 123 'Investigate flaky test in CI'"]
+    /// Post a work item comment.
+    ///
+    /// On Azure DevOps Server, the comment may be recorded in System.History when the Comments API is unavailable.
     AddComment {
         /// Work item ID (integer).
         id: String,
@@ -302,9 +308,9 @@ enum Command {
         text: String,
     },
 
-    #[doc = "Execute a saved Azure DevOps query by URL or (project, query_id).\nReturns work item IDs. Supports query URLs from both on-prem and cloud.\nAccepts both '.../_queries/query/GUID' and '.../_queries/query-edit/GUID' URL shapes.\n\nExamples:\n  ado-cli get-query-results --url 'https://host/Project/_queries/query/GUID'\n  ado-cli get-query-results --project MyProject --query-id '1c3ed7b3-...'\n  ado-cli get-query-results --url '...' --offset 200 --limit 100"]
+    /// Run a saved query by URL or by project and query ID. Returns work item IDs.
     GetQueryResults {
-        /// Full query URL (e.g. https://host/Project/_queries/query/GUID).
+        /// Full query or query-edit URL for a saved query.
         #[arg(long)]
         url: Option<String>,
 
@@ -325,7 +331,7 @@ enum Command {
         limit: Option<usize>,
     },
 
-    #[doc = "Dashboards: list visible teams in a project.\nUse the returned team ID for --scope team on the other dashboard commands.\n\nExample:\n  ado-cli list-teams --project Delivery"]
+    /// Dashboards: list visible teams and their IDs in a project.
     ListTeams {
         /// Project name or GUID.
         #[arg(long)]
@@ -340,7 +346,9 @@ enum Command {
         limit: Option<u32>,
     },
 
-    #[doc = "Dashboards: find visible dashboards by project, scope or name.\nTwo dashboards may share a name, so carry the scope and ID forward.\n\nExample:\n  ado-cli list-dashboards --project Delivery --name-contains release"]
+    /// Dashboards: find dashboards by project, scope, or name.
+    ///
+    /// Carry the returned scope and ID forward, since names can repeat.
     ListDashboards {
         /// Project name or GUID.
         #[arg(long)]
@@ -367,7 +375,7 @@ enum Command {
         limit: Option<u32>,
     },
 
-    #[doc = "Dashboards: read dashboard metadata and a page of its widget layout.\nGet the revision before editing and the delete revision before deleting.\n\nExample:\n  ado-cli get-dashboard <ID> --project-id <UUID> --scope project"]
+    /// Dashboards: read metadata and a page of widget layout.
     GetDashboard {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -384,7 +392,7 @@ enum Command {
         limit: Option<u32>,
     },
 
-    #[doc = "Dashboards: create an empty project or team dashboard.\nA team scope is verified before the write, so a mistyped team creates nothing.\n\nExample:\n  ado-cli create-dashboard --project-id <UUID> --scope project --name 'Release sync'"]
+    /// Dashboards: create an empty project or team dashboard.
     CreateDashboard {
         #[command(flatten)]
         scope: dashboard::ScopeArgs,
@@ -402,7 +410,7 @@ enum Command {
         refresh_enabled: Option<bool>,
     },
 
-    #[doc = "Dashboards: change name, description or automatic refresh at an observed revision.\nOmitted flags are preserved. An update that changes nothing writes nothing.\n\nExample:\n  ado-cli update-dashboard <ID> --project-id <UUID> --scope project --if-revision 7 --name 'Release sync 2027'"]
+    /// Dashboards: change the name, description, or refresh setting at an observed revision.
     UpdateDashboard {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -427,7 +435,9 @@ enum Command {
         refresh_enabled: Option<bool>,
     },
 
-    #[doc = "Dashboards: delete a dashboard and all its widgets.\nRead it first and pass its exact name and observed delete revision.\nWithout --confirm-name, the CLI prompts only when stdin is a terminal and --json is off; otherwise it refuses.\n\nExample:\n  ado-cli delete-dashboard <ID> --project-id <UUID> --scope project --if-delete-revision <TOKEN> --confirm-name 'Release sync'"]
+    /// Dashboards: delete a dashboard and all its widgets.
+    ///
+    /// Use --confirm-name in scripts or with --json.
     DeleteDashboard {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -444,7 +454,7 @@ enum Command {
         confirm_name: Option<String>,
     },
 
-    #[doc = "Dashboards: list widget types reported by the project catalog.\nUse contribution_id as the write key; an entry without one is read-only.\nHidden and disabled types are excluded unless --include-unavailable.\n\nExample:\n  ado-cli list-dashboard-widget-types --project-id <UUID> --search 'Query Tile'"]
+    /// Dashboards: find widget contribution IDs, allowed sizes, and configuration modes in the project catalog.
     ListDashboardWidgetTypes {
         /// Canonical project GUID.
         #[arg(long)]
@@ -467,7 +477,7 @@ enum Command {
         limit: Option<u32>,
     },
 
-    #[doc = "Dashboards: inspect one widget and its revision.\nSettings are large and may contain user content, so they are returned only with --include-settings.\n\nExample:\n  ado-cli get-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --scope project --include-settings"]
+    /// Dashboards: read a widget and its revision. Request settings only when needed.
     GetDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -483,7 +493,9 @@ enum Command {
         include_settings: bool,
     },
 
-    #[doc = "Dashboards: add one catalog widget at fixed grid coordinates.\nLook up contribution_id, allowed sizes and configuration modes with list-dashboard-widget-types first.\nAn overlapping position is refused before the write.\n\nExample:\n  ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <UUID> --scope project --contribution-id <ID> --name 'Key requirements' --row 0 --column 0 --rows 1 --columns 1 --settings-file query-tile-settings.json"]
+    /// Dashboards: add a catalog widget at a grid position.
+    ///
+    /// Run list-dashboard-widget-types first.
     AddDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -519,7 +531,7 @@ enum Command {
         configuration: dashboard::SettingsArgs,
     },
 
-    #[doc = "Dashboards: rename, move, resize or reconfigure one widget at an observed revision.\nOmitted flags are preserved. Moves and resizes are checked against the grid. A resize also checks the catalog.\n\nExample:\n  ado-cli update-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --scope project --if-revision 3 --row 1 --column 0"]
+    /// Dashboards: rename, move, resize, or configure a widget at an observed revision.
     UpdateDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -558,7 +570,7 @@ enum Command {
         configuration: dashboard::UpdateConfigurationArgs,
     },
 
-    #[doc = "Dashboards: remove one widget after confirming its exact name and revision.\nThe dashboard and the widget's source data stay.\n\nExample:\n  ado-cli delete-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --scope project --if-revision 3 --confirm-name 'Key requirements'"]
+    /// Dashboards: remove a widget after confirming its exact name and revision.
     DeleteDashboardWidget {
         /// Dashboard GUID.
         dashboard_id: String,
@@ -573,12 +585,12 @@ enum Command {
         #[arg(long = "if-revision", value_name = "TOKEN")]
         expected_revision: String,
 
-        /// The exact observed widget name.
+        /// Exact widget name. Required in scripts or with --json.
         #[arg(long)]
         confirm_name: Option<String>,
     },
 
-    #[doc = "Built-in agent skills: usage guides for driving this CLI.\nServed by the binary itself, so they always match the installed version.\n\nExamples:\n  ado-cli skills list\n  ado-cli skills get core\n  ado-cli skills get core --full\n  ado-cli skills path"]
+    /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
         command: Option<SkillsCommand>,
@@ -588,10 +600,12 @@ enum Command {
 /// The `skills` subcommands.
 #[derive(Subcommand)]
 enum SkillsCommand {
-    #[doc = "List built-in skills."]
+    /// List built-in guides and their purpose.
     List,
 
-    #[doc = "Print a skill's markdown."]
+    /// Read the guide entry point.
+    ///
+    /// Use --ref to load a specific supporting file.
     Get {
         /// Skill name (e.g. 'core').
         name: String,
@@ -605,7 +619,7 @@ enum SkillsCommand {
         reference: Option<String>,
     },
 
-    #[doc = "Show where the skill catalog came from."]
+    /// Show the source of the guide catalog.
     Path,
 }
 

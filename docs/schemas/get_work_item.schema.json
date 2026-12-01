@@ -32,18 +32,21 @@
   ],
   "properties": {
     "$expand": {
+      "description": "Azure API expansion, such as relations, Comments, or All. On Azure DevOps Server, expansion takes precedence over fields. Use include_comments for Server discussion.",
       "type": [
         "string",
         "null"
       ]
     },
     "fields": {
+      "description": "Field reference names. Use [\"*\"] for all fields or omit for the default summary.",
       "items": {
         "type": "string"
       },
       "type": "array"
     },
     "id": {
+      "description": "Work item ID. Required for the request.",
       "anyOf": [
         {
           "$ref": "#/$defs/WorkItemId"
@@ -54,18 +57,21 @@
       ]
     },
     "include_comments": {
+      "description": "Fetch the discussion thread.",
       "type": [
         "boolean",
         "null"
       ]
     },
     "include_description": {
+      "description": "Include System.Description as Markdown.",
       "type": [
         "boolean",
         "null"
       ]
     },
     "relations_format": {
+      "description": "Return related work item IDs (ids, default) or full URLs (urls).",
       "anyOf": [
         {
           "$ref": "#/$defs/RelationsFormat"

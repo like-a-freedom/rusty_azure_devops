@@ -1,68 +1,28 @@
 ---
 name: core
-description: "Drive the ado-cli Azure DevOps CLI: read, search, create, update, link, and comment on work items, and read, create, edit, or delete dashboards and their widgets. Start here for any ado-cli operation."
+description: "Use ado-cli to work with Azure DevOps work items, saved queries, dashboards, and widgets."
 ---
 
 # Azure DevOps CLI
 
-The CLI ships this guide, so it always matches the installed version.
+1. Run `ado-cli status --json` if you need to check the connection or find the default project.
+2. Run `ado-cli <command> --help` for flags. Add `--json` when parsing results.
+3. Before an authorized write, read the target and use its current revision where supported. Read it again afterward to verify the change. If a write times out, check what persisted before retrying.
 
-## Working sequence
-
-1. Pick the operation: read, search, create, update, link, comment, or a
-   dashboard change. Add `--json` when you parse the result.
-2. Read or search with the narrowest command that establishes the current
-   state.
-3. Mutate only when the user asked for it. Build the payload from the exact
-   `--help` output.
-4. Verify by re-reading the work item and comparing the persisted fields and
-   relations against the request. A response carrying an ID is not proof the
-   change landed.
-5. For dashboards and widgets, start with `ado-cli list-dashboards --project <P> --json`.
-   Load `references/dashboards.md` before using the returned scope and ID to read,
-   edit or delete a dashboard or widget.
-
-## Recovery
-
-- After a transport error, timeout, or truncated response to a mutation,
-  reconcile by exact title or known ID before retrying. For dashboard and
-  widget writes, follow the recovery instructions in `references/dashboards.md`.
-- On a work item update, pass `--expected-rev` with the revision you read.
-- Keep credentials out of commands, prompts, logs, and output. `ADO_TOKEN` and
-  `ado-cli login --token-stdin` stay out of argv, which `ps` and shell history
-  expose.
-
-## Command map
-
-| Need | Command |
+| Need | Start here |
 |---|---|
-| Connection and default project | `ado-cli status --json` |
-| Projects | `ado-cli list-projects --json` |
-| Work item by ID | `ado-cli get-work-item <ID> --json` |
-| Description, relations, comments | add `--description`, `--expand relations`, or `--comments` |
-| WIQL search | `ado-cli search <P> --wiql "<WIQL>" --details --json` |
-| Create a work item | `ado-cli create-work-item --project <P> --type <T> --title "<T>"` |
-| Update fields | `ado-cli update-work-item <ID> --field '<KEY>=<VALUE>'` |
-| Read the discussion | `ado-cli comments <ID> --json` |
-| Append to the discussion | `ado-cli add-comment <ID> '<TEXT>' --json` |
-| Add or remove a relation | `ado-cli manage-link add\|remove <SOURCE_ID> <TARGET>` |
-| Run a saved query | `ado-cli get-query-results --project <P> --query-id <GUID>` |
+| Find work items | `ado-cli search --help` |
+| Read or update a work item | `ado-cli get-work-item <ID> --json` |
+| Run a saved query | `ado-cli get-query-results --help` |
+| Find dashboards | `ado-cli list-dashboards --project <PROJECT> --json` |
 
-## References
+Load only the reference you need with `ado-cli skills get core --ref references/<file>.md`.
 
-- `references/commands.md`: every flag, exit code, and JSON shape.
-- `references/dashboards.md`: the dashboard workflow, the widget catalog, the
-  grid rules, and how to recover from a half-built dashboard.
-- `references/wiql.md`: WIQL patterns that work against Azure DevOps.
-- `references/fields.md`: field reference names and their traps.
+| Reference | When to load it |
+|---|---|
+| `commands.md` | Command map, JSON results, exit codes, or authentication |
+| `dashboards.md` | Dashboard scope, widget settings, writes, or recovery |
+| `fields.md` | Field names or description round-trips |
+| `wiql.md` | WIQL syntax and examples |
 
-## On-prem servers
-
-Azure DevOps Server rejects parameter combinations that Azure DevOps Services
-accepts. For Azure DevOps Server/TFS collections, load the `on-prem` skill as
-well. Services URLs can use `dev.azure.com/{org}` or the legacy
-`{org}.visualstudio.com` host:
-
-```bash
-ado-cli skills get on-prem
-```
+For Azure DevOps Server or TFS, run `ado-cli skills get on-prem`.

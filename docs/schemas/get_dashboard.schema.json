@@ -56,6 +56,7 @@
   "additionalProperties": false,
   "properties": {
     "dashboard_id": {
+      "description": "Dashboard GUID from list_dashboards or create_dashboard.",
       "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
       "type": "string"
     },
@@ -74,7 +75,8 @@
       "type": "integer"
     },
     "scope": {
-      "$ref": "#/$defs/Scope"
+      "$ref": "#/$defs/Scope",
+      "description": "Use the dashboard scope from discovery."
     }
   },
   "required": [

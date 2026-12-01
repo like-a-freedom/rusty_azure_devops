@@ -68,7 +68,7 @@ impl Tool {
         Tool::DeleteDashboardWidget,
     ];
 
-    /// Tool names as a comma-separated string for the instructions blurb.
+    /// Tool names as a comma-separated string.
     pub fn all_names() -> String {
         Self::ALL
             .iter()
@@ -239,7 +239,7 @@ impl AdoMcpHandler {
 impl AdoMcpHandler {
     #[tool(
         name = "get_status",
-        description = "Get server status — connection health, project count, and configured default project. Set show_secrets=true to see token_present, base_url, and default_project (these are not secrets). Set include_projects=true to list all project names."
+        description = "Check connectivity, project count, and the configured default project."
     )]
     pub(crate) async fn get_status(
         &self,
@@ -255,7 +255,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "list_projects",
-        description = "List Azure DevOps team projects. Supports pagination via offset/limit. Default returns all projects. Use offset and limit to page through large lists."
+        description = "List Azure DevOps projects with optional pagination."
     )]
     pub(crate) async fn list_projects(
         &self,
@@ -271,7 +271,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "create_work_item",
-        description = "Create a work item in a project. Requires 'fields' with 'System.Title'. Supports arbitrary field reference names — just add them as keys in the 'fields' object (e.g. 'Microsoft.VSTS.CMMI.RequirementType', 'System.Tags', 'Custom.*'). Also supports 'relations' (array of {url, rel, attributes?}) and 'comments' (array of {text, author?, created_at?}), both optional.\n\nSystem.Description expects HTML (Azure's native format). The CLI auto-converts Markdown to HTML for --description and --field, but this MCP tool passes fields as-is.\n\nCommon field examples:\n  {\"fields\": {\"System.Title\": \"My WI\", \"System.Tags\": \"urgent\", \"Microsoft.VSTS.CMMI.RequirementType\": \"Functional\"}}\n\nUse get_work_item after creation to inspect the result."
+        description = "Create a work item with fields, optional relations, and optional comments."
     )]
     pub(crate) async fn create_work_item(
         &self,
@@ -287,7 +287,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "update_work_item",
-        description = "Update a work item using a JSON Patch document. Optional expected_rev enables optimistic concurrency (prevents overwriting concurrent edits). Use to modify fields (add/replace), relations, or tags.\n\nExample — set field value:\n  {\"id\": 123, \"patch\": [{\"op\":\"add\",\"path\":\"/fields/System.Tags\",\"value\":\"urgent\"}]}\n\nExample — add relation:\n  {\"id\": 123, \"patch\": [{\"op\":\"add\",\"path\":\"/relations/-\",\"value\":{\"rel\":\"System.LinkTypes.Related\",\"url\":\"https://.../workItems/456\"}}]}\n\nTip: use 'replace' op for existing fields, 'add' for new fields. Remove fields with 'remove' op."
+        description = "Update a work item with JSON Patch or replace its tags. Pass the observed revision to guard against concurrent edits."
     )]
     pub(crate) async fn update_work_item(
         &self,
@@ -303,7 +303,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "manage_work_item_link",
-        description = "Add or remove a relation between work items. Actions: 'add' (create link) or 'remove' (delete link). source_id and target are work item IDs (integers). For Hyperlinks/Remote links, pass a URL as target. Optional link_type (default: 'Related') and attributes.comment for relation comment.\n\nCommon link types: System.LinkTypes.Related, Hierarchy-Forward, Dependency-Forward, Microsoft.VSTS.Common.Implementation, Hyperlink.\n\nTip: use create_work_item with 'relations' to link during creation."
+        description = "Add or remove a relation from a work item to another work item or a URL."
     )]
     pub(crate) async fn manage_work_item_link(
         &self,
@@ -319,7 +319,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "search_work_items",
-        description = "Search work items using WIQL or simple filters. Returns IDs by default; set details=true to return full records with token-efficient fields (id, type, state, title, assignee).\n\nParameters:\n- wiql: WIQL query string\n- project: project name (default: first available)\n- details: true to return full records (default: false)\n- limit: max results (default: 100)\n- include_description: true to include descriptions in details (HTML→Markdown) (default: false)\n- relations_format: 'ids' (default) or 'urls' for relation URLs"
+        description = "Find work items with WIQL. Returns IDs by default. Request details to inspect fields."
     )]
     pub(crate) async fn search_work_items(
         &self,
@@ -335,7 +335,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_work_item",
-        description = "Retrieve a work item by id. Default fields include id, rev, type, state, title, assignee, dates, tags, and team project. Pass specific fields to get only what you need.\n\nParameters:\n- fields: list of field names to return (default: id/rev/type/state/title/assignee/createdDate/changedDate/tags/teamProject). Use [\"*\"] for ALL fields.\n- include_comments: true to fetch discussion thread (default: false)\n- include_description: true to fetch System.Description as Markdown (HTML converted to Markdown) (default: false)\n- relations_format: 'ids' (default, returns work item IDs) or 'urls' (full API URLs)\n- $expand: 'relations', 'Comments', or 'All' for Azure API expand\n\nOn-prem TFS: $expand drops fields parameter (server limitation). Use\ninclude_comments=true instead of $expand='Comments' (not supported on-prem).\n\nDescription round-trip: get returns Markdown; when writing back via create_work_item\nor update_work_item fields, Markdown is auto-converted to HTML (Azure's native format).\n\nUse search_work_items first to find work items, then get_work_item to inspect details."
+        description = "Read a work item by ID. Request extra fields, relations, or discussion when needed."
     )]
     pub(crate) async fn get_work_item(
         &self,
@@ -351,7 +351,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_workitem_comments",
-        description = "Retrieve all comments for a work item by id. Returns comment text, author, and creation date. Use to review discussion history. Recommended on-prem: use this tool instead of get_work_item with $expand='Comments' (not supported on-prem)."
+        description = "Read a work item’s discussion, including comment text, author, and creation date."
     )]
     pub(crate) async fn get_workitem_comments(
         &self,
@@ -367,7 +367,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_query_results",
-        description = "Execute a saved Azure DevOps query by URL or (project, query_id). Returns work item IDs that can be fetched with get_work_item. Supports query URLs from both on-prem (tfs/Collection/Project/_queries/query/GUID) and Azure DevOps cloud.\n\nParameters:\n- url: full query URL (e.g. https://host/Project/_queries/query/GUID)\n- project: project name (required when using query_id)\n- query_id: query GUID (requires project)\n- offset: number of IDs to skip (default: 0). Use with limit to paginate through large result sets\n- limit: max results to return (default: 200)\n\nResponse includes `total` reflecting the full query result count regardless of offset/limit — if total > ids.length(), there are more results beyond the current page.\n\nExamples:\n- By URL: { \"url\": \"https://tfs.example.com/tfs/DefaultCollection/MyProject/_queries/query/1c3ed7b3-17bb-4fe9-9b64-256f118ebebf\" }\n- By params: { \"project\": \"MyProject\", \"query_id\": \"1c3ed7b3-17bb-4fe9-9b64-256f118ebebf\" }\n- Paginate: { \"url\": \"...\", \"offset\": 200, \"limit\": 100 }"
+        description = "Run a saved query by URL or project and query ID. Use the returned IDs to read work items."
     )]
     pub(crate) async fn get_query_results(
         &self,
@@ -383,7 +383,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "add_comment",
-        description = "Add a discussion comment to a work item by ID. The comment appears in the work item's discussion thread. On-prem TFS: falls back to System.History field if the Comments API is unavailable."
+        description = "Post a work item comment. On Azure DevOps Server, the comment may be recorded in System.History when the Comments API is unavailable."
     )]
     pub(crate) async fn add_comment(
         &self,
@@ -399,7 +399,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "list_teams",
-        description = "List visible teams in a project. Use the returned project and team IDs for a team dashboard scope. Teams are paged in upstream order and the result never claims a total it was not told.",
+        description = "List visible teams in a project. Use the returned project and team IDs for team dashboard scope.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<ListTeamsResult>>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -414,7 +414,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "list_dashboards",
-        description = "Find visible dashboards by project, scope or name. Use the returned scope and ID to read or change a dashboard. Two dashboards may share a name, so always carry the scope and ID forward instead of the name.",
+        description = "Find visible dashboards by project, scope, or name. Carry the returned scope and ID forward, since names can repeat.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<ListDashboardsResult>>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -429,7 +429,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_dashboard",
-        description = "Read dashboard metadata and a page of its widget layout. Get the current revision before editing and the delete revision before deleting. The dashboard settings themselves are not included.",
+        description = "Read dashboard metadata and a page of widget layout. Use get_dashboard_widget to read widget settings.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<GetDashboardResult>>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -444,7 +444,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "create_dashboard",
-        description = "Create an empty project or team dashboard. Use the returned scope and ID to add widgets with add_dashboard_widget. A team scope is verified before the write, so a mistyped team creates nothing.",
+        description = "Create an empty project or team dashboard. Use the returned scope and ID to add widgets.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<CreateDashboardResult>>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
@@ -462,7 +462,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "update_dashboard",
-        description = "Change dashboard name, description or automatic refresh at an observed revision. Use the widget tools for layout or settings changes. Omitted fields are preserved; an update that changes nothing reports changed=false without writing.",
+        description = "Change a dashboard’s name, description, or automatic refresh at an observed revision. Use widget tools for layout and settings.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<UpdateDashboardResult>>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
@@ -480,7 +480,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "delete_dashboard",
-        description = "Delete a dashboard and all its widgets. Read the dashboard first and pass its exact name and observed delete revision. The result reports how many widgets the cascade removed.",
+        description = "Delete a dashboard and all its widgets. Read its exact name and delete revision first.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<DeleteDashboardResult>>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
@@ -498,7 +498,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "list_dashboard_widget_types",
-        description = "Look up widget types reported by the project catalog, including allowed sizes and available configuration modes. Use the returned contribution_id as the write key for add_dashboard_widget; an entry without one is read-only. Hidden and disabled types are excluded unless include_unavailable is true.",
+        description = "Find widget contribution IDs, allowed sizes, and configuration modes in the project catalog.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<ListDashboardWidgetTypesResult>>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -516,7 +516,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_dashboard_widget",
-        description = "Inspect one widget and its revision. Request its opaque settings only when needed for configuration: settings are large and may contain user content. An explicit null setting is reported as null, not as an empty payload.",
+        description = "Read a widget and its revision. Request its settings only when needed.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<GetDashboardWidgetResult>>(),
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
     )]
@@ -534,7 +534,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "add_dashboard_widget",
-        description = "Add one catalog widget at specified grid coordinates. Look up its contribution_id, supported sizes and configuration modes with list_dashboard_widget_types first. The grid is checked before the write. A widget added with default settings may require configuration in Azure DevOps.",
+        description = "Add a catalog widget at a grid position. Look up its contribution ID, size, and configuration mode first.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<AddDashboardWidgetResult>>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
@@ -552,7 +552,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "update_dashboard_widget",
-        description = "Rename, move, resize or reconfigure one widget at an observed revision. Omitted fields are preserved. A move or resize is checked against the current grid and the catalog, so a collision or an unsupported size is refused before the write.",
+        description = "Rename, move, resize, or configure a widget at an observed revision. Moves check the grid and size changes also check the catalog.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<UpdateDashboardWidgetResult>>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
@@ -570,7 +570,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "delete_dashboard_widget",
-        description = "Remove one widget. Read its exact name and revision with get_dashboard_widget first. Removing the widget leaves the dashboard and the source data in place.",
+        description = "Remove a widget from its dashboard. Read its exact name and revision first.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<DeleteDashboardWidgetResult>>(),
         annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
     )]
@@ -596,10 +596,9 @@ impl rmcp::ServerHandler for AdoMcpHandler {
             .enable_tools()
             .build();
 
-        rmcp::model::ServerConfig::new(capabilities).with_instructions(format!(
-            "Azure DevOps MCP server for work items, projects, queries, comments, dashboards, and widgets. Tools: {}. Start with get_status to verify connectivity and find your default project. Use list_dashboards to find dashboard IDs and scopes before working with existing dashboards.",
-            Tool::all_names(),
-        ))
+        rmcp::model::ServerConfig::new(capabilities).with_instructions(
+            "Use get_status to check Azure DevOps connectivity and find the default project. For dashboards, start with list_dashboards and keep the returned scope and ID. Look up widget types with list_dashboard_widget_types before adding widgets.",
+        )
     }
 }
 

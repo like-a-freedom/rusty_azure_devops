@@ -10,8 +10,10 @@ use super::dto::{RelationDto, RelationsFormat, WorkItemId};
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct GetStatusParams {
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Include token presence, base URL, and default project.
     pub show_secrets: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Include project names. The project count is always returned.
     pub include_projects: Option<bool>,
 }
 
@@ -22,8 +24,10 @@ pub struct GetStatusParams {
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct ListProjectsParams {
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Number of projects to skip. Defaults to 0.
     pub offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Maximum projects to return. Omit to return the remaining projects.
     pub limit: Option<usize>,
 }
 
@@ -33,13 +37,18 @@ pub struct ListProjectsParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct CreateWorkItemParams {
+    /// Target project name.
     pub project: String,
     #[serde(rename = "type")]
+    /// Work item type in that project, such as Task or Bug.
     pub wi_type: String,
+    /// Field values keyed by reference name. Include System.Title. Send System.Description as HTML.
     pub fields: super::dto::WorkItemFields,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Relations to add when creating the work item.
     pub relations: Option<Vec<RelationDto>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Comments to post after the work item is created.
     pub comments: Option<Vec<super::dto::CommentDto>>,
 }
 
@@ -50,11 +59,15 @@ pub struct CreateWorkItemParams {
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 #[schemars(example = update_work_item_params_example())]
 pub struct UpdateWorkItemParams {
+    /// Work item ID.
     pub id: WorkItemId,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags.
     pub patch: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Replacement tags as a semicolon-separated string. Omit patch to use this option.
     pub tags: Option<String>,
+    /// Revision read from the work item. The update fails if it has changed.
     pub expected_rev: Option<u64>,
 }
 
@@ -84,12 +97,17 @@ fn update_work_item_params_example() -> UpdateWorkItemParams {
 #[derive(Debug, Serialize, JsonSchema, Clone)]
 #[schemars(example = manage_work_item_link_params_example())]
 pub struct ManageWorkItemLinkParams {
+    /// Relation operation. Use add or remove.
     pub action: String,
+    /// ID of the work item that owns the relation.
     pub source_id: WorkItemId,
+    /// Target work item ID or URL for Hyperlink and remote relations.
     pub target: WorkItemId,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Relation reference name. Defaults to System.LinkTypes.Related.
     pub link_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Optional relation attributes. Use comment for the relation comment.
     pub attributes: Option<serde_json::Value>,
 }
 
@@ -200,13 +218,19 @@ fn manage_work_item_link_params_example() -> ManageWorkItemLinkParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct SearchWorkItemsParams {
+    /// Project name. Uses the configured default project when omitted.
     pub project: Option<String>,
+    /// WIQL query. Supply it to return matching work items.
     pub wiql: Option<String>,
+    /// Include work item fields. Omit to return IDs only.
     pub details: Option<bool>,
+    /// Maximum results. Defaults to 100.
     pub limit: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Include System.Description as Markdown in details.
     pub include_description: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Return related work item IDs (ids, default) or full URLs (urls).
     pub relations_format: Option<RelationsFormat>,
 }
 
@@ -216,10 +240,15 @@ pub struct SearchWorkItemsParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 pub struct GetQueryParams {
+    /// Full saved query URL on Azure DevOps Services or Server.
     pub url: Option<String>,
+    /// Project name. Required with query_id.
     pub project: Option<String>,
+    /// Saved query GUID. Use with project when omitting url.
     pub query_id: Option<String>,
+    /// IDs to skip. Defaults to 0. Another page exists when offset plus the number of returned IDs is below total.
     pub offset: Option<usize>,
+    /// Maximum IDs in this page. Defaults to 200.
     pub limit: Option<usize>,
 }
 
@@ -230,15 +259,21 @@ pub struct GetQueryParams {
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 #[schemars(example = get_work_item_params_example())]
 pub struct GetWorkItemParams {
+    /// Work item ID. Required for the request.
     pub id: Option<WorkItemId>,
+    /// Field reference names. Use ["*"] for all fields or omit for the default summary.
     pub fields: Option<Vec<String>>,
     #[serde(rename = "$expand")]
+    /// Azure API expansion, such as relations, Comments, or All. On Azure DevOps Server, expansion takes precedence over fields. Use include_comments for Server discussion.
     pub expand: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Fetch the discussion thread.
     pub include_comments: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Include System.Description as Markdown.
     pub include_description: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Return related work item IDs (ids, default) or full URLs (urls).
     pub relations_format: Option<RelationsFormat>,
 }
 

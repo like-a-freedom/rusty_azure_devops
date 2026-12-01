@@ -11,6 +11,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "properties": {
     "details": {
+      "description": "Include work item fields. Omit to return IDs only.",
       "type": [
         "boolean",
         "null"
@@ -24,12 +25,14 @@
       ]
     },
     "include_description": {
+      "description": "Include System.Description as Markdown in details.",
       "type": [
         "boolean",
         "null"
       ]
     },
     "limit": {
+      "description": "Maximum results. Defaults to 100.",
       "format": "uint",
       "minimum": 0,
       "type": [
@@ -38,12 +41,14 @@
       ]
     },
     "project": {
+      "description": "Project name. Uses the configured default project when omitted.",
       "type": [
         "string",
         "null"
       ]
     },
     "relations_format": {
+      "description": "Return related work item IDs (ids, default) or full URLs (urls).",
       "anyOf": [
         {
           "$ref": "#/$defs/RelationsFormat"
@@ -54,6 +59,7 @@
       ]
     },
     "wiql": {
+      "description": "WIQL query. Supply it to return matching work items.",
       "type": [
         "string",
         "null"

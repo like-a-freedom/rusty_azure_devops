@@ -2,18 +2,23 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "properties": {
     "url": {
+      "description": "Full saved query URL on Azure DevOps Services or Server.",
       "type": ["string", "null"]
     },
     "project": {
+      "description": "Project name. Required with query_id.",
       "type": ["string", "null"]
     },
     "query_id": {
+      "description": "Saved query GUID. Use with project when omitting url.",
       "type": ["string", "null"]
     },
     "offset": {
+      "description": "IDs to skip. Defaults to 0. Another page exists when offset plus the number of returned IDs is below total.",
       "type": ["integer", "null"]
     },
     "limit": {
+      "description": "Maximum IDs in this page. Defaults to 200.",
       "type": ["integer", "null"]
     }
   },

@@ -31,6 +31,7 @@
   ],
   "properties": {
     "expected_rev": {
+      "description": "Revision read from the work item. The update fails if it has changed.",
       "format": "uint64",
       "minimum": 0,
       "type": [
@@ -39,9 +40,11 @@
       ]
     },
     "id": {
+      "description": "Work item ID.",
       "$ref": "#/$defs/WorkItemId"
     },
     "patch": {
+      "description": "JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags.",
       "items": {
         "type": "object"
       },
@@ -51,6 +54,7 @@
       ]
     },
     "tags": {
+      "description": "Replacement tags as a semicolon-separated string. Omit patch to use this option.",
       "type": [
         "string",
         "null"

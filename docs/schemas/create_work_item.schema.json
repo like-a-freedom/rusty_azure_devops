@@ -3,18 +3,21 @@
     "CommentDto": {
       "properties": {
         "author": {
+          "description": "Comment author reported by Azure DevOps.",
           "type": [
             "string",
             "null"
           ]
         },
         "created_at": {
+          "description": "Creation timestamp reported by Azure DevOps.",
           "type": [
             "string",
             "null"
           ]
         },
         "id": {
+          "description": "Comment ID returned by Azure DevOps.",
           "format": "int64",
           "type": [
             "integer",
@@ -22,6 +25,7 @@
           ]
         },
         "text": {
+          "description": "Comment body.",
           "type": "string"
         }
       },
@@ -33,6 +37,7 @@
     "RelationAttributes": {
       "properties": {
         "comment": {
+          "description": "Text attached to the relation.",
           "type": [
             "string",
             "null"
@@ -44,6 +49,7 @@
     "RelationDto": {
       "properties": {
         "attributes": {
+          "description": "Optional metadata for this relation.",
           "anyOf": [
             {
               "$ref": "#/$defs/RelationAttributes"
@@ -54,9 +60,11 @@
           ]
         },
         "rel": {
+          "description": "Relation reference name, such as System.LinkTypes.Related.",
           "type": "string"
         },
         "url": {
+          "description": "Target REST URL or hyperlink URL.",
           "type": "string"
         }
       },
@@ -70,12 +78,14 @@
       "additionalProperties": true,
       "properties": {
         "System.Description": {
+          "description": "Description in HTML when writing through MCP.",
           "type": [
             "string",
             "null"
           ]
         },
         "System.Title": {
+          "description": "Work item title. Required on creation.",
           "type": [
             "string",
             "null"
@@ -88,24 +98,29 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "properties": {
     "comments": {
+      "description": "Comments to post after the work item is created.",
       "items": {
         "$ref": "#/$defs/CommentDto"
       },
       "type": "array"
     },
     "fields": {
+      "description": "Field values keyed by reference name. Include System.Title. Send System.Description as HTML.",
       "$ref": "#/$defs/WorkItemFields"
     },
     "project": {
+      "description": "Target project name.",
       "type": "string"
     },
     "relations": {
+      "description": "Relations to add when creating the work item.",
       "items": {
         "$ref": "#/$defs/RelationDto"
       },
       "type": "array"
     },
     "type": {
+      "description": "Work item type in that project, such as Task or Bug.",
       "type": "string"
     }
   },

@@ -207,12 +207,14 @@
       "description": "Widget footprint in grid cells.",
       "properties": {
         "columns": {
+          "description": "Width in cells.",
           "format": "int32",
           "maximum": 1000,
           "minimum": 1,
           "type": "integer"
         },
         "rows": {
+          "description": "Height in cells.",
           "format": "int32",
           "maximum": 1000,
           "minimum": 1,

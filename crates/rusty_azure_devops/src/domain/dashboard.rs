@@ -576,8 +576,10 @@ impl<T> Page<T> {
 #[serde(deny_unknown_fields)]
 pub struct Position {
     #[schemars(range(min = 0, max = 999))]
+    /// Zero-based row from the top.
     pub row: i32,
     #[schemars(range(min = 0, max = 999))]
+    /// Zero-based column from the left.
     pub column: i32,
 }
 
@@ -586,8 +588,10 @@ pub struct Position {
 #[serde(deny_unknown_fields)]
 pub struct Size {
     #[schemars(range(min = 1, max = 1000))]
+    /// Height in cells.
     pub rows: i32,
     #[schemars(range(min = 1, max = 1000))]
+    /// Width in cells.
     pub columns: i32,
 }
 
@@ -1082,7 +1086,9 @@ pub struct ListDashboardsResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetDashboardParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
@@ -1136,6 +1142,7 @@ pub struct ListDashboardWidgetTypesResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateDashboardParams {
+    /// Explicit project or team scope for the new dashboard.
     pub scope: Scope,
     /// Dashboard name, 1 to 128 characters.
     #[schemars(length(min = 1, max = 128))]
@@ -1181,7 +1188,9 @@ impl DashboardChanges {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateDashboardParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
@@ -1189,6 +1198,7 @@ pub struct UpdateDashboardParams {
     /// The revision the caller observed in `get_dashboard`.
     #[schemars(length(min = 1, max = 256))]
     pub expected_revision: String,
+    /// Dashboard fields to change. Omitted fields keep their current values.
     pub changes: DashboardChanges,
 }
 
@@ -1205,7 +1215,9 @@ pub struct UpdateDashboardResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteDashboardParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
@@ -1273,7 +1285,9 @@ pub enum UpdateWidgetConfiguration {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AddDashboardWidgetParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
@@ -1284,7 +1298,9 @@ pub struct AddDashboardWidgetParams {
     /// Widget name, 1 to 128 characters.
     #[schemars(length(min = 1, max = 128))]
     pub name: String,
+    /// Zero-based position of the widget’s top-left cell.
     pub position: Position,
+    /// Widget footprint in cells. Use a size from the catalog.
     pub size: Size,
     /// Configuration mode; `{"mode":"default"}` when omitted.
     #[schemars(with = "NonNullableSchema<AddWidgetConfiguration>")]
@@ -1330,11 +1346,14 @@ impl WidgetChanges {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateDashboardWidgetParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
     pub dashboard_id: String,
+    /// Widget GUID from the dashboard layout.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
@@ -1342,6 +1361,7 @@ pub struct UpdateDashboardWidgetParams {
     /// The widget revision the caller observed in `get_dashboard`.
     #[schemars(length(min = 1, max = 256))]
     pub expected_revision: String,
+    /// Widget fields to change. Omitted fields keep their current values.
     pub changes: WidgetChanges,
 }
 
@@ -1357,11 +1377,14 @@ pub struct UpdateDashboardWidgetResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteDashboardWidgetParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
     pub dashboard_id: String,
+    /// Widget GUID from the dashboard layout.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
@@ -1386,11 +1409,14 @@ pub struct DeleteDashboardWidgetResult {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetDashboardWidgetParams {
+    /// Use the dashboard scope from discovery.
     pub scope: Scope,
+    /// Dashboard GUID from list_dashboards or create_dashboard.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]
     pub dashboard_id: String,
+    /// Widget GUID from the dashboard layout.
     #[schemars(regex(
         pattern = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
     ))]

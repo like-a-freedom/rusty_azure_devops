@@ -373,6 +373,18 @@ async fn legacy_list_and_status_over_stdio() {
             "tool {} has no object input schema: {tool}",
             tool["name"]
         );
+        for (name, property) in tool["inputSchema"]["properties"]
+            .as_object()
+            .expect("tool input properties")
+        {
+            assert!(
+                property["description"]
+                    .as_str()
+                    .is_some_and(|description| !description.trim().is_empty()),
+                "tool {} input {name} has no description",
+                tool["name"]
+            );
+        }
         let mut dto_keys: Vec<&str> = tool
             .as_object()
             .expect("tool entry is an object")

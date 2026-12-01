@@ -74,7 +74,7 @@ always match the installed version:
 ```sh
 ado-cli skills list            # available skills
 ado-cli skills get core        # print a skill
-ado-cli skills get core --full # with its reference files
+ado-cli skills get core --ref references/commands.md # load one reference
 ado-cli skills path            # where the catalog came from
 ```
 
@@ -300,17 +300,17 @@ ado-cli list-dashboards --project Demo --name-contains release --json
 ado-cli get-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope project --json
 ado-cli create-dashboard --project-id <PROJECT_UUID> --scope project --name "Release sync" --json
 ado-cli list-dashboard-widget-types --project-id <PROJECT_UUID> --search "Query Tile" --json
-ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <PROJECT_UUID> \
+ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope project \
   --contribution-id <CONTRIBUTION_ID> --name "Key requirements" \
   --row 0 --column 0 --rows 1 --columns 1 --json
-ado-cli update-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> \
+ado-cli update-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope project \
   --if-revision 7 --description "Key requirements for the release sync" --json
-ado-cli delete-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> \
+ado-cli delete-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope project \
   --if-delete-revision <TOKEN> --confirm-name "Release sync" --json
 
 # Agent skills
 ado-cli skills list
-ado-cli skills get core --full
+ado-cli skills get core
 ado-cli skills get core --ref references/dashboards.md
 ```
 

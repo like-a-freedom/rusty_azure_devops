@@ -26,9 +26,11 @@
   ],
   "properties": {
     "action": {
+      "description": "Relation operation. Use add or remove.",
       "type": "string"
     },
     "attributes": {
+      "description": "Optional relation attributes. Use comment for the relation comment.",
       "additionalProperties": true,
       "type": [
         "object",
@@ -36,15 +38,18 @@
       ]
     },
     "link_type": {
+      "description": "Relation reference name. Defaults to System.LinkTypes.Related.",
       "type": [
         "string",
         "null"
       ]
     },
     "source_id": {
+      "description": "ID of the work item that owns the relation.",
       "$ref": "#/$defs/WorkItemId"
     },
     "target": {
+      "description": "Target work item ID or URL for Hyperlink and remote relations.",
       "$ref": "#/$defs/WorkItemId"
     }
   },

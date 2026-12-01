@@ -201,8 +201,7 @@ fn root_help_mentions_skills() {
         .arg("--help")
         .assert()
         .success()
-        .stdout(predicate::str::contains("skills"))
-        .stdout(predicate::str::contains("Agent skills:"));
+        .stdout(predicate::str::contains("ado-cli skills list"));
 }
 
 #[test]
