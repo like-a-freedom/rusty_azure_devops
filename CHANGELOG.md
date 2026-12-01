@@ -7,17 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- Dashboard and widget CRUD for the MCP server and `ado-cli`, including explicit project/team scope, revision-aware mutations, destructive-operation confirmation, and shared structured results.
-- A dedicated dashboard REST adapter with resource-specific API versions, bounded response bodies, safe write-outcome reporting, generated JSON schemas, and an embedded CLI skill for the dashboard workflow.
+## [0.8.0] - 2026-12-01
 
-### Compatibility and verification
-- Dashboard and widget CRUD was exercised against Azure DevOps Server 2020. The client also has fixture and wire tests for API profiles 6.0, 7.0, and 7.1; those tests do not establish live Server 2022 compatibility. Server 2022/API 7.0 acceptance, Codex CLI host testing, and portal rendering are deferred.
-- `rmcp` is pinned to 3.12.0. MCP stdio subprocess tests cover protocol revisions `2025-11-25` and `2026-07-28`.
-- Widget update requests retain the observed widget identity and layout fields; Server coordinates are translated between the public zero-based grid and the Server 2020 one-based representation. Clearing settings with `null` is refused because the tested server ignores that update.
+### Added
+- Manage project and team dashboards and their widgets through `ado-cli` and MCP. Discover teams and widget types, check revisions before editing, and confirm the exact name before deleting.
+- Load the dashboard workflow on demand with `ado-cli skills get core --ref references/dashboards.md`.
 
 ### Changed
-- Dashboard tools use closed parameter groups and publish `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, and `outputSchema` metadata.
+- Shorten CLI help and MCP tool descriptions. Document each MCP input parameter where it is declared.
+- Update the MCP server to `rmcp` 3.12.0.
+
+### Notes
+- Dashboard and widget operations were exercised against Azure DevOps Server 2020. API profiles 6.0, 7.0, and 7.1 have automated coverage. Live Server 2022, Codex CLI, and portal checks remain deferred.
 
 ## [0.7.2] - 2026-11-18
 
@@ -127,3 +128,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Notes
 - First public release.
+
+[0.8.0]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.7.2...v0.8.0
