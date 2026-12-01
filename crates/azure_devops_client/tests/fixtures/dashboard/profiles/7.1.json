@@ -1,0 +1,24 @@
+{
+  "profile": "7.1",
+  "server": "Azure DevOps Server 2022.1 and Azure DevOps Services",
+  "source": "https://learn.microsoft.com/en-us/rest/api/azure/devops/dashboard/dashboards/list?view=azure-devops-rest-7.1",
+  "api_versions": {
+    "projects": "7.1",
+    "teams": "7.1",
+    "queries": "7.1",
+    "dashboards": "7.1-preview.3",
+    "widgets": "7.1-preview.2",
+    "widgettypes": "7.1-preview.1"
+  },
+  "list_envelope": "count_value",
+  "single_object_envelope": "bare",
+  "delete_status_codes": [200, 204],
+  "etag": {
+    "body_field": "eTag",
+    "response_header": "ETag",
+    "batch_request_header": "eTag"
+  },
+  "dashboard_scope_values": ["collection_User", "project_Team", "project"],
+  "widget_scope_values": ["collection_User", "project_Team"],
+  "conditional_request_header": null
+}

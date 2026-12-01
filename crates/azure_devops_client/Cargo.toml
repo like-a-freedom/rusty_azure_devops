@@ -19,6 +19,7 @@ async-trait = "0.1.92"
 rand = "0.10.4"
 tokio = { version = "1.54.1", features = ["time", "macros", "rt-multi-thread"] }
 url = "2.5.8"
+httpdate = "1.0.3"
 azure_devops_rust_api = { version = "0.39.1", features = ["wit", "core"] }
 azure_core = "1.1.0"
 # Small deps used for on-prem fallback requests
@@ -27,4 +28,4 @@ reqwest = { version = "0.13.5", features = ["json"] }
 
 [dev-dependencies]
 wiremock = "0.6.5"
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

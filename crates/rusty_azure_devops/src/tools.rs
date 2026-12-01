@@ -1,10 +1,17 @@
 use rmcp::Json;
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::CallToolResult;
 use rmcp::{tool, tool_router};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
+use std::future::Future;
 
 use crate::domain::*;
 use crate::operations::{
-    CommentOperations, LinkOperations, ProjectLookup, QueryOperations, WorkItemOperations,
+    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, QueryOperations,
+    WorkItemOperations,
 };
 
 /// Single source of truth for MCP tool names. The parity test in
@@ -22,6 +29,17 @@ pub enum Tool {
     GetWorkitemComments,
     GetQueryResults,
     AddComment,
+    ListTeams,
+    ListDashboards,
+    GetDashboard,
+    CreateDashboard,
+    UpdateDashboard,
+    DeleteDashboard,
+    ListDashboardWidgetTypes,
+    GetDashboardWidget,
+    AddDashboardWidget,
+    UpdateDashboardWidget,
+    DeleteDashboardWidget,
 }
 
 impl Tool {
@@ -37,6 +55,17 @@ impl Tool {
         Tool::GetWorkitemComments,
         Tool::GetQueryResults,
         Tool::AddComment,
+        Tool::ListTeams,
+        Tool::ListDashboards,
+        Tool::GetDashboard,
+        Tool::CreateDashboard,
+        Tool::UpdateDashboard,
+        Tool::DeleteDashboard,
+        Tool::ListDashboardWidgetTypes,
+        Tool::GetDashboardWidget,
+        Tool::AddDashboardWidget,
+        Tool::UpdateDashboardWidget,
+        Tool::DeleteDashboardWidget,
     ];
 
     /// Tool names as a comma-separated string for the instructions blurb.
@@ -61,7 +90,115 @@ impl Tool {
             Tool::GetWorkitemComments => "get_workitem_comments",
             Tool::GetQueryResults => "get_query_results",
             Tool::AddComment => "add_comment",
+            Tool::ListTeams => "list_teams",
+            Tool::ListDashboards => "list_dashboards",
+            Tool::GetDashboard => "get_dashboard",
+            Tool::CreateDashboard => "create_dashboard",
+            Tool::UpdateDashboard => "update_dashboard",
+            Tool::DeleteDashboard => "delete_dashboard",
+            Tool::ListDashboardWidgetTypes => "list_dashboard_widget_types",
+            Tool::GetDashboardWidget => "get_dashboard_widget",
+            Tool::AddDashboardWidget => "add_dashboard_widget",
+            Tool::UpdateDashboardWidget => "update_dashboard_widget",
+            Tool::DeleteDashboardWidget => "delete_dashboard_widget",
         }
+    }
+}
+
+/// Serialize the shared envelope. A serialization failure cannot happen for
+/// these types, but a server must not panic, so it degrades to a refusal.
+fn dashboard_result<T: Serialize + JsonSchema>(
+    result: Result<T, DashboardError>,
+) -> CallToolResult {
+    match result {
+        Ok(data) => CallToolResult::structured(envelope_json(DashboardToolResult::success(data))),
+        Err(error) => CallToolResult::structured_error(envelope_json(
+            DashboardToolResult::<T>::failure(&error),
+        )),
+    }
+}
+
+fn envelope_json<T: Serialize>(envelope: DashboardToolResult<T>) -> serde_json::Value {
+    serde_json::to_value(envelope).unwrap_or_else(|_| {
+        serde_json::json!({
+            "ok": false,
+            "reason": "configuration_error",
+            "detail": "the result could not be serialized",
+            "hint": "Report this as a bug; no change was attempted.",
+        })
+    })
+}
+
+/// Capture dashboard DTO decoding failures so they can use the same structured
+/// result envelope as domain validation errors. The schema remains the DTO's
+/// schema, so the public MCP contract is unchanged.
+struct DashboardParameters<T>(Result<T, DashboardError>);
+
+fn reject_implicit_nulls(value: &serde_json::Value, path: &str) -> Result<(), DashboardError> {
+    match value {
+        serde_json::Value::Null if path.ends_with(".configuration.settings") => Ok(()),
+        serde_json::Value::Null => Err(DashboardError::invalid_input(
+            path,
+            "must be omitted instead of null",
+        )),
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                reject_implicit_nulls(item, &format!("{path}[{index}]"))?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields {
+                reject_implicit_nulls(value, &format!("{path}.{name}"))?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+impl<'de, T> Deserialize<'de> for DashboardParameters<T>
+where
+    T: DeserializeOwned,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let params = reject_implicit_nulls(&value, "arguments").and_then(|()| {
+            serde_json::from_value(value).map_err(|error| {
+                DashboardError::invalid_input(
+                    "arguments",
+                    format!("cannot decode arguments: {error}"),
+                )
+            })
+        });
+        Ok(Self(params))
+    }
+}
+
+impl<T: JsonSchema> JsonSchema for DashboardParameters<T> {
+    fn schema_name() -> Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        T::json_schema(generator)
+    }
+}
+
+async fn dashboard_call<T, R, F, Fut>(
+    params: Result<T, DashboardError>,
+    operation: F,
+) -> Result<R, DashboardError>
+where
+    F: FnOnce(T) -> Fut,
+    Fut: Future<Output = Result<R, DashboardError>>,
+{
+    match params {
+        Ok(params) => operation(params).await,
+        Err(error) => Err(error),
     }
 }
 
@@ -72,6 +209,7 @@ pub struct AdoMcpHandler {
     comments: CommentOperations,
     projects: ProjectLookup,
     queries: QueryOperations,
+    dashboards: DashboardOperations,
     #[allow(dead_code)]
     tool_router: rmcp::handler::server::tool::ToolRouter<AdoMcpHandler>,
 }
@@ -83,6 +221,7 @@ impl AdoMcpHandler {
         comments: CommentOperations,
         projects: ProjectLookup,
         queries: QueryOperations,
+        dashboards: DashboardOperations,
     ) -> Self {
         Self {
             work_items,
@@ -90,6 +229,7 @@ impl AdoMcpHandler {
             comments,
             projects,
             queries,
+            dashboards,
             tool_router: Self::tool_router(),
         }
     }
@@ -256,6 +396,195 @@ impl AdoMcpHandler {
                 .map_err(|e| e.to_string())?,
         ))
     }
+
+    #[tool(
+        name = "list_teams",
+        description = "List visible teams in a project. Use the returned project and team IDs for a team dashboard scope. Teams are paged in upstream order and the result never claims a total it was not told.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<ListTeamsResult>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_teams(
+        &self,
+        params: Parameters<DashboardParameters<ListTeamsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| self.dashboards.list_teams(params)).await,
+        ))
+    }
+
+    #[tool(
+        name = "list_dashboards",
+        description = "Find visible dashboards by project, scope or name. Use the returned scope and ID to read or change a dashboard. Two dashboards may share a name, so always carry the scope and ID forward instead of the name.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<ListDashboardsResult>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_dashboards(
+        &self,
+        params: Parameters<DashboardParameters<ListDashboardsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| self.dashboards.list_dashboards(params)).await,
+        ))
+    }
+
+    #[tool(
+        name = "get_dashboard",
+        description = "Read dashboard metadata and a page of its widget layout. Get the current revision before editing and the delete revision before deleting. The dashboard settings themselves are not included.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<GetDashboardResult>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn get_dashboard(
+        &self,
+        params: Parameters<DashboardParameters<GetDashboardParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| self.dashboards.get_dashboard(params)).await,
+        ))
+    }
+
+    #[tool(
+        name = "create_dashboard",
+        description = "Create an empty project or team dashboard. Use the returned scope and ID to add widgets with add_dashboard_widget. A team scope is verified before the write, so a mistyped team creates nothing.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<CreateDashboardResult>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn create_dashboard(
+        &self,
+        params: Parameters<DashboardParameters<CreateDashboardParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.create_dashboard(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "update_dashboard",
+        description = "Change dashboard name, description or automatic refresh at an observed revision. Use the widget tools for layout or settings changes. Omitted fields are preserved; an update that changes nothing reports changed=false without writing.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<UpdateDashboardResult>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn update_dashboard(
+        &self,
+        params: Parameters<DashboardParameters<UpdateDashboardParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.update_dashboard(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "delete_dashboard",
+        description = "Delete a dashboard and all its widgets. Read the dashboard first and pass its exact name and observed delete revision. The result reports how many widgets the cascade removed.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<DeleteDashboardResult>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn delete_dashboard(
+        &self,
+        params: Parameters<DashboardParameters<DeleteDashboardParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.delete_dashboard(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_dashboard_widget_types",
+        description = "Look up widget types reported by the project catalog, including allowed sizes and available configuration modes. Use the returned contribution_id as the write key for add_dashboard_widget; an entry without one is read-only. Hidden and disabled types are excluded unless include_unavailable is true.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<ListDashboardWidgetTypesResult>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_dashboard_widget_types(
+        &self,
+        params: Parameters<DashboardParameters<ListDashboardWidgetTypesParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.list_dashboard_widget_types(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "get_dashboard_widget",
+        description = "Inspect one widget and its revision. Request its opaque settings only when needed for configuration: settings are large and may contain user content. An explicit null setting is reported as null, not as an empty payload.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<GetDashboardWidgetResult>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn get_dashboard_widget(
+        &self,
+        params: Parameters<DashboardParameters<GetDashboardWidgetParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.get_dashboard_widget(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "add_dashboard_widget",
+        description = "Add one catalog widget at specified grid coordinates. Look up its contribution_id, supported sizes and configuration modes with list_dashboard_widget_types first. The grid is checked before the write, so an overlapping position is refused instead of shrinking the layout.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<AddDashboardWidgetResult>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn add_dashboard_widget(
+        &self,
+        params: Parameters<DashboardParameters<AddDashboardWidgetParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.add_dashboard_widget(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "update_dashboard_widget",
+        description = "Rename, move, resize or reconfigure one widget at an observed revision. Omitted fields are preserved. A move or resize is checked against the current grid and the catalog, so a collision or an unsupported size is refused before the write.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<UpdateDashboardWidgetResult>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn update_dashboard_widget(
+        &self,
+        params: Parameters<DashboardParameters<UpdateDashboardWidgetParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.update_dashboard_widget(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "delete_dashboard_widget",
+        description = "Remove one widget. Read its exact name and revision with get_dashboard_widget first. Removing the widget leaves the dashboard and the source data in place.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<DashboardToolResult<DeleteDashboardWidgetResult>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn delete_dashboard_widget(
+        &self,
+        params: Parameters<DashboardParameters<DeleteDashboardWidgetParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(dashboard_result(
+            dashboard_call(params.0.0, |params| {
+                self.dashboards.delete_dashboard_widget(params)
+            })
+            .await,
+        ))
+    }
 }
 
 use rmcp::tool_handler;
@@ -288,6 +617,15 @@ mod tests {
         assert!(info.instructions.unwrap().contains("Azure DevOps"));
     }
 
+    /// A dashboard surface that reports "not configured" on every call, so the
+    /// work item tests do not depend on the dashboard adapter.
+    fn unavailable_dashboards() -> DashboardOperations {
+        DashboardOperations::unavailable(DashboardError::new(
+            DashboardReason::ConfigurationError,
+            "the dashboard surface is not configured in this test",
+        ))
+    }
+
     fn test_handler() -> AdoMcpHandler {
         let base = InMemoryAzureClient::default();
         // Seed work items that several link-management tests query by id.
@@ -317,6 +655,7 @@ mod tests {
             CommentOperations::new(client.clone()),
             ProjectLookup::new(client.clone()),
             QueryOperations::new(client),
+            unavailable_dashboards(),
         )
     }
 
@@ -476,6 +815,7 @@ mod tests {
             CommentOperations::new(bad.clone()),
             ProjectLookup::new(bad.clone()),
             QueryOperations::new(bad),
+            unavailable_dashboards(),
         );
         let params = UpdateWorkItemParams {
             id: WorkItemId::Int(999),
@@ -677,6 +1017,7 @@ mod tests {
             CommentOperations::new(bad.clone()),
             ProjectLookup::new(bad.clone()),
             QueryOperations::new(bad),
+            unavailable_dashboards(),
         );
         let params = ManageWorkItemLinkParams {
             action: "add".to_string(),
@@ -806,5 +1147,38 @@ mod tests {
             .and_then(|m| m.get("Custom.EstimationExpectedDate"))
             .and_then(|v| v.as_str());
         assert!(est3.is_none());
+    }
+
+    /// The dashboard tools publish their failures as tool results, not as
+    /// protocol errors: the caller gets the same envelope, the same reason
+    /// token and the same text content as a successful call.
+    #[tokio::test]
+    async fn dashboard_tools_report_a_structured_refusal() {
+        let h = test_handler();
+        let result = h
+            .list_teams(Parameters(DashboardParameters(Ok(ListTeamsParams {
+                project: "Demo".into(),
+                offset: None,
+                limit: None,
+            }))))
+            .await
+            .expect("a domain refusal is not a protocol error");
+        assert_eq!(result.is_error, Some(true), "domain refusals set isError");
+        let structured = result.structured_content.expect("structured content");
+        assert_eq!(structured["ok"], false);
+        assert_eq!(structured["reason"], "configuration_error");
+        assert!(structured["hint"].is_string());
+        assert!(
+            structured.get("data").is_none(),
+            "a refusal carries no data: {structured}"
+        );
+        let text = result
+            .content
+            .first()
+            .and_then(|block| block.as_text())
+            .map(|text| text.text.clone())
+            .expect("text content");
+        let parsed: serde_json::Value = serde_json::from_str(&text).expect("text is JSON");
+        assert_eq!(parsed, structured, "text and structured content agree");
     }
 }

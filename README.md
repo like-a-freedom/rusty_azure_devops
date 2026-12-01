@@ -15,7 +15,7 @@ diverge.
 
 | Crate | Purpose |
 |---|---|
-| `azure_devops_client` | HTTP client with trait abstraction, retry/backoff, SDK + mock implementations |
+| `azure_devops_client` | Work Item SDK client, resilient fallback, dashboard REST adapter, test doubles |
 | `rusty_azure_devops` | MCP server, CLI binary, tool definitions, shared service layer |
 
 Two binaries ship from `rusty_azure_devops`:
@@ -41,6 +41,28 @@ Two binaries ship from `rusty_azure_devops`:
 | `get_workitem_comments` | `ado-cli comments` | Fetch discussion thread |
 | `get_query_results` | `ado-cli get-query-results` | Execute saved WIQL query, pagination |
 | `add_comment` | `ado-cli add-comment` | Add a comment to a work item |
+| `list_teams` | `ado-cli list-teams` | Teams of a project, for a team dashboard scope |
+| `list_dashboards` | `ado-cli list-dashboards` | Find dashboards by project, scope or name |
+| `get_dashboard` | `ado-cli get-dashboard` | Dashboard metadata, revisions and a page of the layout |
+| `create_dashboard` | `ado-cli create-dashboard` | Create an empty project or team dashboard |
+| `update_dashboard` | `ado-cli update-dashboard` | Change name, description or automatic refresh |
+| `delete_dashboard` | `ado-cli delete-dashboard` | Delete a dashboard and its widgets |
+| `list_dashboard_widget_types` | `ado-cli list-dashboard-widget-types` | Widget catalog: write key, sizes, configuration modes |
+| `get_dashboard_widget` | `ado-cli get-dashboard-widget` | One widget, its revision and (on request) its settings |
+| `add_dashboard_widget` | `ado-cli add-dashboard-widget` | Add one widget at fixed grid coordinates |
+| `update_dashboard_widget` | `ado-cli update-dashboard-widget` | Rename, move, resize or reconfigure one widget |
+| `delete_dashboard_widget` | `ado-cli delete-dashboard-widget` | Remove one widget, keep the dashboard |
+
+The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
+success and `{"ok":false,"reason","detail","hint","write_outcome"?,
+"retry_after_seconds"?}` on refusal. In MCP a refusal is a tool result with
+`isError:true`; in the CLI it is the stderr payload of the same shape.
+
+Dashboard endpoints need a PAT with **Dashboard (read)** and **Dashboard
+(manage)** — `vso.dashboards` and `vso.dashboards_manage`. On the tested
+Server 2020 profile, missing dashboard permissions returned `401` with an empty
+body while Work Item reads still succeeded; other server profiles may report
+authorization failures differently.
 
 ---
 
@@ -115,7 +137,14 @@ Settings resolve in this order, highest wins:
 | Environment | URL |
 |---|---|
 | Azure DevOps Services (cloud) | `https://dev.azure.com/yourorg` |
+| Azure DevOps Services (legacy URL) | `https://yourorg.visualstudio.com` |
 | On-prem TFS / Azure DevOps Server | `https://tfs.example.com/tfs/DefaultCollection` |
+
+For cloud, the organization may be present in `ADO_BASE_URL` and repeated in
+`ADO_ORGANIZATION`; the dashboard client recognizes the matching path segment
+and does not append it twice. A legacy `https://yourorg.visualstudio.com` URL
+already identifies the organization in its host. The client also supports a
+root `https://dev.azure.com` URL with `ADO_ORGANIZATION` set.
 
 On-prem, include the collection path. Set `ADO_DEFAULT_PROJECT` so a project
 segment is never empty, which causes a 404 or 401.
@@ -151,7 +180,7 @@ The binary looks for `config.yaml` in two locations, first found wins:
 ```yaml
 ado_token: "your_pat"
 ado_base_url: "https://dev.azure.com/yourorg"
-ado_organization: "yourorg"          # org name from the URL
+ado_organization: "yourorg"          # optional; matching URL segment is not duplicated
 ado_default_project: "Demo"
 ```
 
@@ -265,9 +294,24 @@ ado-cli get-query-results --url 'https://dev.azure.com/yourorg/MyProject/_querie
 # Add comment
 ado-cli add-comment 123 'Build passed'
 
+# Dashboards: find, read, create, edit, delete
+ado-cli list-teams --project Demo --json
+ado-cli list-dashboards --project Demo --name-contains release --json
+ado-cli get-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope project --json
+ado-cli create-dashboard --project-id <PROJECT_UUID> --scope project --name "Release sync" --json
+ado-cli list-dashboard-widget-types --project-id <PROJECT_UUID> --search "Query Tile" --json
+ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <PROJECT_UUID> \
+  --contribution-id <CONTRIBUTION_ID> --name "Key requirements" \
+  --row 0 --column 0 --rows 1 --columns 1 --json
+ado-cli update-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> \
+  --if-revision 7 --description "Key requirements for the release sync" --json
+ado-cli delete-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> \
+  --if-delete-revision <TOKEN> --confirm-name "Release sync" --json
+
 # Agent skills
 ado-cli skills list
 ado-cli skills get core --full
+ado-cli skills get core --ref references/dashboards.md
 ```
 
 ---
@@ -365,14 +409,14 @@ then send the combined value in `update_work_item`.
 
 ```
  ado-cli (clap) ──┐
-                   ├──▶ operations/* ──▶ AzureDevOpsClient trait ──▶ AzureSdkClient (SDK)
- ado-mcp (rmcp) ──┘    work_item, link,      │                       InMemoryAzureClient (tests)
-                        comment, project,     │
-                        query                 │
-                   domain/ (DTOs, params, builder, conversions)
-                   config.rs  (YAML + env)
+                   ├──▶ shared operations ──▶ AzureDevOpsClient ──▶ AzureSdkClient (SDK)
+ ado-mcp (rmcp) ──┘    Work Items, links,       │                  InMemoryAzureClient (tests)
+                        comments, projects,     │
+                        queries                 │
+                       DashboardOperations ──▶ DashboardClient ──▶ AzureDashboardClient (reqwest)
+                   domain/ (DTOs, params, validation, results)
+                   config.rs  (CLI + YAML + env)
                    skills/    (embedded agent guides)
-                   resilience (RetryStrategy + OnPremFallback)
 ```
 
 - **`WorkItemOperations`** — work item CRUD and search, plus relations and comments. Owns Patch Document construction and the HTML/Markdown conversion.
@@ -380,9 +424,10 @@ then send the combined value in `update_work_item`.
 - **`CommentOperations`** — reads and appends discussion comments.
 - **`ProjectLookup`** — project enumeration and server status.
 - **`QueryOperations`** — runs a saved query and returns matching IDs.
-- **`AdoMcpHandler`** — a thin adapter from `Parameters<T>` to the operations, returning `Json<T>`.
+- **`DashboardOperations`** — validates dashboard/widget scope, revisions, layout and configuration before using the dashboard REST client.
+- **`AdoMcpHandler`** — maps `Parameters<T>` into shared operations. Existing tools return `Json<T>`; dashboard tools return structured MCP content with `isError:true` for domain refusals.
 - **`skills/`** — the agent usage guides embedded in the binary, served by `ado-cli skills`.
-- **`Config`** — loads YAML from the binary directory, merges environment variables, and accepts CLI overrides.
+- **`Config`** — resolves credentials and endpoint settings from CLI overrides, environment variables, and protected YAML config files.
 - **`RetryStrategy`** and **`OnPremFallback`** — two seams for resilience: exponential backoff with jitter, and the direct HTTP GET that bypasses the SDK for on-prem quirks.
 
 [`CONTEXT.md`](CONTEXT.md) holds the domain glossary,
@@ -403,8 +448,10 @@ Test suites:
 
 | Command | What it covers |
 |---|---|
-| `cargo test -p azure_devops_client` | HTTP client, retry, on-prem fallback, mock |
+| `cargo test -p azure_devops_client` | Work Item client, dashboard REST adapter, retries, fallbacks and test doubles |
 | `cargo test -p rusty_azure_devops --lib` | Operations, domain, skills module |
+| `cargo test -p rusty_azure_devops --test dashboard_cli` | Dashboard CLI flows against loopback HTTP fixtures |
+| `cargo test -p rusty_azure_devops --test mcp_stdio` | MCP stdio protocol and tool calls in a real subprocess |
 | `cargo test -p rusty_azure_devops --test schema_validation` | MCP tool schemas, the CLI-to-tool parity check, the skill command-map guard |
 | `cargo test -p rusty_azure_devops --test skills_cli` | The `ado-cli skills` command surface |
 | `cargo test -p rusty_azure_devops --test skill_content` | The skills' factual claims against the implementation |

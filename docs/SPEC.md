@@ -1,52 +1,47 @@
 # SRS — rusty_azure_devops
 
-**Version:** 0.7
-**Date:** 2026-11-14
+**Updated:** 2026-12-01
 
 ## 1. Project overview
 
 **Name:** rusty_azure_devops
 
-**Purpose:** An MCP (Model Context Protocol) server in Rust (stable) that works with an on-premises Azure DevOps Server through the REST API. It exposes a set of tools over stdio (rmcp) for basic Work Item (WI) operations: create, read (fields, links, comments), update, and search.
+**Purpose:** A Rust MCP server and CLI for Azure DevOps Server and Azure DevOps Services. The tools expose Work Item, project, query, comment, dashboard, and widget operations through the Azure DevOps REST APIs. The MCP server uses stdio through `rmcp`; the CLI and MCP adapters share application operations.
 
 **Constraints:**
-- Authentication is mandatory. The server refuses to start without `ADO_TOKEN` and `ADO_BASE_URL` (FR-9).
-- No attachments in the first release.
-- No local persistence or cache is required.
-- Works with any project the API token has access to.
+- Authentication is required. Credentials and endpoint configuration can come from CLI overrides, environment variables, or a protected `config.yaml` (section 3.1).
+- Work Item attachments are not supported.
+- The application does not persist dashboard state or cache Azure DevOps data.
+- Operations are limited by the authenticated user's Azure DevOps permissions.
 
 ## 2. Goals and scope
 
-- Provide a convenient, extensible MCP interface for Azure DevOps Work Item operations.
-- Support integration with external automations and LLM agents over stdio (rmcp).
-- Focus on correctness of operations (atomicity, concurrency control via rev/test), clear errors, and predictable behavior.
+- Provide a convenient MCP interface and CLI for Azure DevOps Work Item and dashboard operations.
+- Support external automations and agents through MCP stdio, and direct human/agent workflows through `ado-cli`.
+- Keep CLI and MCP behavior aligned through shared operations, with explicit concurrency checks, safe write outcomes, and actionable errors.
 
 ## 3. Terminology and definitions
 
 - WI — a Work Item in Azure DevOps (Bug, Task, User Story, Custom, etc.).
 - MCP — Model Context Protocol (rmcp implementation).
 - rmcp — the Rust crate for implementing MCP (supports stdio transport, tools, schema validation, etc.).
-- azure_devops_client — the library crate holding the `AzureDevOpsClient` trait, the `azure_devops_rust_api` adapter, and the resilience seams.
+- azure_devops_client — the library crate holding the `AzureDevOpsClient` and `DashboardClient` ports, their adapters, and the existing resilience seams.
 - Skill — an agent-facing usage guide served by `ado-cli skills` (FR-10).
 
-## 3.1 Configuration: environment variables (required)
+## 3.1 Configuration
 
-**All** configuration parameters are set exclusively through environment variables (ENV). No MCP command changes or saves configuration between runs; the config is read from the environment at startup.
+`ADO_TOKEN` and `ADO_BASE_URL` are required after configuration resolution. Values are resolved independently in this order: explicit CLI overrides (where the command supports them), environment variables, the first usable YAML file next to the executable or at `~/.config/rusty_azure_devops/config.yaml`. `ado-cli login` writes the user-level file; the file next to the executable takes precedence when configuration files are loaded. The MCP server reads the same configuration sources at startup.
 
-Required and recommended environment variables:
+- `ADO_TOKEN` — Azure DevOps Personal Access Token.
+- `ADO_BASE_URL` — Azure DevOps Server collection or Services organization URL. Remote endpoints require HTTPS; HTTP is allowed only for loopback.
+- `ADO_ORGANIZATION` — optional organization value for Services.
+- `ADO_API_VERSION` — optional REST API profile override. Dashboard endpoints accept `6.0`, `7.0`, or `7.1` (including a preview suffix); family-specific preview suffixes are selected by the dashboard client. Without an override, Services uses `7.1` and Server uses `6.0`.
+- `ADO_DEFAULT_PROJECT` — optional default project for operations that permit it.
+- `ADO_CA_CERT` — optional PEM/DER custom CA certificate.
+- `ADO_CLI_SKILLS_DIR` — optional directory replacing the bundled CLI skills; an empty value uses the embedded catalog and a missing directory is an error.
+- `RUST_LOG` — tracing filter, such as `info`, `warn`, `debug`, or `trace`.
 
-- `ADO_TOKEN` (required) — the Personal Access Token (PAT) for accessing Azure DevOps; the server does not start without it.
-- `ADO_BASE_URL` (required) — the base URL of the Azure DevOps on-prem or cloud instance (for example `https://dev.azure.com/org` or `https://ado-server/collection`). HTTPS is mandatory for remote servers; HTTP is allowed only for loopback addresses of local services and tests. `ADO_BASE_URL` must be set together with `ADO_TOKEN`.
-- `ADO_ORGANIZATION` (optional) — the organization (used together with `ADO_BASE_URL` when needed).
-- `ADO_API_VERSION` (optional) — the REST API version; the default is **latest** (when supported by the client library) and can be overridden via ENV.
-- `ADO_DEFAULT_PROJECT` (optional) — if set, used as the default project for commands where `project` is not passed.
-- `ADO_CA_CERT` (optional) — path to a PEM/DER custom CA for TLS connections to the on-prem server; the certificate is added to the Azure SDK HTTP clients and the fallback separately, without changing `SSL_CERT_FILE`.
-- `ADO_CLI_SKILLS_DIR` (optional) — replaces the bundled agent skills with a directory of your own. An empty value is treated as unset; a missing directory is an error rather than a silent fallback.
-- `RUST_LOG` — the log level (`info`, `warn`, `debug`, `trace`).
-
-Note: configuration changes only by updating environment variables and restarting the service.
-
-Update 2026-11: the primary human and agent path is `ado-cli login` (FR-9), and `ado-cli skills` (FR-10) needs no configuration at all. The ENV-only statement above applies to the MCP server runtime.
+The CLI also supports `ado-cli login` and `ado-cli logout`. Login resolves interactive or non-interactive credentials, optionally verifies access with `list_projects`, and writes the PAT with restrictive file permissions. `ado-cli skills` works without credentials or network access.
 
 ## 4. Functional requirements (FR)
 
@@ -58,9 +53,9 @@ FR-1: Create Work Item
 - Acceptance: returns an object with the new `id`, `url`, and the field set confirmed by the Azure server.
 
 FR-2: Get Work Item
-- Description: `get_work_item` returns a WI by `id` (or a list of `ids`) with optional `fields` and `$expand` (Relations/Links/All/Comments) parameters.
-- Implementation: GET `/workitems/{id}?fields=...&$expand=...`.
-- Acceptance: the fields are returned, plus relations and comments when `$expand` is requested.
+- Description: `get_work_item` returns a Work Item by `id` or a list of `ids`, with optional `fields` and `$expand` parameters. On-prem servers may reject `$expand=Comments`; use `get_workitem_comments` there.
+- Implementation: GET `/workitems/{id}?fields=...&$expand=...`; the client uses the comments API separately where required.
+- Acceptance: requested fields and supported expansions are returned; unsupported on-prem comments expansion has an actionable alternative.
 
 FR-3: Update Work Item
 - Description: `update_work_item` takes a JSON Patch (add/replace/remove/test operations, etc.) and an optional `expected_rev` parameter (a number). When `expected_rev` is set, the agent includes a `test` op on `/rev` in the JSON Patch for optimistic concurrency; a mismatch returns a `Conflict` error (409). When `expected_rev` is omitted, the PATCH runs without a preceding test, like a plain PATCH; passing `expected_rev` is recommended to avoid lost updates.
@@ -83,21 +78,20 @@ FR-5: Manage Work Item Links
   - Negative case: removing a nonexistent relation returns a clear `relation not found` error.
   - Input and output schemas live in `docs/schemas/manage_work_item_link.schema.json` and `manage_work_item_link_result.schema.json`.
 
-FR-6: Management commands and project discovery
-- Description: configuration is set only via ENV (see section 3.1); MCP exposes only tools for reading/inspecting configuration and dynamically discovering resources.
-- Commands:
-  - `get_status` — returns the current configuration (without secrets) and the connection state to Azure DevOps.
-  - `list_projects` — queries and returns the list of projects available to the credentials in `ADO_TOKEN`.
-- Default project: when `project` is not passed to a tool, MCP applies this priority order: 1) `ADO_DEFAULT_PROJECT` (if set), 2) if exactly one project is available for the token, that project is used, 3) otherwise the command returns an error requiring an explicit `project`.
-- Note: `set_instance` / `set_token` commands are **not supported**; changing configuration requires updating ENV and restarting the service.
+FR-6: Status and project discovery
+- `get_status` reports the resolved endpoint and configuration summary without secrets, plus connection status.
+- `list_projects` returns projects visible to the configured credentials.
+- Operations use an explicit project when their input requires one. For operations with a default, the configured `ADO_DEFAULT_PROJECT` is used; otherwise the operation reports when an explicit project is required.
+- Authentication setup is CLI-only through `ado-cli login` / `logout`; there is no MCP tool for changing credentials.
 
 FR-7: StdIO / rmcp contract
-- Description: every command is registered as an rmcp tool with explicit JSON input/output schemas (schemars).
-- Acceptance: schemas validate, and client compatibility is preserved.
+- Description: every MCP tool is registered with explicit JSON input and output schemas (schemars). CLI-only commands such as login/logout and skills remain outside the MCP tool surface.
+- Acceptance: schemas validate against runtime DTOs, and subprocess contract tests pin the stdio behavior for supported protocol revisions.
 
 FR-8: Errors and retry
-- Transient errors (timeouts/5xx): retry with exponential backoff (max 3 attempts).
-- Client errors (4xx): do not retry; return a structured error with the code and message.
+- Work Item SDK operations use the configured retry strategy for retryable transient failures and do not retry client errors.
+- Dashboard reads may be replayed once if `Retry-After` fits the remaining operation budget. Dashboard writes are sent once; ambiguous outcomes require a read to reconcile rather than an automatic retry.
+- Errors preserve stable classifications and actionable details without exposing credentials or upstream response bodies.
 
 FR-9: Primary authorization (login)
 - Description: the `ado-cli login` CLI command saves the PAT and the server URL to the user config `~/.config/rusty_azure_devops/config.yaml` with 0600 permissions. Values come from flags (`--base-url`, `--token`, `--token-stdin`), then environment (`ADO_BASE_URL`, `ADO_TOKEN`), then interactive prompts (TTY only, PAT input hidden). Before saving, a verification through `list_projects` runs (disabled with `--no-verify`). URL scheme validation always applies: remote HTTP URLs are not saved even with `--no-verify`.
@@ -109,54 +103,53 @@ FR-10: Built-in agent skills
 - Implementation: skill files live in `crates/rusty_azure_devops/skills/<name>/SKILL.md` with optional `references/`, embedded at compile time via `include_dir!`. `ADO_CLI_SKILLS_DIR` replaces the bundled catalog for local iteration; an empty value is treated as unset, and a missing directory is an error rather than a silent fallback. The command is dispatched before credential loading.
 - Acceptance: `ado-cli skills get core` prints the skill markdown byte-exactly and works with no `ADO_TOKEN`, no config file, and no network; `ado-cli skills list --json` returns `{"ok":true,"skills":[…]}`; runtime errors go to stderr as `{"ok":false,"reason","detail","hint"}` with stable reasons `skill_not_found`, `reference_not_found`, `validation_failed`, `io_error` and exit code 1, stdout empty on failure; clap usage errors remain plain text with exit code 2 even under `--json`; a test guards that the skill documents every CLI command and no other.
 
+FR-11: Dashboards and widgets (CRUD)
+- The dashboard surface supports team discovery, listing and reading dashboards, creating/updating/deleting dashboards, catalog discovery, and reading/adding/updating/deleting widgets.
+- The MCP server exposes eleven dashboard tools; `ado-cli` exposes the same operation set as kebab-case commands. Both adapters call the shared `DashboardOperations` service.
+- Scope is explicit (`project` or `team` with a project ID and, for team scope, a team ID). Mutations require the revision observed by the caller; deletion also requires the exact target name. Dashboard deletion uses a snapshot token that covers its widgets.
+- Dashboard writes are sent once. A stale revision is not retried. Uncertain write outcomes tell the caller to read the current state before taking another action.
+- Widget settings remain opaque. The API does not claim that a settings payload renders correctly in the portal. The typed Query Tile workflow is outside this contract until portal rendering is verified.
+- The complete parameter/result contract is in `docs/dashboard-crud-design.md`; generated input and output schemas are in `docs/schemas/`. Agent-facing workflow documentation ships with `ado-cli skills get core --ref references/dashboards.md`.
+
 ## 5. Non-functional requirements (NFR)
 
-NFR-1: Performance
-- Targets: P50 < 300ms for simple GET/CREATE; P95 < 1s under normal LAN conditions.
+NFR-1: Testability and adapter boundaries
+- Azure DevOps access is behind `AzureDevOpsClient` for Work Item, project, query, and comment operations and `DashboardClient` for dashboard REST operations. Test doubles and loopback HTTP tests exercise these boundaries without a live Azure DevOps service.
 
-NFR-2: Scalability
-- Expected load: roughly 0-100 RPS. The architecture should allow scaling the HTTP client if needed.
+NFR-2: Resource and write safety
+- Dashboard requests have an 8-second per-request timeout inside a 15-second operation budget. Decoded response bodies are capped at 16 MiB. A read may be retried once when its retry delay fits the remaining budget; a write is never replayed by the dashboard adapter.
 
-NFR-3: Reliability
-- Availability target: 99.5% in a production environment under normal load.
+NFR-3: Observability and logging
+- The application uses `tracing` for operation logs. Dashboard operation events include the operation, REST profile, request-attempt count, elapsed time, and result classification. Credentials, dashboard descriptions, widget settings, and upstream response bodies are excluded.
+- Prometheus metrics and OpenTelemetry export are not required.
 
-NFR-4: Extensibility
-- The `AzureDevOpsClient` interface is a Rust trait; new backend drivers can be added without changing `rusty_azure_devops`.
-
-NFR-5: Observability and logging
-- Structured logging through `tracing`, with levels `info`, `warn`, `debug`, `trace`. The format is JSON-compatible with fields `timestamp`, `level`, `target`, `message`, `context`.
-- Metrics: Prometheus/metrics are not required in the first release; additional metrics can be added later on request.
-- Tracing: OpenTelemetry is optional and not required for the MVP. Logs must not contain secrets (API tokens, keys, credentials).
-
-NFR-6: Security
-- Authentication is mandatory: the PAT must be provided through the `ADO_TOKEN` and `ADO_BASE_URL` environment variables (see section 3.1). Without valid values for these variables, the service does not start.
-- Secrets must not leak into diagnostic errors or logs. Fallback errors contain only the API version, the HTTP status, or a generic reason; the PAT and the server response body are not included.
-- Provide guidance on minimal PAT scopes and token rotation.
-- Config protection: a `config.yaml` file (next to the binary or in `~/.config/rusty_azure_devops/`) that is group/world-writable (`0o022`) is not read; the command fails. New config directories are created with mode `0700`; existing directories are not modified. An existing config file is tightened to `0600` through the open handle before new secrets are written.
-- The endpoint URL must be HTTPS (HTTP is allowed only for loopback); URLs with a username/password (userinfo) are rejected when the config is loaded.
-- In human-readable CLI output, control characters (ESC, BEL, CR, etc.) in text coming from Azure DevOps are escaped into visible `\u{XX}` form; newlines and tabs are preserved. JSON output is produced by the serializer (structured).
-- The CI pipeline uses least privilege: the workflow level is `contents: read`; write is needed only by the jobs that publish release artifacts (`contents: write`) and the Docker image (`packages: write`).
+NFR-4: Security
+- A PAT and base URL are required after resolving supported configuration sources (section 3.1). Secrets must not appear in logs or diagnostic errors.
+- A `config.yaml` file with group/world write permission (`0o022`) is refused. New configuration directories use mode `0700` on Unix, and saved secrets use mode `0600`. Existing directories are not silently changed.
+- Remote endpoint URLs require HTTPS; HTTP is allowed only for loopback. URLs containing user/password information are rejected.
+- Human-readable CLI output escapes unsafe control characters from Azure DevOps. JSON output is serialized as structured data.
+- CI permissions are least privilege: read-only contents by default; publishing jobs grant only their required write permissions.
 
 ## 6. Architecture and design
 
 ### Components
-1. `rusty_azure_devops` — the rmcp-based server and the CLI. It registers tools, handles the stdio transport through `rmcp`, validates schemas, routes tools, and owns the CLI command surface including `ado-cli skills`.
-2. `azure_devops_client` — the `AzureDevOpsClient` trait, the `azure_devops_rust_api` adapter, and the two resilience seams `RetryStrategy` (backoff with jitter) and `OnPremFallback` (the direct HTTP GET that bypasses the SDK for on-prem quirks).
-3. `operations/` — the shared service layer. `WorkItemOperations`, `LinkOperations`, `CommentOperations`, `ProjectLookup`, and `QueryOperations` hold the business logic; both the MCP handler and the CLI call them.
-4. `domain/` — the DTOs, parameter structs, Patch Document construction, and the constants.
-5. `config` — the config loader (ENV, `config.yaml`, and CLI overrides) and the `ADO_DEFAULT_PROJECT` selection rule.
-6. `skills/` — the agent usage guides embedded in the binary and served by `ado-cli skills`.
+1. `rusty_azure_devops` — the MCP server and CLI. It registers tools, handles stdio through `rmcp`, validates tool inputs, routes calls to operations, and embeds the CLI skills.
+2. `azure_devops_client` — the `AzureDevOpsClient` and `DashboardClient` ports. `AzureSdkClient` adapts Work Item and related operations to `azure_devops_rust_api`; `AzureDashboardClient` uses a dedicated `reqwest` adapter for dashboard endpoint versions and write outcomes. `RetryStrategy` and `OnPremFallback` serve the existing SDK path.
+3. `operations/` — shared application behavior for Work Items, links, comments, projects, queries, dashboards, and widgets. MCP and CLI adapters call the same operation modules.
+4. `domain/` — published DTOs, parameter validation, Work Item Patch Document construction, dashboard result contracts, and errors.
+5. `config` — configuration resolution from CLI overrides, environment, and YAML files.
+6. `skills/` — agent usage guides embedded in the binary and served by `ado-cli skills`.
 
 ### Dataflow
-Client → stdio/rmcp → `rusty_azure_devops` handler → `operations/` → `AzureDevOpsClient` → Azure DevOps → back again as JSON.
+Work Item path: MCP or CLI adapter → shared operation → `AzureDevOpsClient` → SDK adapter → Azure DevOps.
 
-The CLI follows the same path, from clap arguments to the same operations, so the two interfaces cannot diverge.
+Dashboard path: MCP or CLI adapter → `DashboardOperations` → `DashboardClient` → `AzureDashboardClient` → dashboard REST endpoints. The separate port preserves dashboard-specific API versions, deadlines, and write-outcome semantics.
 
 ### Design decisions
-- Use the `rmcp` crate for the stdio transport and the server logic (details below, under "Notes on `rmcp`").
+- Use the pinned `rmcp` 3.12.0 crate for MCP stdio transport and tool registration (section 7).
 - `AzureDevOpsClient` as a trait for easily testable mock/fake implementations.
 - Retry/backoff and the on-prem fallback are two separate seams in `azure_devops_client::resilience`.
-- The `api-version` is a parameterizable configuration setting. On an on-prem endpoint (one with a collection in the path) it defaults to `6.0`: the SDK hardcodes `7.1-preview`, on-prem servers reject anything above `6.0`, and pinning the SDK's own version would make the downgrade a no-op (ADR-0005).
+- The Work Item SDK path defaults to API 6.0 for Server endpoints per ADR-0005. The dashboard client uses its own profile selection and supports 6.0, 7.0, and 7.1 with endpoint-family preview suffixes.
 - The skill content is embedded at compile time, so it is rebuilt and re-versioned with the CLI it describes.
 
 ### Crates in use
@@ -172,15 +165,28 @@ The CLI follows the same path, from clap arguments to the same operations, so th
 - thiserror (errors)
 - wiremock (HTTP-level tests)
 
-## 7. Notes on `rmcp` (refreshed via Context7)
+## 7. MCP transport and tool contracts
 
-Key points (from Context7 `/websites/rs-rmcp`):
-- `rmcp` provides ready examples for building services and transports over stdio (stdin/stdout) and TCP.
-- It supports tool registration and automatic schema validation (schemars) for inputs and outputs.
-- It ships with transport implementations (stdio, TCP, SSE client) and convenient macros/methods for working with a peer (list_tools, call_tool, etc.).
-- For a stdio server, prefer `serve_directly`/`serve_directly_with_ct` and the Transport from Standard IO examples.
+The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 21 published tools. Dashboard input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
 
-Link: https://docs.rs/rmcp/latest/
+Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
+
+Reference: https://docs.rs/rmcp/3.12.0/rmcp/
+
+## 7b. Dashboard tool contracts
+
+The eleven dashboard tools publish, per tool, an `inputSchema` generated from the
+parameter type and an `outputSchema` generated from the envelope
+`DashboardToolResult<T>`; both roots are objects, and success/refusal are
+discriminated by `ok`. Inputs are closed to unknown properties; the scope is an
+internally tagged object (`kind: project|team`), and `position`/`size` are
+objects rather than parallel scalar flags in MCP (the CLI uses flags).
+
+A failure carries `reason` (a stable token from the table in section 9), `detail`
+(a safe sentence), `hint` (the next step), and for mutations `write_outcome`
+(`not_applied` | `unknown` | `applied`) plus `retry_after_seconds` when Azure
+DevOps sent a usable `Retry-After`. `write_outcome: unknown` means the change may
+have landed: reconcile by reading the target, never by repeating the write.
 
 ## 8. StdIO tools (Tool Contracts): schemas (descriptive)
 
@@ -224,101 +230,33 @@ output: `{ "ids": [1,2,3], "total": 3 }` (with details=true, the detailed record
 
 ## 9. Error handling and retry policy (details)
 
-- Transient errors (timeouts, network errors, 5xx): retry with exponential backoff and jitter (for example 100ms, 300ms, 900ms), max 3 attempts; log each attempt and the final outcome.
-- Rate limiting (429): when Azure returns 429 with a `Retry-After` header, MCP must honor `Retry-After` and repeat the request after the indicated delay, applying the general retry logic with backoff where needed.
-- Revision conflicts: return an error with code `Conflict` and an explanation (current revision != expected), with the recommendation to run `get_work_item` and retry.
-- Input validation: handled at the MCP tool level, returning 400 with the field and error description.
+- Work Item SDK operations use the configured retry strategy for retryable transient errors; 4xx responses are returned without retry.
+- Dashboard reads honor a usable `Retry-After` when one replay fits inside the remaining operation budget. Dashboard writes are never replayed.
+- Work Item revision conflicts are returned as structured errors. Dashboard revision conflicts use the stable `revision_conflict` reason and require a fresh read before another write.
+- Input validation is reported as an MCP tool error with structured content; the server does not use HTTP status codes for stdio tool results.
+- Dashboard operations use their own classification (`invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`, `not_found`, `scope_unverified`, `confirmation_required`, `revision_conflict`, `revision_unavailable`, `layout_conflict`, `widget_type_unavailable`, `unsupported_configuration`, `unsupported_api_version`, `unsupported_operation`, `upstream_rejected`, `upstream_unavailable`, `throttled`, `response_too_large`, `write_outcome_unknown`, `write_result_unavailable`). A read may be replayed once inside the operation budget; a write is dispatched once and never replayed.
 
-## 10. Testing and acceptance plan
+## 10. Verification status
 
-### Unit tests
-- Input message parsing, schema validation, and helper functions (patch generation) are fully covered by unit tests.
+Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
 
-### Integration tests
-- Test `azure_devops_client` against `wiremock` with canned Azure responses.
-- Test retry/timeout/404/5xx behavior.
+A Server 2020 session exercised dashboard and widget CRUD. The dashboard client also contains API-profile fixtures for 7.0 and 7.1, but fixtures and wire tests are not live-server acceptance. Server 2022/API 7.0 acceptance, Codex CLI host compatibility, and portal rendering are deferred. Query Tile settings therefore remain opaque; the implementation does not claim that a successful REST write renders as expected in the portal.
 
-### End-to-end tests
-- E2E against a local Azure DevOps Server (when available), or tests that record and replay real responses (record/replay fixtures).
-
-### Contract tests (stdio)
-- Check schema conformance: positive and negative cases; transport timeouts.
-
-### Acceptance criteria for the key FRs
-- Create: creates a WI and returns id/url; the fields match.
-- Get: returns fields and relations with `$expand`.
-- Update: applies the patch; rev increments; a failed test op returns Conflict.
-- Search: WIQL returns the expected ids; details → the batch GET returns correct fields.
-
-### Skill content tests
-- The skill's command map is compared against the CLI command list in both directions.
-- The skills' factual claims (reason tokens, exit codes, JSON paths, on-prem behaviour) are pinned to the implementation.
-
-### CI
-- GitHub Actions: fmt, clippy, cargo test (unit + integration), schemars validation, contract tests.
+Windows CLI CI acceptance is deferred. Performance testing is not part of the project checks.
 
 ## 11. Risks and limitations
 
-- Azure REST API versioning: different on-prem installations may support different preview versions; keep `api-version` configurable.
-- Without attachments and caching in the first release, some user workflows are limited.
-- Authentication is mandatory, so a deployment in an untrusted network still depends on the PAT staying out of logs and process arguments.
+- Azure DevOps Server installations can support different REST API profiles. The dashboard adapter accepts 6.0, 7.0, and 7.1; deployment compatibility depends on the actual server and permissions.
+- Dashboard APIs use preview endpoint versions. The local wire tests do not replace acceptance against each target server release.
+- Dashboard and widget writes are not transactional as a group. A multi-widget dashboard setup can leave confirmed partial state; callers must reconcile by reading before continuing.
+- Widget settings are opaque. A successful API response does not prove that the Azure DevOps portal renders a widget or its configuration correctly.
+- Work Item attachments are not supported.
 
-## 12. Open questions (need confirmation)
-
-1. Do we need bulk operations (bulk create/update)?
-2. The default log level and retention requirements for metrics/logs.
-3. Whether the skills should also be served over the MCP skills extension (SEP-2640).
-
-## 13. Acceptance checklist (short)
-
-- [ ] Create WI: id+url and fields are returned correctly.
-- [ ] Get WI: fields+relations+comments are available with `$expand`.
-- [ ] Update WI: the patch applies and rev increments; conflicts are handled correctly.
-- [ ] Search WI: WIQL → ids; details → correct records.
-- [ ] StdIO tools: schemas validate and match the contract.
-- [x] Retry & error handling: covered by tests.
-- [x] Agent skills: `ado-cli skills get core` prints the guide byte-exactly, with no token and no network.
-
-## 14. Appendices and links
+## 12. References
 
 - Azure DevOps REST API: https://learn.microsoft.com/en-us/rest/api/azure/devops/
-- Working with work items (Create/Get/Update/WIQL): https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/
-- rmcp crate (refreshed via Context7): https://docs.rs/rmcp/latest/
-- Reference implementation (study): https://github.com/like-a-freedom/rusty-intervals-mcp
-- Architecture Decision Records: ./adr/
-
-## 15. Recommendation: reuse `azure_devops_rust_api` for the client implementation
-
-> Historical. This recommendation was implemented; `azure_devops_rust_api` is the client in use today.
-
-In short: rather than hand-writing a low-level HTTP client, reuse the official `azure_devops_rust_api` crate. It is auto-generated from the Azure DevOps OpenAPI specification and already contains the `wit` (Work Item Tracking) module, WIQL/search, and the related clients.
-
-Why this is safe and worthwhile:
-- It covers many endpoints, including Work Item Tracking and Search.
-- It supports authentication through `azure_identity` and PAT (`ADO_TOKEN`), and is tested and maintained by Microsoft.
-- It supports feature flags, so only the needed modules (for example `wit`, `work`, `search`) can be enabled to reduce compile size.
-
-How to integrate into `rusty_azure_devops`:
-1. Add the dependency to `Cargo.toml` (pin the minimum verified version):
-
-```toml
-azure_devops_rust_api = { version = "0.39.1", features = ["wit","core"] }
-```
-
-2. Implement the `AzureDevOpsClient` trait (described in the NFR/architecture section) as a thin wrapper over `azure_devops_rust_api`:
-- `create_work_item` → call the corresponding `wit` method (build the JSON Patch, POST)
-- `get_work_item` → `wit::work_items_client().get(...)` with the needed query params (`$expand`, `fields`)
-- `update_work_item` → `wit::work_items_client().update(...)` (JSON Patch)
-- `search_work_items` → `wit::wiql_client().query_by_wiql(...)`, then a batch GET when `details=true`
-
-3. Keep retry/backoff, error conversion, and conflict handling (`rev`/`test`) inside the wrapper so the MCP interface stays predictable and easy to test.
-
-4. Testing: write integration tests that drive `azure_devops_rust_api` against mocks (wiremock) or with recorded real requests, and add examples in `examples/`.
-
-Authentication note:
-- `azure_devops_rust_api` supports several approaches (az CLI, `azure_identity`, PAT). For on-prem, use a PAT through `ADO_TOKEN` or the `.env` config.
-
-Links:
-- Crates.io: https://crates.io/crates/azure_devops_rust_api
-- Docs.rs: https://docs.rs/azure_devops_rust_api/latest/azure_devops_rust_api/
-- Repository: https://github.com/microsoft/azure-devops-rust-api
+- Azure DevOps Work Item Tracking API: https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/
+- Azure DevOps Dashboard API: https://learn.microsoft.com/en-us/rest/api/azure/devops/dashboard/
+- `rmcp` 3.12.0: https://docs.rs/rmcp/3.12.0/rmcp/
+- MCP specification: https://modelcontextprotocol.io/specification/
+- Architecture Decision Records: `docs/adr/`

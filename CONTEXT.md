@@ -1,6 +1,6 @@
 # rusty_azure_devops
 
-MCP server and CLI for on-premises Azure DevOps Server, proxying work item, project, and comment operations through the Azure DevOps REST API.
+MCP server and CLI for Azure DevOps Server and Services, proxying WorkItem, project, query, comment, dashboard, and widget operations through the Azure DevOps REST API.
 
 ## Language
 
@@ -9,15 +9,31 @@ A tracked unit of work in an Azure DevOps project, identified by an integer id a
 _Avoid_: ticket, issue, task (task is a Work Item Type, not the concept)
 
 **AzureError**:
-The error type returned by every `AzureDevOpsClient` method, and by every downstream operation (WorkItemOperations, ProjectLookup, QueryOperations, AdoMcpHandler, CLI) as `Result<_, AzureError>`. Variants: `Http(HttpError)` for transport/SDK failures, `Config(String)`, `NotImplemented`. `HttpError` is a public inner enum with variants `Transport`, `Timeout`, `NotFound`, `Conflict`, `Decode`, `Fallback(Vec<String>)`; its variants are visible to consumers (so tests can `assert!(matches!(err, Err(AzureError::Http(HttpError::Conflict))))`), but the methods that build `HttpError` from `azure_core::Error` are crate-private. Replaces the prior `Result<_, String>` downstream surface.
+The error returned by `AzureDevOpsClient` and the existing WorkItem, comment, project, and query operations. Variants: `Http(HttpError)` for transport/SDK failures, `Config(String)`, `NotImplemented`. Dashboard requests use the separate `DashboardClientError`, mapped by `DashboardOperations` to `DashboardError`; they do not pass through `AzureError`.
 _Avoid_: error, exception, problem
+
+**DashboardError**:
+The stable dashboard-operation error carrying a `DashboardReason`, safe detail and hint, and optional write outcome or retry delay. The CLI and MCP adapters publish the same error envelope; MCP marks it `isError:true` with structured content.
+_Avoid_: raw HTTP error, JSON-RPC error
 
 **Project**:
 A team project in Azure DevOps that contains work items, repos, and pipelines.
 _Avoid_: collection, team
 
+**Dashboard**:
+A project-scoped or team-scoped Azure DevOps page with metadata and an ordered grid of Widgets. Scope is explicit in dashboard operations and is verified against the object Azure DevOps returns.
+_Avoid_: board (which can mean a Kanban board), report
+
+**Widget**:
+A dashboard contribution with a catalog contribution ID, grid position and size, and optional opaque settings. `WidgetType` describes a catalog entry; `Widget` describes an instance on a Dashboard.
+_Avoid_: tile (unless referring to Azure DevOps UI copy)
+
+**Dashboard Scope**:
+The project or team area in which a Dashboard is addressed. A team scope carries both the project ID and team ID; it is not inferred from a caller-supplied dashboard ID.
+_Avoid_: owner (scope does not grant or transfer permissions)
+
 **Tool**:
-One of the ten operations the MCP server exposes to AI agents (`get_status`, `list_projects`, `get_work_item`, `create_work_item`, `update_work_item`, `manage_work_item_link`, `search_work_items`, `get_workitem_comments`, `get_query_results`, `add_comment`). The single source of truth is the `Tool` enum in `tools.rs`: `get_info` prose and the CLI `Command` enum are derived from it; a parity test enforces `Tool ⊇ CliCommand`. The CLI does not have to mirror MCP params 1:1, but every CLI command must name a `Tool` that exists.
+One of the 21 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations and eleven Dashboard/Widget operations. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
 _Avoid_: command (the CLI name), tool name, handler method
 
 **Relation**:
@@ -39,6 +55,10 @@ _Avoid_: "add vs replace inconsistency", "patch operation" (use op)
 **Query**:
 A saved/shared work item query in Azure DevOps, identified by a GUID (e.g., `1c3ed7b3-17bb-4fe9-9b64-256f118ebebf`) and reachable through a URL like `.../Project/_queries/query/GUID`. Executed via `get_query_results` to return matching work item IDs.
 _Avoid_: search, WIQL query (that's `search_work_items`)
+
+**Dashboard Delete Revision**:
+An opaque operation token derived from the observed dashboard revision and the full widget revision snapshot. `delete_dashboard` requires it to detect changes before deletion; it is not an Azure DevOps ETag and cannot eliminate a race after the final read.
+_Avoid_: delete ETag, server revision
 
 ## Configuration
 
@@ -96,7 +116,7 @@ _Avoid_: MockAzureClient, MockBuilder, mock client
 ## Operations
 
 **Modules**:
-The pre-built operation instances (WorkItemOperations, LinkOperations, CommentOperations, ProjectLookup, QueryOperations) assembled from a shared `Arc<dyn AzureDevOpsClient>` and `ServiceConfig` in `bootstrap.rs`. Constructed once at startup; handlers and the CLI receive them as a group.
+The pre-built operation instances assembled by `create_modules` in `bootstrap.rs`: WorkItem operations use a shared `Arc<dyn AzureDevOpsClient>` and `ServiceConfig`; dashboard operations use the separate `DashboardClient` port. Constructed once at startup; handlers and the CLI receive them as a group.
 _Avoid_: AppModules, app modules, service registry
 
 **QueryOperations**:
@@ -118,6 +138,14 @@ _Avoid_: comment service, discussion handler
 **ProjectLookup**:
 The module that owns project-level queries: list_projects and get_status. Two-method interface, thin by nature (few project-level operations exist).
 _Avoid_: project service
+
+**DashboardOperations**:
+The shared use-case layer for team discovery and dashboard/widget CRUD. It validates scope, pagination, revisions, confirmations, catalog capabilities and grid layout before writes; both CLI and MCP adapters call this layer.
+_Avoid_: dashboard handler, REST client
+
+**DashboardClient**:
+The port for dashboard REST operations in `azure_devops_client::dashboard`; `AzureDashboardClient` implements it with endpoint-specific API versions, bounded reads, and single-dispatch writes. It is separate from `AzureDevOpsClient` so dashboard wire quirks do not change the existing WorkItem SDK path.
+_Avoid_: DashboardOperations, MCP tool
 
 **ServiceConfig**:
 Non-secret runtime configuration shared by WorkItemOperations, LinkOperations, and ProjectLookup: base_url, default_project, token_present. Cloned (not Arc-shared) into each module from a single source in bootstrap. CommentOperations does not hold ServiceConfig.

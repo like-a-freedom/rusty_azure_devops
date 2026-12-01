@@ -1,0 +1,13 @@
+{
+  "id": "10000000-0000-4000-8000-000000000008",
+  "name": "Team notes",
+  "eTag": "2",
+  "typeId": "Microsoft.VisualStudioOnline.Dashboards.MarkdownWidget",
+  "position": { "row": 2, "column": 2 },
+  "size": { "rowSpan": 2, "columnSpan": 2 },
+  "areSettingsBlocked": false,
+  "isNameConfigurable": true,
+  "settings": null,
+  "settingsVersion": { "major": 1, "minor": 0, "patch": 0 },
+  "dashboard": { "eTag": "8" }
+}

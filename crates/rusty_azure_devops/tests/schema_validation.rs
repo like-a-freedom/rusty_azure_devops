@@ -1,14 +1,31 @@
 use schemars::schema_for;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use rusty_azure_devops::{
-    CreateWorkItemParams, CreateWorkItemResult, GetWorkItemResult, ListProjectsResult,
-    SearchWorkItemsResult, StatusResult,
+    AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
+    CreateDashboardResult, CreateWorkItemParams, CreateWorkItemResult, DashboardToolResult,
+    DeleteDashboardParams, DeleteDashboardResult, DeleteDashboardWidgetParams,
+    DeleteDashboardWidgetResult, GetDashboardParams, GetDashboardResult, GetDashboardWidgetParams,
+    GetDashboardWidgetResult, GetWorkItemResult, ListDashboardWidgetTypesParams,
+    ListDashboardWidgetTypesResult, ListDashboardsParams, ListDashboardsResult, ListProjectsResult,
+    ListTeamsParams, ListTeamsResult, SearchWorkItemsResult, StatusResult, UpdateDashboardParams,
+    UpdateDashboardResult, UpdateDashboardWidgetParams, UpdateDashboardWidgetResult,
 };
 
 fn root_schema<T: schemars::JsonSchema>() -> Value {
     let s = schema_for!(T);
     serde_json::to_value(&s).expect("serialize schema")
+}
+
+fn dashboard_input_schema<T: schemars::JsonSchema + std::any::Any>() -> Value {
+    let schema = rmcp::handler::server::tool::schema_for_input::<T>()
+        .expect("RMCP input schema must be an object");
+    Value::Object(schema.as_ref().clone())
+}
+
+fn dashboard_output_schema<T: schemars::JsonSchema + std::any::Any>() -> Value {
+    let schema = rmcp::handler::server::tool::schema_for_output::<T>();
+    Value::Object(schema.as_ref().clone())
 }
 
 fn assert_root_is_object(v: &Value) {
@@ -150,6 +167,17 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("comments", "get_workitem_comments"),
     ("add-comment", "add_comment"),
     ("get-query-results", "get_query_results"),
+    ("list-teams", "list_teams"),
+    ("list-dashboards", "list_dashboards"),
+    ("get-dashboard", "get_dashboard"),
+    ("create-dashboard", "create_dashboard"),
+    ("update-dashboard", "update_dashboard"),
+    ("delete-dashboard", "delete_dashboard"),
+    ("list-dashboard-widget-types", "list_dashboard_widget_types"),
+    ("get-dashboard-widget", "get_dashboard_widget"),
+    ("add-dashboard-widget", "add_dashboard_widget"),
+    ("update-dashboard-widget", "update_dashboard_widget"),
+    ("delete-dashboard-widget", "delete_dashboard_widget"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -247,4 +275,605 @@ fn skill_documents_every_cli_command_and_no_other() {
             "the skill documents `ado-cli {name}`, which is not a CLI command"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard surfaces
+// ---------------------------------------------------------------------------
+
+/// The eleven dashboard tools with their published input and result schemas.
+///
+/// The result schema is generated from the envelope type, which is the same
+/// type the server serializes for a success and for a refusal. That is why one
+/// schema covers both branches.
+fn dashboard_schemas() -> Vec<(&'static str, Value, Value)> {
+    vec![
+        (
+            "list_teams",
+            dashboard_input_schema::<ListTeamsParams>(),
+            dashboard_output_schema::<DashboardToolResult<ListTeamsResult>>(),
+        ),
+        (
+            "list_dashboards",
+            dashboard_input_schema::<ListDashboardsParams>(),
+            dashboard_output_schema::<DashboardToolResult<ListDashboardsResult>>(),
+        ),
+        (
+            "get_dashboard",
+            dashboard_input_schema::<GetDashboardParams>(),
+            dashboard_output_schema::<DashboardToolResult<GetDashboardResult>>(),
+        ),
+        (
+            "create_dashboard",
+            dashboard_input_schema::<CreateDashboardParams>(),
+            dashboard_output_schema::<DashboardToolResult<CreateDashboardResult>>(),
+        ),
+        (
+            "update_dashboard",
+            dashboard_input_schema::<UpdateDashboardParams>(),
+            dashboard_output_schema::<DashboardToolResult<UpdateDashboardResult>>(),
+        ),
+        (
+            "delete_dashboard",
+            dashboard_input_schema::<DeleteDashboardParams>(),
+            dashboard_output_schema::<DashboardToolResult<DeleteDashboardResult>>(),
+        ),
+        (
+            "list_dashboard_widget_types",
+            dashboard_input_schema::<ListDashboardWidgetTypesParams>(),
+            dashboard_output_schema::<DashboardToolResult<ListDashboardWidgetTypesResult>>(),
+        ),
+        (
+            "get_dashboard_widget",
+            dashboard_input_schema::<GetDashboardWidgetParams>(),
+            dashboard_output_schema::<DashboardToolResult<GetDashboardWidgetResult>>(),
+        ),
+        (
+            "add_dashboard_widget",
+            dashboard_input_schema::<AddDashboardWidgetParams>(),
+            dashboard_output_schema::<DashboardToolResult<AddDashboardWidgetResult>>(),
+        ),
+        (
+            "update_dashboard_widget",
+            dashboard_input_schema::<UpdateDashboardWidgetParams>(),
+            dashboard_output_schema::<DashboardToolResult<UpdateDashboardWidgetResult>>(),
+        ),
+        (
+            "delete_dashboard_widget",
+            dashboard_input_schema::<DeleteDashboardWidgetParams>(),
+            dashboard_output_schema::<DashboardToolResult<DeleteDashboardWidgetResult>>(),
+        ),
+    ]
+}
+
+fn dashboard_result_data_examples() -> Vec<(&'static str, Value)> {
+    let scope = json!({
+        "kind":"project",
+        "project_id":"10000000-0000-4000-8000-000000000001"
+    });
+    let dashboard_id = "10000000-0000-4000-8000-000000000002";
+    let widget_id = "10000000-0000-4000-8000-000000000003";
+    let dashboard = json!({
+        "scope":scope,
+        "dashboard_id":dashboard_id,
+        "name":"Release"
+    });
+    let widget = json!({
+        "scope":scope,
+        "dashboard_id":dashboard_id,
+        "widget_id":widget_id,
+        "name":"Query"
+    });
+    let empty_page = json!({
+        "items":[],
+        "offset":0,
+        "limit":25,
+        "next_offset":null
+    });
+    let project = json!({"id":"10000000-0000-4000-8000-000000000001","name":"Delivery"});
+
+    vec![
+        ("list_teams", json!({"project":project,"teams":empty_page})),
+        (
+            "list_dashboards",
+            json!({"project":project,"dashboards":empty_page}),
+        ),
+        (
+            "get_dashboard",
+            json!({"dashboard":dashboard,"widgets":empty_page}),
+        ),
+        ("create_dashboard", json!({"dashboard":dashboard})),
+        (
+            "update_dashboard",
+            json!({"dashboard":dashboard,"changed":true}),
+        ),
+        (
+            "delete_dashboard",
+            json!({
+                "dashboard":{"scope":scope,"dashboard_id":dashboard_id},
+                "name":"Release",
+                "observed_widget_count":0,
+                "deleted":true
+            }),
+        ),
+        (
+            "list_dashboard_widget_types",
+            json!({"project_id":"10000000-0000-4000-8000-000000000001","widget_types":empty_page}),
+        ),
+        ("get_dashboard_widget", json!({"widget":widget})),
+        ("add_dashboard_widget", json!({"widget":widget})),
+        (
+            "update_dashboard_widget",
+            json!({"widget":widget,"changed":true}),
+        ),
+        (
+            "delete_dashboard_widget",
+            json!({
+                "widget":{"scope":scope,"dashboard_id":dashboard_id,"widget_id":widget_id},
+                "name":"Query",
+                "deleted":true
+            }),
+        ),
+    ]
+}
+
+fn properties(schema: &Value) -> &Value {
+    schema
+        .get("properties")
+        .or_else(|| schema.get("schema").and_then(|s| s.get("properties")))
+        .expect("properties")
+}
+
+/// Both branches of the dashboard envelope are one object schema.
+#[test]
+fn dashboard_schemas_have_an_object_root_and_an_ok_discriminator() {
+    let result_examples = dashboard_result_data_examples();
+    for (tool, input, output) in dashboard_schemas() {
+        assert_root_is_object(&input);
+        assert_root_is_object(&output);
+        let props = properties(&output);
+        assert!(
+            props.get("ok").is_some(),
+            "{tool}: the result schema must publish the ok discriminator: {output}"
+        );
+        assert!(
+            props.get("reason").is_some(),
+            "{tool}: the result schema must publish the failure reason: {output}"
+        );
+        assert!(
+            props.get("data").is_some(),
+            "{tool}: the result schema must publish the success data: {output}"
+        );
+        let success = json!({"ok":true,"data":result_examples.iter().find(|(name, _)| *name == tool).expect("data example").1});
+        let refusal = json!({
+            "ok":false,
+            "reason":"invalid_input",
+            "detail":"invalid input",
+            "hint":"Correct the named field or flag and retry."
+        });
+        assert!(
+            jsonschema::is_valid(&output, &success),
+            "{tool}: representative serialized success must validate: {success}"
+        );
+        assert!(
+            jsonschema::is_valid(&output, &refusal),
+            "{tool}: representative serialized refusal must validate: {refusal}"
+        );
+    }
+}
+
+#[test]
+fn widget_inputs_publish_only_supported_configuration_modes() {
+    let add = root_schema::<AddDashboardWidgetParams>();
+    let update = root_schema::<UpdateDashboardWidgetParams>();
+    for (tool, schema) in [
+        ("add_dashboard_widget", add),
+        ("update_dashboard_widget", update),
+    ] {
+        let rendered = schema.to_string();
+        assert!(
+            !rendered.contains("query_tile") && !rendered.contains("query_id"),
+            "{tool} must not advertise an unverified Query Tile workflow: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn dashboard_input_schemas_publish_runtime_string_and_paging_bounds() {
+    let list = root_schema::<ListDashboardsParams>();
+    let list_properties = properties(&list);
+    assert_eq!(list_properties["offset"]["maximum"], 1_000_000);
+    assert_eq!(list_properties["limit"]["minimum"], 1);
+    assert_eq!(list_properties["limit"]["maximum"], 100);
+
+    let create = root_schema::<CreateDashboardParams>();
+    assert_eq!(properties(&create)["name"]["minLength"], 1);
+    assert_eq!(properties(&create)["name"]["maxLength"], 128);
+    assert_eq!(properties(&create)["description"]["maxLength"], 1024);
+
+    let update = root_schema::<UpdateDashboardWidgetParams>();
+    let update_with_version = json!({
+        "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+        "dashboard_id":"10000000-0000-4000-8000-000000000002",
+        "widget_id":"10000000-0000-4000-8000-000000000003",
+        "expected_revision":"3",
+        "changes":{"configuration":{"mode":"opaque","settings":"{}","settings_version":{"major":1,"minor":0,"patch":0}}}
+    });
+    assert!(jsonschema::is_valid(&update, &update_with_version));
+    let mut invalid_negative_version = update_with_version.clone();
+    invalid_negative_version["changes"]["configuration"]["settings_version"]["major"] = json!(-1);
+    assert!(!jsonschema::is_valid(&update, &invalid_negative_version));
+    let mut invalid_large_version = update_with_version;
+    invalid_large_version["changes"]["configuration"]["settings_version"]["major"] =
+        json!(2_147_483_648_i64);
+    assert!(!jsonschema::is_valid(&update, &invalid_large_version));
+}
+
+#[test]
+fn widget_settings_update_schema_enforces_the_runtime_byte_limit() {
+    let schema = dashboard_input_schema::<UpdateDashboardWidgetParams>();
+    let mut input = json!({
+        "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+        "dashboard_id":"10000000-0000-4000-8000-000000000002",
+        "widget_id":"10000000-0000-4000-8000-000000000003",
+        "expected_revision":"3",
+        "changes":{"configuration":{"mode":"opaque","settings":""}}
+    });
+    input["changes"]["configuration"]["settings"] = Value::String("x".repeat(65_536));
+    assert!(jsonschema::is_valid(&schema, &input));
+
+    input["changes"]["configuration"]["settings"] = Value::String("x".repeat(65_537));
+    assert!(
+        !jsonschema::is_valid(&schema, &input),
+        "the advertised update payload limit must match validate_settings"
+    );
+}
+
+#[test]
+fn dashboard_input_schemas_reject_null_and_empty_changes() {
+    let teams = root_schema::<ListTeamsParams>();
+    assert!(
+        !jsonschema::is_valid(&teams, &json!({"project":"Delivery","offset":null})),
+        "an omitted paging value is valid, an explicit null is not"
+    );
+
+    let dashboard_update = root_schema::<UpdateDashboardParams>();
+    assert!(
+        !jsonschema::is_valid(
+            &dashboard_update,
+            &json!({
+                "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+                "dashboard_id":"10000000-0000-4000-8000-000000000002",
+                "expected_revision":"7",
+                "changes":{}
+            })
+        ),
+        "an empty metadata patch is refused at runtime and must be excluded by schema"
+    );
+    let mut unknown_change = json!({
+        "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+        "dashboard_id":"10000000-0000-4000-8000-000000000002",
+        "expected_revision":"7",
+        "changes":{"name":"Release","unknown":true}
+    });
+    assert!(!jsonschema::is_valid(&dashboard_update, &unknown_change));
+    unknown_change["changes"] = json!({"name":"Release"});
+    assert!(jsonschema::is_valid(&dashboard_update, &unknown_change));
+
+    let get_dashboard = root_schema::<GetDashboardParams>();
+    assert!(!jsonschema::is_valid(
+        &get_dashboard,
+        &json!({
+            "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001","ignored":true},
+            "dashboard_id":"10000000-0000-4000-8000-000000000002"
+        })
+    ));
+
+    let mut offset_overflow = json!({"project":"Delivery","offset":1_000_001});
+    assert!(!jsonschema::is_valid(
+        &root_schema::<ListTeamsParams>(),
+        &offset_overflow
+    ));
+    offset_overflow["offset"] = json!(1_000_000);
+    assert!(jsonschema::is_valid(
+        &root_schema::<ListTeamsParams>(),
+        &offset_overflow
+    ));
+    assert!(!jsonschema::is_valid(
+        &root_schema::<CreateDashboardParams>(),
+        &json!({
+            "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+            "name":""
+        })
+    ));
+
+    let list_dashboards = root_schema::<ListDashboardsParams>();
+    assert!(jsonschema::is_valid(
+        &list_dashboards,
+        &json!({"project":"Delivery", "team_id":"10000000-0000-4000-8000-000000000004", "scope_kind":"team"})
+    ));
+    assert!(
+        !jsonschema::is_valid(
+            &list_dashboards,
+            &json!({"project":"Delivery", "team_id":"10000000-0000-4000-8000-000000000004"})
+        ),
+        "a team_id requires scope_kind=team"
+    );
+    assert!(
+        !jsonschema::is_valid(
+            &list_dashboards,
+            &json!({"project":"Delivery", "team_id":"10000000-0000-4000-8000-000000000004", "scope_kind":"project"})
+        ),
+        "team_id cannot be used with project scope"
+    );
+
+    let widget_add = root_schema::<AddDashboardWidgetParams>();
+    let widget_add_base = json!({
+        "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+        "dashboard_id":"10000000-0000-4000-8000-000000000002",
+        "contribution_id":"ms.example.Tile",
+        "name":"Query",
+        "position":{"row":0,"column":0},
+        "size":{"rows":1,"columns":1}
+    });
+    let mut add_opaque = widget_add_base.clone();
+    add_opaque["configuration"] = json!({"mode":"opaque"});
+    assert!(
+        !jsonschema::is_valid(&widget_add, &add_opaque),
+        "adding an opaque configuration requires settings"
+    );
+    let mut add_null_settings = widget_add_base.clone();
+    add_null_settings["configuration"] = json!({"mode":"opaque","settings":null});
+    assert!(
+        !jsonschema::is_valid(&widget_add, &add_null_settings),
+        "adding settings must use a string payload"
+    );
+
+    let widget_update = root_schema::<UpdateDashboardWidgetParams>();
+    let widget_update_base = json!({
+        "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
+        "dashboard_id":"10000000-0000-4000-8000-000000000002",
+        "widget_id":"10000000-0000-4000-8000-000000000003",
+        "expected_revision":"3",
+        "changes":{"configuration":{"mode":"opaque","settings":"{}"}}
+    });
+    assert!(jsonschema::is_valid(&widget_update, &widget_update_base));
+    let mut update_default = widget_update_base.clone();
+    update_default["changes"]["configuration"] = json!({"mode":"default"});
+    assert!(
+        !jsonschema::is_valid(&widget_update, &update_default),
+        "existing widget configuration cannot be reset to defaults"
+    );
+    let mut update_missing_settings = widget_update_base.clone();
+    update_missing_settings["changes"]["configuration"] = json!({"mode":"opaque"});
+    assert!(
+        !jsonschema::is_valid(&widget_update, &update_missing_settings),
+        "an opaque update requires an explicit settings value or clear request"
+    );
+    let mut update_clear_settings = widget_update_base;
+    update_clear_settings["changes"]["configuration"]["settings"] = Value::Null;
+    assert!(
+        jsonschema::is_valid(&widget_update, &update_clear_settings),
+        "the clear request is valid input and returns a classified unsupported-configuration result"
+    );
+}
+
+#[test]
+fn dashboard_optional_inputs_are_omittable_but_not_null() {
+    let project_scope = json!({
+        "kind":"project",
+        "project_id":"10000000-0000-4000-8000-000000000001"
+    });
+    let cases = vec![
+        (
+            "list_teams",
+            root_schema::<ListTeamsParams>(),
+            json!({"project":"Delivery"}),
+            vec!["/offset", "/limit"],
+        ),
+        (
+            "list_dashboards",
+            root_schema::<ListDashboardsParams>(),
+            json!({"project":"Delivery"}),
+            vec![
+                "/scope_kind",
+                "/team_id",
+                "/name_contains",
+                "/offset",
+                "/limit",
+            ],
+        ),
+        (
+            "get_dashboard",
+            root_schema::<GetDashboardParams>(),
+            json!({"scope":project_scope,"dashboard_id":"10000000-0000-4000-8000-000000000002"}),
+            vec!["/offset", "/limit"],
+        ),
+        (
+            "list_dashboard_widget_types",
+            root_schema::<ListDashboardWidgetTypesParams>(),
+            json!({"project_id":"10000000-0000-4000-8000-000000000001"}),
+            vec!["/search", "/include_unavailable", "/offset", "/limit"],
+        ),
+        (
+            "create_dashboard",
+            root_schema::<CreateDashboardParams>(),
+            json!({"scope":project_scope,"name":"Release"}),
+            vec!["/description", "/refresh_enabled"],
+        ),
+        (
+            "update_dashboard",
+            root_schema::<UpdateDashboardParams>(),
+            json!({
+                "scope":project_scope,
+                "dashboard_id":"10000000-0000-4000-8000-000000000002",
+                "expected_revision":"7",
+                "changes":{"name":"Release overview"}
+            }),
+            vec![
+                "/changes/name",
+                "/changes/description",
+                "/changes/refresh_enabled",
+            ],
+        ),
+        (
+            "add_dashboard_widget",
+            root_schema::<AddDashboardWidgetParams>(),
+            json!({
+                "scope":project_scope,
+                "dashboard_id":"10000000-0000-4000-8000-000000000002",
+                "contribution_id":"ms.example.Tile",
+                "name":"Query",
+                "position":{"row":0,"column":0},
+                "size":{"rows":1,"columns":1}
+            }),
+            vec!["/configuration"],
+        ),
+        (
+            "update_dashboard_widget",
+            root_schema::<UpdateDashboardWidgetParams>(),
+            json!({
+                "scope":project_scope,
+                "dashboard_id":"10000000-0000-4000-8000-000000000002",
+                "widget_id":"10000000-0000-4000-8000-000000000003",
+                "expected_revision":"3",
+                "changes":{"name":"Query"}
+            }),
+            vec![
+                "/changes/name",
+                "/changes/position",
+                "/changes/size",
+                "/changes/configuration",
+            ],
+        ),
+        (
+            "get_dashboard_widget",
+            root_schema::<GetDashboardWidgetParams>(),
+            json!({
+                "scope":project_scope,
+                "dashboard_id":"10000000-0000-4000-8000-000000000002",
+                "widget_id":"10000000-0000-4000-8000-000000000003"
+            }),
+            vec!["/include_settings"],
+        ),
+    ];
+
+    for (tool, schema, base, optional_paths) in cases {
+        assert!(
+            jsonschema::is_valid(&schema, &base),
+            "{tool}: omitted optionals must be valid"
+        );
+        for path in optional_paths {
+            let pointer = path.to_string();
+            let mut explicit_null = base.clone();
+            let segments: Vec<_> = pointer.trim_start_matches('/').split('/').collect();
+            let (field, parents) = segments
+                .split_last()
+                .unwrap_or_else(|| panic!("{tool}: empty schema-test path"));
+            let mut parent = &mut explicit_null;
+            for segment in parents {
+                parent = parent
+                    .as_object_mut()
+                    .unwrap_or_else(|| panic!("{tool}: parent for {pointer} must be an object"))
+                    .entry((*segment).to_string())
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            }
+            parent
+                .as_object_mut()
+                .unwrap_or_else(|| panic!("{tool}: parent for {pointer} must be an object"))
+                .insert((*field).to_string(), Value::Null);
+            assert!(
+                !jsonschema::is_valid(&schema, &explicit_null),
+                "{tool}: {pointer} must be omitted instead of null"
+            );
+        }
+    }
+
+    let mut add_version_null = json!({
+        "scope":project_scope,
+        "dashboard_id":"10000000-0000-4000-8000-000000000002",
+        "contribution_id":"ms.example.Tile",
+        "name":"Query",
+        "position":{"row":0,"column":0},
+        "size":{"rows":1,"columns":1},
+        "configuration":{"mode":"opaque","settings":"{}","settings_version":null}
+    });
+    let add_schema = root_schema::<AddDashboardWidgetParams>();
+    assert!(!jsonschema::is_valid(&add_schema, &add_version_null));
+    add_version_null["configuration"]["settings_version"] = json!({
+        "major":1,"minor":0,"patch":0
+    });
+    assert!(jsonschema::is_valid(&add_schema, &add_version_null));
+}
+
+/// The published files are the schemas the code generates.
+/// Regenerate with `REGEN_SCHEMAS=1 cargo test -p rusty_azure_devops --test schema_validation`.
+#[test]
+fn dashboard_schemas_are_published_from_the_same_types() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
+    let regenerate = std::env::var_os("REGEN_SCHEMAS").is_some();
+    for (tool, input, output) in dashboard_schemas() {
+        for (suffix, schema) in [("", &input), ("_result", &output)] {
+            let path = directory.join(format!("{tool}{suffix}.schema.json"));
+            if regenerate {
+                let rendered = serde_json::to_string_pretty(schema).expect("render schema");
+                std::fs::write(&path, format!("{rendered}\n")).expect("write schema");
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            let committed: Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
+            assert_eq!(
+                committed,
+                *schema,
+                "{} is stale; regenerate with REGEN_SCHEMAS=1",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The commands the binary really publishes are the commands the parity list
+/// names. This is the drift guard: renaming a command without updating the list
+/// (or the other way round) fails here, not in a user's hands.
+#[test]
+fn the_binary_publishes_exactly_the_documented_commands() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .arg("--help")
+        .output()
+        .expect("run ado-cli --help");
+    assert!(output.status.success(), "--help must succeed");
+    let help = String::from_utf8(output.stdout).expect("help is UTF-8");
+
+    let commands_block = help
+        .split_once("Commands:")
+        .expect("help has a Commands section")
+        .1
+        .split("\nOptions:")
+        .next()
+        .expect("commands block ends");
+    let mut published: Vec<String> = commands_block
+        .lines()
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|word| !word.is_empty() && !word.starts_with('\u{1b}') && !word.starts_with('\0'))
+        .filter(|word| *word != "help")
+        .map(str::to_string)
+        .collect();
+    published.sort();
+    published.dedup();
+
+    let mut documented: Vec<String> = CLI_TO_TOOL
+        .iter()
+        .map(|(cli, _)| (*cli).to_string())
+        .chain(CLI_ONLY.iter().map(|name| (*name).to_string()))
+        .collect();
+    documented.sort();
+    documented.dedup();
+
+    assert_eq!(
+        published, documented,
+        "the binary and the parity list disagree; update CLI_TO_TOOL/CLI_ONLY in this test"
+    );
 }

@@ -27,6 +27,10 @@ pub struct CommandError {
     pub detail: String,
     pub hint: String,
     pub exit_code: i32,
+    /// Whether a failed write was applied, when the operation knows.
+    pub write_outcome: Option<&'static str>,
+    /// A usable `Retry-After`, in seconds.
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl CommandError {
@@ -42,16 +46,31 @@ impl CommandError {
             detail,
             hint,
             exit_code,
+            write_outcome: None,
+            retry_after_seconds: None,
         }
     }
 
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "ok": false,
             "reason": self.reason,
             "detail": self.detail,
             "hint": self.hint,
-        })
+        });
+        if let (Some(outcome), Some(object)) = (self.write_outcome, value.as_object_mut()) {
+            object.insert(
+                "write_outcome".to_string(),
+                serde_json::Value::String(outcome.to_string()),
+            );
+        }
+        if let (Some(seconds), Some(object)) = (self.retry_after_seconds, value.as_object_mut()) {
+            object.insert(
+                "retry_after_seconds".to_string(),
+                serde_json::Value::Number(seconds.into()),
+            );
+        }
+        value
     }
 
     /// Print to stderr (payloads stay on stdout) and exit. Never returns.
@@ -59,8 +78,14 @@ impl CommandError {
         if json {
             eprintln!("{}", self.to_json());
         } else {
-            eprintln!("Error: {}", self.detail);
-            eprintln!("Hint: {}", self.hint);
+            eprintln!(
+                "Error: {}",
+                crate::cli_format::escape_terminal_inline(&self.detail)
+            );
+            eprintln!(
+                "Hint: {}",
+                crate::cli_format::escape_terminal_inline(&self.hint)
+            );
         }
         std::process::exit(self.exit_code);
     }
@@ -89,6 +114,20 @@ impl From<crate::skills::SkillsError> for CommandError {
             ),
         };
         CommandError::new(reason, err.to_string(), hint)
+    }
+}
+
+/// Map a dashboard refusal onto the CLI error envelope.
+///
+/// The reason token, the detail and the hint are already the published ones;
+/// the write outcome and the retry window travel with them so an agent can
+/// decide whether a retry is safe.
+impl From<crate::DashboardError> for CommandError {
+    fn from(error: crate::DashboardError) -> Self {
+        let mut mapped = Self::new(error.reason.as_str(), error.detail, error.hint);
+        mapped.write_outcome = error.write_outcome.map(|outcome| outcome.as_str());
+        mapped.retry_after_seconds = error.retry_after_seconds;
+        mapped
     }
 }
 

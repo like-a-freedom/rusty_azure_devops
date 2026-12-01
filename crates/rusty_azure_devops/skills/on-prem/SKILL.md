@@ -5,9 +5,13 @@ description: "Azure DevOps Server (on-prem TFS) quirks for ado-cli: field/expand
 
 # Azure DevOps Server (on-prem TFS)
 
-Azure DevOps Server runs older API versions than `dev.azure.com` and rejects
+Azure DevOps Server runs older API versions than Azure DevOps Services and rejects
 parameter combinations the cloud accepts. Three of those differences change
 the command you should run.
+
+Azure DevOps Services URLs use `https://dev.azure.com/{org}` or the legacy
+`https://{org}.visualstudio.com` host. Neither URL form is on-prem; use this
+skill for Azure DevOps Server/TFS collections.
 
 - `--expand` and `--fields` cannot be combined. The server rejects the
   combination, so the client drops `fields` when `expand` is set.
@@ -18,6 +22,11 @@ the command you should run.
 - `ado-cli add-comment` falls back to the `System.History` field when the
   comments API is unavailable. The comment lands, but as a history entry
   rather than a discussion entry.
+- Dashboard commands need the already-existing **Team Dashboard** scope on
+  the PAT (`Read` to list and read, `Read & manage` to write). A Server without
+  it answers `401` with no body on every `_apis/dashboard/...` route, while Core
+  and Work Item reads still return `200`. The CLI reports that as
+  `unauthenticated`; create a PAT with that scope instead of retrying.
 
 Configuration on-prem:
 

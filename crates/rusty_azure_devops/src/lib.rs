@@ -15,7 +15,7 @@ pub use cli_format::*;
 pub use domain::*;
 pub use login::{CommandError, LoginParams, LoginResult, LogoutResult, run_login, run_logout};
 pub use operations::{
-    CommentOperations, LinkOperations, ProjectLookup, QueryOperations, ServiceConfig,
-    WorkItemOperations,
+    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, QueryOperations,
+    ServiceConfig, WorkItemOperations,
 };
 pub use tools::{AdoMcpHandler, Tool};

@@ -1,0 +1,13 @@
+{
+  "id": "10000000-0000-4000-8000-000000000005",
+  "name": "Key requirements",
+  "path": "\\Shared Queries\\Release",
+  "queryType": "flat",
+  "queryLanguage": "wiql",
+  "isFolder": false,
+  "isPublic": true,
+  "url": "https://dev.azure.com/demo/_apis/wit/queries/10000000-0000-4000-8000-000000000005",
+  "_links": {
+    "self": { "href": "https://dev.azure.com/demo/_apis/wit/queries/10000000-0000-4000-8000-000000000005" }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "10000000-0000-4000-8000-000000000001",
+  "name": "Delivery",
+  "description": "Fixture project",
+  "url": "https://dev.azure.com/demo/_apis/projects/10000000-0000-4000-8000-000000000001",
+  "state": "wellFormed",
+  "revision": 1,
+  "lastUpdateTime": "2026-01-01T00:00:00Z"
+}

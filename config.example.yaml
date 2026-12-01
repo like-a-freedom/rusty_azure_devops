@@ -13,7 +13,8 @@ ado_token: ""
 #   On-prem: https://tfs.example.com/tfs/DefaultCollection
 ado_base_url: ""
 
-# Optional: Organization name (used with cloud URLs)
+# Optional: Organization name for cloud dashboard URLs. If it already appears
+# as the first path segment of ADO_BASE_URL, dashboards do not append it again.
 ado_organization: ""
 
 # Optional: API version override

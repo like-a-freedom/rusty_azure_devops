@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "team_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "scope_kind": {
+            "const": "team"
+          }
+        },
+        "required": [
+          "scope_kind"
+        ]
+      }
+    }
+  ],
+  "properties": {
+    "limit": {
+      "description": "Page size, 25 by default, at most 100.",
+      "format": "uint32",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "name_contains": {
+      "description": "Case-insensitive substring of the dashboard name.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "offset": {
+      "description": "Page offset, 0 by default.",
+      "format": "uint32",
+      "maximum": 1000000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "scope_kind": {
+      "description": "Which scopes to include; `all` by default.",
+      "oneOf": [
+        {
+          "const": "all",
+          "description": "Both project and team dashboards.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "Only project dashboards.",
+          "type": "string"
+        },
+        {
+          "const": "team",
+          "description": "Only team dashboards.",
+          "type": "string"
+        }
+      ]
+    },
+    "team_id": {
+      "description": "Team GUID; only valid together with `scope_kind: \"team\"`.",
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project"
+  ],
+  "type": "object"
+}

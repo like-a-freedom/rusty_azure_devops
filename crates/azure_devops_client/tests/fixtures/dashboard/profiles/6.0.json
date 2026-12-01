@@ -1,0 +1,24 @@
+{
+  "profile": "6.0",
+  "server": "Azure DevOps Server 2020",
+  "source": "https://learn.microsoft.com/en-us/rest/api/azure/devops/?view=azure-devops-rest-7.1",
+  "api_versions": {
+    "projects": "6.0",
+    "teams": "6.0",
+    "queries": "6.0",
+    "dashboards": "6.0-preview.3",
+    "widgets": "6.0-preview.2",
+    "widgettypes": "6.0-preview.1"
+  },
+  "list_envelope": "count_value",
+  "single_object_envelope": "bare",
+  "delete_status_codes": [200, 204],
+  "etag": {
+    "body_field": "eTag",
+    "response_header": "ETag",
+    "batch_request_header": "eTag"
+  },
+  "dashboard_scope_values": ["collection_User", "project_Team", "project"],
+  "widget_scope_values": ["collection_User", "project_Team"],
+  "conditional_request_header": null
+}

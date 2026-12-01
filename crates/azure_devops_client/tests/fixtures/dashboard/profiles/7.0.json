@@ -1,0 +1,24 @@
+{
+  "profile": "7.0",
+  "server": "Azure DevOps Server 2022 RTM",
+  "source": "https://github.com/microsoft/azure-devops-python-api/blob/86c9a559fc4ab309df21e674b236a542f9e77f89/azure-devops/azure/devops/v7_0/dashboard/dashboard_client.py",
+  "api_versions": {
+    "projects": "7.0",
+    "teams": "7.0",
+    "queries": "7.0",
+    "dashboards": "7.0-preview.3",
+    "widgets": "7.0-preview.2",
+    "widgettypes": "7.0-preview.1"
+  },
+  "list_envelope": "count_value",
+  "single_object_envelope": "bare",
+  "delete_status_codes": [200, 204],
+  "etag": {
+    "body_field": "eTag",
+    "response_header": "ETag",
+    "batch_request_header": "eTag"
+  },
+  "dashboard_scope_values": ["collection_User", "project_Team", "project"],
+  "widget_scope_values": ["collection_User", "project_Team"],
+  "conditional_request_header": null
+}

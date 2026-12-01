@@ -1,0 +1,17 @@
+{
+  "count": 1,
+  "value": [
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "Key requirements",
+      "eTag": "3",
+      "contributionId": "ms.vss-dashboards-web.Microsoft.VisualStudioOnline.Dashboards.QueryScalarWidget",
+      "typeId": "Microsoft.VisualStudioOnline.Dashboards.QueryScalarWidget",
+      "position": { "row": 0, "column": 0 },
+      "size": { "rowSpan": 1, "columnSpan": 1 },
+      "areSettingsBlocked": false,
+      "isNameConfigurable": true,
+      "dashboard": { "eTag": "7" }
+    }
+  ]
+}

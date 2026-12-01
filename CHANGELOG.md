@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Dashboard and widget CRUD for the MCP server and `ado-cli`, including explicit project/team scope, revision-aware mutations, destructive-operation confirmation, and shared structured results.
+- A dedicated dashboard REST adapter with resource-specific API versions, bounded response bodies, safe write-outcome reporting, generated JSON schemas, and an embedded CLI skill for the dashboard workflow.
+
+### Compatibility and verification
+- Dashboard and widget CRUD was exercised against Azure DevOps Server 2020. The client also has fixture and wire tests for API profiles 6.0, 7.0, and 7.1; those tests do not establish live Server 2022 compatibility. Server 2022/API 7.0 acceptance, Codex CLI host testing, and portal rendering are deferred.
+- `rmcp` is pinned to 3.12.0. MCP stdio subprocess tests cover protocol revisions `2025-11-25` and `2026-07-28`.
+- Widget update requests retain the observed widget identity and layout fields; Server coordinates are translated between the public zero-based grid and the Server 2020 one-based representation. Clearing settings with `null` is refused because the tested server ignores that update.
+
+### Changed
+- Dashboard tools use closed parameter groups and publish `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, and `outputSchema` metadata.
+
 ## [0.7.2] - 2026-11-18
 
 ### Fixed

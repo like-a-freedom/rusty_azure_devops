@@ -1,0 +1,29 @@
+{
+  "count": 2,
+  "value": [
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "Release sync",
+      "description": "",
+      "eTag": "7",
+      "url": "https://dev.azure.com/demo/_apis/dashboard/dashboards/10000000-0000-4000-8000-000000000002",
+      "dashboardScope": "project",
+      "refreshInterval": 0,
+      "position": 1,
+      "ownerId": "10000000-0000-4000-8000-000000000009",
+      "groupId": "00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000007",
+      "name": "Team standup",
+      "description": "Daily view for the team",
+      "eTag": "3",
+      "url": "https://dev.azure.com/demo/_apis/dashboard/dashboards/10000000-0000-4000-8000-000000000007",
+      "dashboardScope": "project_Team",
+      "refreshInterval": 5,
+      "position": 2,
+      "ownerId": "10000000-0000-4000-8000-000000000004",
+      "groupId": "10000000-0000-4000-8000-000000000004"
+    }
+  ]
+}

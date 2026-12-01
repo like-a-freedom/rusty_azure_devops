@@ -4,11 +4,20 @@ use crate::domain::*;
 /// terminal escape sequences into human-readable CLI output.
 /// Newlines and tabs are kept; every other control byte becomes a visible
 /// `\u{XX}` escape.
-pub(crate) fn escape_terminal(text: &str) -> String {
+pub fn escape_terminal(text: &str) -> String {
+    escape_terminal_controls(text, true)
+}
+
+/// Escape every control character in a value that must stay on one terminal line.
+pub fn escape_terminal_inline(text: &str) -> String {
+    escape_terminal_controls(text, false)
+}
+
+fn escape_terminal_controls(text: &str, keep_layout: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
-            '\n' | '\t' => out.push(ch),
+            '\n' | '\t' if keep_layout => out.push(ch),
             c if c.is_control() => out.push_str(&format!("\\u{{{:X}}}", c as u32)),
             c => out.push(c),
         }
@@ -592,5 +601,12 @@ mod tests {
         let escaped = escape_terminal("a\rb\u{7f}c");
         assert!(!escaped.contains('\r') && !escaped.contains('\u{7f}'));
         assert!(escaped.contains('a') && escaped.contains('b') && escaped.contains('c'));
+    }
+
+    #[test]
+    fn escape_terminal_inline_neutralizes_layout_controls_too() {
+        let escaped = escape_terminal_inline("name\ncolumn\t\u{1b}[31m");
+        assert!(!escaped.chars().any(char::is_control), "{escaped:?}");
+        assert!(escaped.contains("name") && escaped.contains("column"));
     }
 }

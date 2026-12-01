@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "include_unavailable": {
+      "description": "Include types the catalog marks hidden or disabled; `false` by default.",
+      "type": "boolean"
+    },
+    "limit": {
+      "description": "Page size, 25 by default, at most 100.",
+      "format": "uint32",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "offset": {
+      "description": "Page offset, 0 by default.",
+      "format": "uint32",
+      "maximum": 1000000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "project_id": {
+      "description": "Canonical project GUID.",
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+      "type": "string"
+    },
+    "search": {
+      "description": "Case-insensitive substring of the widget type name.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id"
+  ],
+  "type": "object"
+}

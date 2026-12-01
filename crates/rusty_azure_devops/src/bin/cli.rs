@@ -1,11 +1,15 @@
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
+use std::io::IsTerminal;
+
+#[path = "cli/dashboard.rs"]
+mod dashboard;
 
 use rusty_azure_devops::{
-    CommandError, LoginParams, build_create_work_item_params, config::Config, create_modules,
-    domain::*, format_add_comment_result, format_comments, format_create_result,
-    format_link_result, format_list_projects, format_query_results, format_search, format_status,
-    format_work_item, parse_work_item_id, run_login, run_logout,
+    CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
+    create_modules, domain::*, escape_terminal, format_add_comment_result, format_comments,
+    format_create_result, format_link_result, format_list_projects, format_query_results,
+    format_search, format_status, format_work_item, parse_work_item_id, run_login, run_logout,
 };
 
 fn parse_key_value(s: &str) -> Result<(String, Value), String> {
@@ -321,6 +325,259 @@ enum Command {
         limit: Option<usize>,
     },
 
+    #[doc = "Dashboards: list visible teams in a project.\nUse the returned team ID for --scope team on the other dashboard commands.\n\nExample:\n  ado-cli list-teams --project Delivery"]
+    ListTeams {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Page offset (default: 0).
+        #[arg(long)]
+        offset: Option<u32>,
+
+        /// Page size (default: 25, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+
+    #[doc = "Dashboards: find visible dashboards by project, scope or name.\nTwo dashboards may share a name, so carry the scope and ID forward.\n\nExample:\n  ado-cli list-dashboards --project Delivery --name-contains release"]
+    ListDashboards {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Which scopes to include: all, project or team.
+        #[arg(long, value_parser = ["all", "project", "team"], default_value = "all")]
+        scope_kind: String,
+
+        /// Team GUID. Only valid with --scope-kind team.
+        #[arg(long)]
+        team_id: Option<String>,
+
+        /// Case-insensitive substring of the dashboard name.
+        #[arg(long)]
+        name_contains: Option<String>,
+
+        /// Page offset (default: 0).
+        #[arg(long)]
+        offset: Option<u32>,
+
+        /// Page size (default: 25, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+
+    #[doc = "Dashboards: read dashboard metadata and a page of its widget layout.\nGet the revision before editing and the delete revision before deleting.\n\nExample:\n  ado-cli get-dashboard <ID> --project-id <UUID> --scope project"]
+    GetDashboard {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// Page offset over the widget layout (default: 0).
+        #[arg(long)]
+        offset: Option<u32>,
+
+        /// Page size over the widget layout (default: 25, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+
+    #[doc = "Dashboards: create an empty project or team dashboard.\nA team scope is verified before the write, so a mistyped team creates nothing.\n\nExample:\n  ado-cli create-dashboard --project-id <UUID> --scope project --name 'Release sync'"]
+    CreateDashboard {
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// Dashboard name, 1 to 128 characters.
+        #[arg(long)]
+        name: String,
+
+        /// Description, up to 1024 characters; '' stores an empty one.
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Automatic refresh, true or false (default: false).
+        #[arg(long, value_name = "true|false")]
+        refresh_enabled: Option<bool>,
+    },
+
+    #[doc = "Dashboards: change name, description or automatic refresh at an observed revision.\nOmitted flags are preserved. An update that changes nothing writes nothing.\n\nExample:\n  ado-cli update-dashboard <ID> --project-id <UUID> --if-revision 7 --name 'Release sync 2027'"]
+    UpdateDashboard {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// The revision from get-dashboard.
+        #[arg(long = "if-revision", value_name = "TOKEN")]
+        expected_revision: String,
+
+        /// New name.
+        #[arg(long)]
+        name: Option<String>,
+
+        /// New description; '' clears it.
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Automatic refresh, true or false.
+        #[arg(long, value_name = "true|false")]
+        refresh_enabled: Option<bool>,
+    },
+
+    #[doc = "Dashboards: delete a dashboard and all its widgets.\nRead it first and pass its exact name and observed delete revision.\nWithout --confirm-name, the CLI prompts only when stdin is a terminal and --json is off; otherwise it refuses.\n\nExample:\n  ado-cli delete-dashboard <ID> --project-id <UUID> --if-delete-revision <TOKEN> --confirm-name 'Release sync'"]
+    DeleteDashboard {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// The delete revision from get-dashboard.
+        #[arg(long = "if-delete-revision", value_name = "TOKEN")]
+        expected_delete_revision: String,
+
+        /// The exact observed dashboard name.
+        #[arg(long)]
+        confirm_name: Option<String>,
+    },
+
+    #[doc = "Dashboards: list widget types reported by the project catalog.\nUse contribution_id as the write key; an entry without one is read-only.\nHidden and disabled types are excluded unless --include-unavailable.\n\nExample:\n  ado-cli list-dashboard-widget-types --project-id <UUID> --search 'Query Tile'"]
+    ListDashboardWidgetTypes {
+        /// Canonical project GUID.
+        #[arg(long)]
+        project_id: String,
+
+        /// Case-insensitive substring of the type name.
+        #[arg(long)]
+        search: Option<String>,
+
+        /// Include types the catalog marks hidden or disabled.
+        #[arg(long)]
+        include_unavailable: bool,
+
+        /// Page offset (default: 0).
+        #[arg(long)]
+        offset: Option<u32>,
+
+        /// Page size (default: 25, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+
+    #[doc = "Dashboards: inspect one widget and its revision.\nSettings are large and may contain user content, so they are returned only with --include-settings.\n\nExample:\n  ado-cli get-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> --include-settings"]
+    GetDashboardWidget {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        /// Widget GUID.
+        widget_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// Return the opaque settings payload.
+        #[arg(long)]
+        include_settings: bool,
+    },
+
+    #[doc = "Dashboards: add one catalog widget at fixed grid coordinates.\nLook up contribution_id, allowed sizes and configuration modes with list-dashboard-widget-types first.\nAn overlapping position is refused before the write.\n\nExample:\n  ado-cli add-dashboard-widget <DASHBOARD_ID> --project-id <UUID> \\\n    --contribution-id <ID> --name 'Key requirements' --row 0 --column 0 --rows 1 --columns 1 \\\n    --settings-file query-tile-settings.json"]
+    AddDashboardWidget {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// Global contribution ID from the catalog.
+        #[arg(long)]
+        contribution_id: String,
+
+        /// Widget name, 1 to 128 characters.
+        #[arg(long)]
+        name: String,
+
+        /// Grid row, 0 to 999.
+        #[arg(long)]
+        row: i32,
+
+        /// Grid column, 0 to 999.
+        #[arg(long)]
+        column: i32,
+
+        /// Height in cells, 1 to 1000.
+        #[arg(long)]
+        rows: i32,
+
+        /// Width in cells, 1 to 1000.
+        #[arg(long)]
+        columns: i32,
+
+        #[command(flatten)]
+        configuration: dashboard::ConfigurationArgs,
+    },
+
+    #[doc = "Dashboards: rename, move, resize or reconfigure one widget at an observed revision.\nOmitted flags are preserved. A move or resize is checked against the grid and the catalog.\n\nExample:\n  ado-cli update-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> \\\n    --if-revision 3 --row 1 --column 0"]
+    UpdateDashboardWidget {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        /// Widget GUID.
+        widget_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// The widget revision from get-dashboard.
+        #[arg(long = "if-revision", value_name = "TOKEN")]
+        expected_revision: String,
+
+        /// New name.
+        #[arg(long)]
+        name: Option<String>,
+
+        /// New grid row; requires --column.
+        #[arg(long, requires = "column")]
+        row: Option<i32>,
+
+        /// New grid column; requires --row.
+        #[arg(long, requires = "row")]
+        column: Option<i32>,
+
+        /// New height in cells; requires --columns.
+        #[arg(long, requires = "columns")]
+        rows: Option<i32>,
+
+        /// New width in cells; requires --rows.
+        #[arg(long, requires = "rows")]
+        columns: Option<i32>,
+
+        #[command(flatten)]
+        configuration: dashboard::ConfigurationArgs,
+    },
+
+    #[doc = "Dashboards: remove one widget after confirming its exact name and revision.\nThe dashboard and the widget's source data stay.\n\nExample:\n  ado-cli delete-dashboard-widget <DASHBOARD_ID> <WIDGET_ID> --project-id <UUID> \\\n    --if-revision 3 --confirm-name 'Key requirements'"]
+    DeleteDashboardWidget {
+        /// Dashboard GUID.
+        dashboard_id: String,
+
+        /// Widget GUID.
+        widget_id: String,
+
+        #[command(flatten)]
+        scope: dashboard::ScopeArgs,
+
+        /// The widget revision from get-dashboard.
+        #[arg(long = "if-revision", value_name = "TOKEN")]
+        expected_revision: String,
+
+        /// The exact observed widget name.
+        #[arg(long)]
+        confirm_name: Option<String>,
+    },
+
     #[doc = "Built-in agent skills: usage guides for driving this CLI.\nServed by the binary itself, so they always match the installed version.\n\nExamples:\n  ado-cli skills list\n  ado-cli skills get core\n  ado-cli skills get core --full\n  ado-cli skills path"]
     Skills {
         #[command(subcommand)]
@@ -558,6 +815,119 @@ async fn dispatch_auth(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         _ => unreachable!("auth dispatch called for a non-auth command"),
     }
 }
+/// Resolve the name a dashboard delete is confirmed with.
+///
+/// An interactive terminal is shown the target and asked to retype the name;
+/// the shared operation then re-reads the dashboard and checks the name and the
+/// snapshot again, so the prompt never substitutes for the server-side check.
+async fn dashboard_delete_confirmation(
+    dashboards: &DashboardOperations,
+    scope: &dashboard::ScopeArgs,
+    dashboard_id: &str,
+    expected_delete_revision: &str,
+    confirm_name: Option<String>,
+    json: bool,
+) -> String {
+    if confirm_name.is_none() && !json && std::io::stdin().is_terminal() {
+        let preview = dashboards
+            .get_dashboard(GetDashboardParams {
+                scope: scope.to_scope(),
+                dashboard_id: dashboard_id.to_string(),
+                offset: None,
+                limit: Some(1),
+            })
+            .await
+            .unwrap_or_else(|error| CommandError::from(error).report(json));
+        dashboard::require_matching_revision(
+            expected_delete_revision,
+            preview.dashboard.delete_revision.as_deref(),
+            "dashboard delete snapshot",
+        )
+        .unwrap_or_else(|error| error.report(json));
+        eprintln!(
+            "Dashboard \"{}\" has {} widget(s) that will be deleted with it.",
+            escape_terminal(&preview.dashboard.name),
+            preview.dashboard.widget_count.unwrap_or(0)
+        );
+        eprintln!("This check races with a concurrent edit; the delete re-reads the snapshot.");
+        let typed = dashboard::confirm_name(None, Some(&preview.dashboard.name), true)
+            .await
+            .unwrap_or_else(|error| error.report(json));
+        return typed;
+    }
+    dashboard::confirm_name(confirm_name, None, !json)
+        .await
+        .unwrap_or_else(|error| error.report(json))
+}
+
+/// Same for a widget delete: the preview reads the widget so the prompt can
+/// name it, and the operation re-reads it afterwards.
+async fn widget_delete_confirmation(
+    dashboards: &DashboardOperations,
+    scope: &dashboard::ScopeArgs,
+    dashboard_id: &str,
+    widget_id: &str,
+    expected_revision: &str,
+    confirm_name: Option<String>,
+    json: bool,
+) -> String {
+    if confirm_name.is_none() && !json && std::io::stdin().is_terminal() {
+        let preview = dashboards
+            .get_dashboard_widget(GetDashboardWidgetParams {
+                scope: scope.to_scope(),
+                dashboard_id: dashboard_id.to_string(),
+                widget_id: widget_id.to_string(),
+                include_settings: None,
+            })
+            .await
+            .unwrap_or_else(|error| CommandError::from(error).report(json));
+        dashboard::require_matching_revision(
+            expected_revision,
+            preview.widget.revision.as_deref(),
+            "widget",
+        )
+        .unwrap_or_else(|error| error.report(json));
+        let typed = dashboard::confirm_name(None, Some(&preview.widget.name), true)
+            .await
+            .unwrap_or_else(|error| error.report(json));
+        return typed;
+    }
+    dashboard::confirm_name(confirm_name, None, !json)
+        .await
+        .unwrap_or_else(|error| error.report(json))
+}
+
+fn validate_dashboard_scope(command: &Command) -> Option<String> {
+    let scope = match command {
+        Command::GetDashboard { scope, .. }
+        | Command::CreateDashboard { scope, .. }
+        | Command::UpdateDashboard { scope, .. }
+        | Command::DeleteDashboard { scope, .. }
+        | Command::GetDashboardWidget { scope, .. }
+        | Command::AddDashboardWidget { scope, .. }
+        | Command::UpdateDashboardWidget { scope, .. }
+        | Command::DeleteDashboardWidget { scope, .. } => Some(scope),
+        _ => None,
+    }?;
+    scope.validate().err()
+}
+
+fn is_dashboard_command(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::ListTeams { .. }
+            | Command::ListDashboards { .. }
+            | Command::GetDashboard { .. }
+            | Command::CreateDashboard { .. }
+            | Command::UpdateDashboard { .. }
+            | Command::DeleteDashboard { .. }
+            | Command::ListDashboardWidgetTypes { .. }
+            | Command::GetDashboardWidget { .. }
+            | Command::AddDashboardWidget { .. }
+            | Command::UpdateDashboardWidget { .. }
+            | Command::DeleteDashboardWidget { .. }
+    )
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -572,13 +942,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return dispatch_before_credentials(cli).await;
     }
 
-    let config = Config::load_with_overrides(cli.token.as_deref(), cli.base_url.as_deref())?;
-    let modules = create_modules(&config)?;
+    if let Some(detail) = validate_dashboard_scope(&cli.command) {
+        dashboard::invalid_input(detail).report(cli.json);
+    }
+
+    let dashboard_command = is_dashboard_command(&cli.command);
+    let config = match Config::load_with_overrides(cli.token.as_deref(), cli.base_url.as_deref()) {
+        Ok(config) => config,
+        Err(error) if dashboard_command => CommandError::new(
+            "configuration_error",
+            error.to_string(),
+            "Check the endpoint, token and optional CA settings, then retry.".to_string(),
+        )
+        .report(cli.json),
+        Err(error) => return Err(error.into()),
+    };
+    let modules = match create_modules(&config) {
+        Ok(modules) => modules,
+        Err(error) if dashboard_command => CommandError::new(
+            "configuration_error",
+            error,
+            "Check the endpoint, token and optional CA settings, then retry.".to_string(),
+        )
+        .report(cli.json),
+        Err(error) => return Err(error.into()),
+    };
     let work_items = modules.work_items;
     let links = modules.links;
     let comments = modules.comments;
     let projects = modules.projects;
     let queries = modules.queries;
+    let dashboards = modules.dashboards;
 
     match cli.command {
         // Auth and skills commands are dispatched before credential loading
@@ -767,6 +1161,289 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 })
                 .await?;
             format_query_results(&result, cli.json);
+        }
+        Command::ListTeams {
+            project,
+            offset,
+            limit,
+        } => {
+            dashboard::report(
+                dashboards
+                    .list_teams(ListTeamsParams {
+                        project,
+                        offset,
+                        limit,
+                    })
+                    .await,
+                cli.json,
+                dashboard::teams,
+            );
+        }
+        Command::ListDashboards {
+            project,
+            scope_kind,
+            team_id,
+            name_contains,
+            offset,
+            limit,
+        } => {
+            let scope_kind = match scope_kind.as_str() {
+                "project" => ScopeKind::Project,
+                "team" => ScopeKind::Team,
+                _ => ScopeKind::All,
+            };
+            dashboard::report(
+                dashboards
+                    .list_dashboards(ListDashboardsParams {
+                        project,
+                        scope_kind: Some(scope_kind),
+                        team_id,
+                        name_contains,
+                        offset,
+                        limit,
+                    })
+                    .await,
+                cli.json,
+                dashboard::dashboards,
+            );
+        }
+        Command::GetDashboard {
+            dashboard_id,
+            scope,
+            offset,
+            limit,
+        } => {
+            dashboard::report(
+                dashboards
+                    .get_dashboard(GetDashboardParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        offset,
+                        limit,
+                    })
+                    .await,
+                cli.json,
+                dashboard::dashboard,
+            );
+        }
+        Command::CreateDashboard {
+            scope,
+            name,
+            description,
+            refresh_enabled,
+        } => {
+            dashboard::report(
+                dashboards
+                    .create_dashboard(CreateDashboardParams {
+                        scope: scope.to_scope(),
+                        name,
+                        description,
+                        refresh_enabled,
+                    })
+                    .await,
+                cli.json,
+                dashboard::dashboard_created,
+            );
+        }
+        Command::UpdateDashboard {
+            dashboard_id,
+            scope,
+            expected_revision,
+            name,
+            description,
+            refresh_enabled,
+        } => {
+            dashboard::report(
+                dashboards
+                    .update_dashboard(UpdateDashboardParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        expected_revision,
+                        changes: DashboardChanges {
+                            name,
+                            description,
+                            refresh_enabled,
+                        },
+                    })
+                    .await,
+                cli.json,
+                dashboard::dashboard_updated,
+            );
+        }
+        Command::DeleteDashboard {
+            dashboard_id,
+            scope,
+            expected_delete_revision,
+            confirm_name,
+        } => {
+            let shown_revision = expected_delete_revision.clone();
+            let confirm_name = dashboard_delete_confirmation(
+                &dashboards,
+                &scope,
+                &dashboard_id,
+                &expected_delete_revision,
+                confirm_name,
+                cli.json,
+            )
+            .await;
+            dashboard::report(
+                dashboards
+                    .delete_dashboard(DeleteDashboardParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        expected_delete_revision,
+                        confirm_name,
+                    })
+                    .await,
+                cli.json,
+                |result| dashboard::dashboard_deleted_with_revision(result, &shown_revision),
+            );
+        }
+        Command::ListDashboardWidgetTypes {
+            project_id,
+            search,
+            include_unavailable,
+            offset,
+            limit,
+        } => {
+            dashboard::report(
+                dashboards
+                    .list_dashboard_widget_types(ListDashboardWidgetTypesParams {
+                        project_id,
+                        search,
+                        include_unavailable: Some(include_unavailable),
+                        offset,
+                        limit,
+                    })
+                    .await,
+                cli.json,
+                dashboard::widget_types,
+            );
+        }
+        Command::GetDashboardWidget {
+            dashboard_id,
+            widget_id,
+            scope,
+            include_settings,
+        } => {
+            dashboard::report(
+                dashboards
+                    .get_dashboard_widget(GetDashboardWidgetParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        widget_id,
+                        include_settings: Some(include_settings),
+                    })
+                    .await,
+                cli.json,
+                dashboard::widget,
+            );
+        }
+        Command::AddDashboardWidget {
+            dashboard_id,
+            scope,
+            contribution_id,
+            name,
+            row,
+            column,
+            rows,
+            columns,
+            configuration,
+        } => {
+            let configuration = configuration
+                .for_add()
+                .await
+                .unwrap_or_else(|detail| dashboard::invalid_input(detail).report(cli.json));
+            dashboard::report(
+                dashboards
+                    .add_dashboard_widget(AddDashboardWidgetParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        contribution_id,
+                        name,
+                        position: dashboard::position(row, column),
+                        size: dashboard::size(rows, columns),
+                        configuration,
+                    })
+                    .await,
+                cli.json,
+                dashboard::widget_added,
+            );
+        }
+        Command::UpdateDashboardWidget {
+            dashboard_id,
+            widget_id,
+            scope,
+            expected_revision,
+            name,
+            row,
+            column,
+            rows,
+            columns,
+            configuration,
+        } => {
+            let configuration = configuration
+                .for_update()
+                .await
+                .unwrap_or_else(|detail| dashboard::invalid_input(detail).report(cli.json));
+            let position = match (row, column) {
+                (Some(row), Some(column)) => Some(dashboard::position(row, column)),
+                _ => None,
+            };
+            let size = match (rows, columns) {
+                (Some(rows), Some(columns)) => Some(dashboard::size(rows, columns)),
+                _ => None,
+            };
+            dashboard::report(
+                dashboards
+                    .update_dashboard_widget(UpdateDashboardWidgetParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        widget_id,
+                        expected_revision,
+                        changes: WidgetChanges {
+                            name,
+                            position,
+                            size,
+                            configuration,
+                        },
+                    })
+                    .await,
+                cli.json,
+                dashboard::widget_updated,
+            );
+        }
+        Command::DeleteDashboardWidget {
+            dashboard_id,
+            widget_id,
+            scope,
+            expected_revision,
+            confirm_name,
+        } => {
+            let shown_revision = expected_revision.clone();
+            let confirm_name = widget_delete_confirmation(
+                &dashboards,
+                &scope,
+                &dashboard_id,
+                &widget_id,
+                &expected_revision,
+                confirm_name,
+                cli.json,
+            )
+            .await;
+            dashboard::report(
+                dashboards
+                    .delete_dashboard_widget(DeleteDashboardWidgetParams {
+                        scope: scope.to_scope(),
+                        dashboard_id,
+                        widget_id,
+                        expected_revision,
+                        confirm_name,
+                    })
+                    .await,
+                cli.json,
+                |result| dashboard::widget_deleted_with_revision(result, &shown_revision),
+            );
         }
     }
 

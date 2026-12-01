@@ -5,7 +5,9 @@ description: Use when creating new Rust crates, modules, or Cargo workspace memb
 
 # Rust Repository Structure
 
-This project uses a **DDD hexagonal layout**: `platform/` → `domain/` → `application/` → `infrastructure/` → `web/`. See `docs/ARCHITECHTURE.MD` for the full dependency graph.
+This workspace has two crates with clear domain and adapter boundaries. See
+`CONTEXT.md`, `CONTRIBUTING.md`, `docs/SPEC.md`, and `docs/adr/` for the
+project's vocabulary, layout, and architecture decisions.
 
 ## Principles
 
@@ -23,13 +25,25 @@ This project uses a **DDD hexagonal layout**: `platform/` → `domain/` → `app
 | Library + binaries | `src/lib.rs` + `src/bin/*.rs` (entry points only) |
 | Multi-crate (this project) | Cargo workspace with `crates/` or top-level crate dirs |
 
-## This project's crate separation
+## This workspace's crate separation
 
-- **`platform`** — cross-cutting: ids, clock, config, logging, audit, secrets
-- **`domain`** — pure business rules: entities, value objects, domain errors, repository traits
-- **`application`** — use cases and service orchestration: depends on domain, never on infrastructure directly
-- **`infrastructure`** — adapters: SQLite, HTTP gateways, external service clients
-- **`web`** — HTTP layer: Axum routes, handlers, Leptos pages, form processing
+- **`azure_devops_client`** — client ports, Azure SDK adapter, resilient on-prem
+  fallback, HTTP errors, and the dedicated dashboard REST adapter.
+- **`rusty_azure_devops`** — shared domain contracts and operation services,
+  application bootstrap, CLI and MCP adapters, embedded agent skills, and the
+  `ado-cli` / `ado-mcp` binaries.
+- **`domain/`** — published DTOs, validation rules, conversions, and domain
+  errors shared by the CLI and MCP adapters.
+- **`operations/`** — use cases and orchestration over client traits. Keep
+  Azure wire DTOs and MCP/clap types out of this layer.
+- **`tools.rs` and `bin/cli.rs`** — protocol and command adapters. They map
+  inputs to shared operations and render their results.
+- **`bootstrap.rs`** — composition root that constructs clients and operation
+  modules from `Config`.
+
+There is no `platform/`, `application/`, `infrastructure/`, or `web/` crate in
+this repository. Do not introduce layers or frameworks solely to mirror a
+generic template.
 
 ## Module style
 
@@ -52,7 +66,8 @@ tls     = ["dep:rustls", "async"]
 
 | Resource | When |
 |---|---|
-| `docs/ARCHITECHTURE.MD` | This project's full crate layout, dependency rules |
-| `docs/CONCEPT.MD` | Domain vocabulary for module naming |
+| `CONTEXT.md` | Canonical domain vocabulary and module responsibilities |
+| `CONTRIBUTING.md` | Workspace layout and development checks |
+| `docs/adr/` | Accepted and proposed architectural decisions |
 | https://doc.rust-lang.org/cargo/ | Cargo workspace, features, profiles reference |
 | `ripgrep`, `tokio`, `axum`, `clap`, `serde` repos | Mature multi-crate layout examples |

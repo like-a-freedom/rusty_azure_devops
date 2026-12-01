@@ -1,8 +1,8 @@
 # On-prem limitations
 
 One row per quirk: what breaks, and what to do instead. Everything here
-applies to Azure DevOps Server (on-prem TFS). `dev.azure.com` (cloud) is
-not affected.
+applies to Azure DevOps Server (on-prem TFS). Azure DevOps Services URLs at
+`dev.azure.com` and the legacy `*.visualstudio.com` host are not affected.
 
 | Quirk | What happens | What to do instead |
 |---|---|---|
@@ -15,6 +15,9 @@ not affected.
 | `VssVersionOutOfRangeException: the requested REST API version of 7.1 is out of range` | The config pins `ADO_API_VERSION` to a version this server does not support, so SDK calls (`create-work-item`, `update-work-item`, `search`) get a 400 while reads still work | Set `ADO_API_VERSION` to a version the server accepts (this one tops out at `6.0`), or drop the setting and let the on-prem default apply |
 | The base URL needs the collection path | `https://host/tfs/DefaultCollection`. Omitting the collection produces a 404 or 401 | Include the collection, and set `ADO_DEFAULT_PROJECT` so the project segment is never empty |
 | A self-signed certificate is rejected | TLS validation fails | Set `ADO_CA_CERT` to the CA certificate in PEM or DER form |
+| Dashboard commands answer `401` with an empty body | The PAT has no dashboard scope. Core, Work Item and wiki reads still return `200`, so the token looks fine | Create a PAT with the **Team Dashboard** scope: `Read` to list and read, `Read & manage` to write. The CLI reports `unauthenticated` and its hint names the scope |
+| Dashboard api-versions are per resource family | Dashboards use `X.Y-preview.3`, widgets `X.Y-preview.2`, the widget catalog `X.Y-preview.1`, Core and WIT the plain `X.Y` | Nothing to do. Set `ADO_API_VERSION` to `6.0`, `7.0` or `7.1` to match the server release and the client adds the suffix. An unsupported value disables only the dashboard commands (`unsupported_api_version`); Work Item commands keep working |
+| The dashboard REST profile may be untested | Known profile mapping: Server 2020 uses `6.0`, Server 2022 uses `7.0`, and Server 2022.1 uses `7.1`. This mapping does not change the client default: on-prem defaults to `6.0`; Azure DevOps Services defaults to `7.1` | Set `ADO_API_VERSION` only when the target server profile is known. A local value outside `6.0`, `7.0` and `7.1` disables dashboard commands with `unsupported_api_version`. An HTTP 400 from a server for a supported version string reports `upstream_rejected`; do not infer another version from a generic failure |
 
 ## Checking which server you are on
 
@@ -22,5 +25,6 @@ not affected.
 ado-cli status --show-secrets
 ```
 
-The reported base URL tells you: `dev.azure.com/<org>` is cloud, anything
-else is on-prem.
+The reported base URL identifies cloud Services when it uses
+`dev.azure.com/<org>` or the legacy `<org>.visualstudio.com` host. A URL such as
+`host/tfs/Collection` is an on-prem collection.

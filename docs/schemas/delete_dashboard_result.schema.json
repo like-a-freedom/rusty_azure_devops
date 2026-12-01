@@ -1,0 +1,286 @@
+{
+  "$defs": {
+    "DashboardReason": {
+      "description": "Stable failure tokens shared by the CLI envelope and the MCP result.",
+      "oneOf": [
+        {
+          "const": "invalid_input",
+          "description": "A field or flag the local contract rejects.",
+          "type": "string"
+        },
+        {
+          "const": "configuration_error",
+          "description": "Endpoint, credential or settings-file problem.",
+          "type": "string"
+        },
+        {
+          "const": "unauthenticated",
+          "description": "The token was rejected.",
+          "type": "string"
+        },
+        {
+          "const": "access_denied",
+          "description": "The token is valid but not allowed here.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "The object is not visible in the addressed scope.",
+          "type": "string"
+        },
+        {
+          "const": "scope_unverified",
+          "description": "The object does not belong to the scope the caller asked for.",
+          "type": "string"
+        },
+        {
+          "const": "confirmation_required",
+          "description": "The caller must repeat the exact observed name.",
+          "type": "string"
+        },
+        {
+          "const": "revision_conflict",
+          "description": "A revision the write was based on is no longer current.",
+          "type": "string"
+        },
+        {
+          "const": "revision_unavailable",
+          "description": "The object reports no revision, so it cannot be edited safely.",
+          "type": "string"
+        },
+        {
+          "const": "layout_conflict",
+          "description": "The requested grid cells are occupied.",
+          "type": "string"
+        },
+        {
+          "const": "widget_type_unavailable",
+          "description": "The catalog does not offer the widget type.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_configuration",
+          "description": "The existing settings shape or profile is not confirmed.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_api_version",
+          "description": "The configured REST profile is not one this build speaks.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_operation",
+          "description": "The profile cannot support the operation safely.",
+          "type": "string"
+        },
+        {
+          "const": "upstream_rejected",
+          "description": "Azure DevOps rejected the request.",
+          "type": "string"
+        },
+        {
+          "const": "upstream_unavailable",
+          "description": "Azure DevOps is unreachable or failing.",
+          "type": "string"
+        },
+        {
+          "const": "throttled",
+          "description": "Azure DevOps asked the caller to slow down.",
+          "type": "string"
+        },
+        {
+          "const": "response_too_large",
+          "description": "The response or settings payload is larger than supported.",
+          "type": "string"
+        },
+        {
+          "const": "write_outcome_unknown",
+          "description": "The write may or may not have been applied.",
+          "type": "string"
+        },
+        {
+          "const": "write_result_unavailable",
+          "description": "The write was applied but Azure DevOps did not describe the result.",
+          "type": "string"
+        }
+      ]
+    },
+    "DashboardRef": {
+      "description": "A dashboard identified inside its scope.",
+      "properties": {
+        "dashboard_id": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "scope",
+        "dashboard_id"
+      ],
+      "type": "object"
+    },
+    "DashboardWriteOutcome": {
+      "description": "Whether a failed write was stored.",
+      "oneOf": [
+        {
+          "const": "not_applied",
+          "description": "The server answered, so nothing was applied.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The request may or may not have been applied.",
+          "type": "string"
+        },
+        {
+          "const": "applied",
+          "description": "Azure DevOps confirmed the change.",
+          "type": "string"
+        }
+      ]
+    },
+    "DeleteDashboardResult": {
+      "description": "Result of `delete_dashboard`.",
+      "properties": {
+        "dashboard": {
+          "$ref": "#/$defs/DashboardRef"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "observed_widget_count": {
+          "description": "How many widgets the delete removed with the dashboard.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dashboard",
+        "name",
+        "observed_widget_count",
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "Scope": {
+      "description": "Where a dashboard lives. The scope is always explicit: a default project may\nbe suggested to a user, never applied silently.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A project dashboard.",
+          "properties": {
+            "kind": {
+              "const": "project",
+              "type": "string"
+            },
+            "project_id": {
+              "description": "Canonical project GUID.",
+              "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "project_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A team dashboard inside a project.",
+          "properties": {
+            "kind": {
+              "const": "team",
+              "type": "string"
+            },
+            "project_id": {
+              "description": "Canonical project GUID.",
+              "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+              "type": "string"
+            },
+            "team_id": {
+              "description": "Canonical team GUID.",
+              "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "project_id",
+            "team_id"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "data": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeleteDashboardResult"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "hint": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ok": {
+      "description": "`true` for a success, `false` for a refused operation.",
+      "type": "boolean"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DashboardReason"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "retry_after_seconds": {
+      "description": "Present when Azure DevOps sent a usable `Retry-After`.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "write_outcome": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DashboardWriteOutcome"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Present for mutations only."
+    }
+  },
+  "required": [
+    "ok"
+  ],
+  "type": "object"
+}

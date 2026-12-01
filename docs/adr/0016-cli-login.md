@@ -36,5 +36,5 @@ equivalent is env or `--token-stdin`.
 
 `config.rs` gains save helpers and `YamlConfig` becomes `Serialize`; `login.rs` becomes
 the flow's single owner (`run_login`/`run_logout` plus testable primitives); one new
-dependency (`rpassword`); SPEC gains FR-9 and its §3.1 ENV-only claim is scoped to the
+dependency (`rpassword`); `docs/SPEC.md` records config resolution for the CLI and
 MCP runtime; README gains an agent recipe.

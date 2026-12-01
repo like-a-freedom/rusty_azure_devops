@@ -1,0 +1,55 @@
+{
+  "_links": {
+    "self": { "href": "https://dev.azure.com/demo/_apis/dashboard/widgettypes" }
+  },
+  "uri": "https://dev.azure.com/demo/_apis/dashboard/widgettypes",
+  "widgetTypes": [
+    {
+      "contributionId": "ms.vss-dashboards-web.Microsoft.VisualStudioOnline.Dashboards.QueryScalarWidget",
+      "typeId": "Microsoft.VisualStudioOnline.Dashboards.QueryScalarWidget",
+      "name": "Query Tile",
+      "description": "A configurable tile to display the summary of shared query results.",
+      "isVisibleFromCatalog": true,
+      "isEnabled": true,
+      "isNameConfigurable": true,
+      "configurationRequired": false,
+      "analyticsServiceRequired": false,
+      "allowedSizes": [
+        { "rowSpan": 1, "columnSpan": 1 },
+        { "rowSpan": 1, "columnSpan": 2 },
+        { "rowSpan": 2, "columnSpan": 2 }
+      ],
+      "supportedScopes": ["project_Team"],
+      "publisherName": "Microsoft",
+      "keywords": [],
+      "tags": []
+    },
+    {
+      "typeId": "Microsoft.VSO.Dashboards.SprintBurndown",
+      "name": "Sprint Burndown",
+      "description": "Shows the remaining work for the current sprint.",
+      "isVisibleFromCatalog": true,
+      "isEnabled": true,
+      "isNameConfigurable": true,
+      "allowedSizes": [{ "rowSpan": 1, "columnSpan": 2 }],
+      "supportedScopes": ["project_Team"],
+      "publisherName": "Microsoft",
+      "keywords": [],
+      "tags": []
+    },
+    {
+      "contributionId": "ms.vss-dashboards-web.Microsoft.VisualStudioOnline.Dashboards.MarkdownWidget",
+      "typeId": "Microsoft.VisualStudioOnline.Dashboards.MarkdownWidget",
+      "name": "Markdown",
+      "description": "Adds formatted text to the dashboard.",
+      "isVisibleFromCatalog": false,
+      "isEnabled": false,
+      "isNameConfigurable": true,
+      "allowedSizes": [{ "rowSpan": 1, "columnSpan": 2 }],
+      "supportedScopes": ["project_Team"],
+      "publisherName": "Microsoft",
+      "keywords": [],
+      "tags": []
+    }
+  ]
+}

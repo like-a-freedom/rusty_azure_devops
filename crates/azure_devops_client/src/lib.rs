@@ -104,6 +104,8 @@ mod client;
 
 pub use client::*;
 
+pub mod dashboard;
+
 mod in_memory_client;
 pub use in_memory_client::InMemoryAzureClient;
 

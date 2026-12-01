@@ -1,0 +1,19 @@
+{
+  "count": 2,
+  "value": [
+    {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "Delivery",
+      "description": "Delivery team",
+      "identityUrl": "https://vssps.dev.azure.com/demo/_apis/identities/10000000-0000-4000-8000-000000000004",
+      "url": "https://dev.azure.com/demo/_apis/projects/10000000-0000-4000-8000-000000000001/teams/10000000-0000-4000-8000-000000000004"
+    },
+    {
+      "id": "10000000-0000-4000-8000-00000000000a",
+      "name": "Platform",
+      "description": "Platform team",
+      "identityUrl": "https://vssps.dev.azure.com/demo/_apis/identities/10000000-0000-4000-8000-00000000000a",
+      "url": "https://dev.azure.com/demo/_apis/projects/10000000-0000-4000-8000-000000000001/teams/10000000-0000-4000-8000-00000000000a"
+    }
+  ]
+}

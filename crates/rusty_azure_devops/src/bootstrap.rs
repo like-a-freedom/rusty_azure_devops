@@ -1,9 +1,10 @@
 use azure_devops_client::AzureSdkClient;
+use azure_devops_client::dashboard::{AzureDashboardClient, DashboardClientConfig};
 use std::sync::Arc;
 
 use crate::{
-    CommentOperations, LinkOperations, ProjectLookup, QueryOperations, ServiceConfig,
-    WorkItemOperations, config::Config,
+    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, QueryOperations,
+    ServiceConfig, WorkItemOperations, config::Config,
 };
 
 /// Pre-built operation modules assembled from a shared client and config.
@@ -14,6 +15,7 @@ pub struct Modules {
     pub comments: CommentOperations,
     pub projects: ProjectLookup,
     pub queries: QueryOperations,
+    pub dashboards: DashboardOperations,
     pub client: Arc<dyn azure_devops_client::AzureDevOpsClient>,
     pub service_config: ServiceConfig,
 }
@@ -25,6 +27,20 @@ pub fn create_modules(config: &Config) -> Result<Modules, String> {
         .clone()
         .ok_or_else(|| "ADO_BASE_URL required".to_string())?;
     let token = config.ado_token.clone();
+
+    // The dashboard surface has its own adapter and its own REST profile. A
+    // configuration it cannot use disables the dashboard operations only; work
+    // items, comments and queries keep working.
+    let dashboards = {
+        let mut dashboard_config = DashboardClientConfig::new(base.clone(), token.clone());
+        dashboard_config.organization = config.ado_organization.clone();
+        dashboard_config.ca_cert = config.ado_ca_cert.clone();
+        dashboard_config.api_version = config.ado_api_version.clone();
+        match AzureDashboardClient::new(dashboard_config) {
+            Ok(client) => DashboardOperations::new(Arc::new(client)),
+            Err(error) => DashboardOperations::unavailable(error.into()),
+        }
+    };
 
     let mut builder = AzureSdkClient::builder(
         base.clone(),
@@ -55,6 +71,7 @@ pub fn create_modules(config: &Config) -> Result<Modules, String> {
         comments: CommentOperations::new(client.clone()),
         projects: ProjectLookup::with_config(client.clone(), service_config.clone()),
         queries: QueryOperations::new(client.clone()),
+        dashboards,
         client,
         service_config,
     })
@@ -88,6 +105,27 @@ mod tests {
         let _: QueryOperations = modules.queries;
         let _: LinkOperations = modules.links;
         let _: CommentOperations = modules.comments;
+        assert!(
+            modules.dashboards.api_version().is_some(),
+            "a supported profile must yield a working dashboard client"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_api_version_disables_only_the_dashboard_surface() {
+        let config = Config {
+            ado_token: "test-token".into(),
+            ado_base_url: Some("https://tfs.example.com/tfs/DefaultCollection".into()),
+            ado_organization: None,
+            ado_api_version: Some("5.0".into()),
+            ado_default_project: Some("Demo".into()),
+            ado_ca_cert: None,
+        };
+        let modules = create_modules(&config).expect("work item modules still build");
+        assert!(
+            modules.dashboards.api_version().is_none(),
+            "the dashboard surface reports the unsupported profile instead of breaking startup"
+        );
     }
 
     #[test]

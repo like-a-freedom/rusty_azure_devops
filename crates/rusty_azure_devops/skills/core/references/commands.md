@@ -16,6 +16,17 @@ ado-cli search P --wiql "SELECT [Id] FROM WorkItems" --details
 ado-cli comments 42 --json
 ado-cli add-comment 42 'Build passed'
 ado-cli get-query-results --project P --query-id GUID
+ado-cli list-teams --project P
+ado-cli list-dashboards --project P --name-contains release
+ado-cli get-dashboard D --project-id UUID --scope project
+ado-cli create-dashboard --project-id UUID --scope project --name 'Release sync'
+ado-cli update-dashboard D --project-id UUID --scope project --if-revision 7 --name 'Release sync 2027'
+ado-cli delete-dashboard D --project-id UUID --scope project --if-delete-revision TOKEN --confirm-name 'Release sync'
+ado-cli list-dashboard-widget-types --project-id UUID --search 'Query Tile'
+ado-cli get-dashboard-widget D W --project-id UUID --scope project --include-settings
+ado-cli add-dashboard-widget D --project-id UUID --scope project --contribution-id ID --name NAME --row 0 --column 0 --rows 1 --columns 1
+ado-cli update-dashboard-widget D W --project-id UUID --scope project --if-revision 3 --row 1 --column 0
+ado-cli delete-dashboard-widget D W --project-id UUID --scope project --if-revision 3 --confirm-name NAME
 ado-cli skills get core
 ado-cli help skills
 
@@ -40,7 +51,7 @@ For automation, prefer the environment variable or `--token-stdin` over
 | 0 | Success |
 | 1 | Runtime failure |
 | 2 | Usage error |
-| 3 | Confirmation required: re-run with `--force` |
+| 3 | Confirmation required: re-run `login` with `--force`, or supply the exact `--confirm-name` for a dashboard delete |
 
 ## JSON output
 
@@ -49,16 +60,24 @@ For automation, prefer the environment variable or `--token-stdin` over
 is a stable token: `missing_value`, `confirmation_required`,
 `validation_failed`, `not_logged_in`, `io_error`, `skill_not_found`,
 `reference_not_found`. The exit code is 1, except `confirmation_required`,
-which exits 3 so that a re-run with `--force` is distinguishable from an
-ordinary failure.
+which exits 3. For login, the next call needs `--force`; for a dashboard delete,
+the next call needs the exact observed `--confirm-name`.
 
 **Usage errors are not JSON.** An unknown flag, a missing argument, or
 `--full` together with `--ref` produces clap's plain-text usage message on
 stderr with exit code 2, with or without `--json`.
 
 Success output uses `{"ok":true,...}` for the CLI-only commands (`login`,
-`logout`, `skills`). The commands that mirror an MCP tool return the bare
-result object instead.
+`logout`, `skills`). The WorkItem commands that mirror an MCP tool return the
+bare result object.
+
+The dashboard commands are the exception: their `--json` output is the shared
+envelope `{"ok":true,"data":...}` on stdout and, for a refusal,
+`{"ok":false,"reason","detail","hint","write_outcome"?,"retry_after_seconds"?}`
+on stderr with an empty stdout. That is the same object the MCP tools return,
+so an agent can use one parser for both. `write_outcome` is `not_applied`,
+`unknown` or `applied`; a `unknown` outcome means the change may have landed and
+must be reconciled by reading the target, not by repeating the write.
 
 ## Command details
 
@@ -146,3 +165,64 @@ and `_queries/query-edit/GUID` URL shapes are accepted.
 Serves these built-in skills from inside the binary, so they always match
 the installed version. `ado-cli skills list`, `ado-cli skills get <NAME>`,
 `ado-cli skills get <NAME> --full`, `ado-cli skills path`.
+
+### Dashboard commands
+
+Dashboard operations need the dashboard scope on the PAT. Azure DevOps Server
+labels it **Team Dashboard**: `Read` to list and read, `Read & manage` to
+write (`vso.dashboards` / `vso.dashboards_manage` on cloud). A Server without it
+answers `401` with an empty body while work item reads still work; the CLI
+reports `unauthenticated`.
+
+Selection rules:
+
+- Commands that read or change a dashboard or widget require an explicit scope:
+  `--project-id <UUID> --scope project|team`, plus `--team-id <UUID>` for a
+  team. `list-dashboards` is discovery: `--project` selects a project and its
+  default `--scope-kind all` includes project and team dashboards there. A
+  default project is not an implicit target for object commands.
+- Two dashboards may share a name. Carry the scope and the ID forward, never
+  the name alone.
+- `get-dashboard` returns `revision` (for `--if-revision`) and, when every
+  required revision is available for the full snapshot, `delete_revision` (for
+  `--if-delete-revision`). See the dashboards reference for how a missing
+  widget revision is handled by each mutation.
+- `update-dashboard` and `update-dashboard-widget` write only the flags you
+  pass. An update that matches the stored object reports `changed: false` and
+  writes nothing.
+- `delete-dashboard` and `delete-dashboard-widget` compare the confirmation
+  name literally, then re-read the object and compare the revision. The CLI
+  prompts only when stdin is a terminal and `--json` is off; otherwise
+  `--confirm-name` is required, and the refusal exits 3.
+
+Grid coordinates are zero-based from the top-left corner on every profile; the
+CLI translates them to the basis the server stores (a Server stores the first
+cell as 1/1). `--row/--column` place the widget, `--rows/--columns` size it. Both must be offered by the
+widget type (`list-dashboard-widget-types`), and the target cells must be free:
+touching edges are allowed, overlap is refused before the write.
+
+Configuration flags:
+
+| Flag | Meaning |
+|---|---|
+| (none) | Let the widget apply its own defaults |
+| `--settings-file FILE` | Opaque settings payload passed through unchanged; `-` reads stdin (piped only), at most 64 KiB |
+| `--clear-settings` | Update only, and refused: a Server answers `200` and keeps the stored settings |
+| `--settings-version MAJOR.MINOR.PATCH` | Settings format version; requires a file or `--clear-settings` |
+
+Reason tokens specific to these commands: `scope_unverified`,
+`revision_conflict`, `revision_unavailable`, `layout_conflict`,
+`widget_type_unavailable`, `unsupported_configuration`,
+`unsupported_api_version`, `unsupported_operation`, `write_outcome_unknown`,
+`write_result_unavailable`. The generic ones (`invalid_input`,
+`configuration_error`, `unauthenticated`, `access_denied`, `not_found`,
+`throttled`, `upstream_rejected`, `upstream_unavailable`,
+`response_too_large`, `confirmation_required`) keep their meaning.
+
+Recovery after a broken run: a dashboard is built from independent writes. Keep
+the IDs of what was confirmed, then reconcile from observed state. For
+`write_outcome_unknown` or `write_result_unavailable`, a create may have no
+returned ID: search with `list-dashboards`; for an add, inspect its parent with
+`get-dashboard`; for update or delete, read the object by ID. Do not repeat the
+write blindly. If multiple candidates make the result ambiguous, report the
+ambiguity before writing again.
