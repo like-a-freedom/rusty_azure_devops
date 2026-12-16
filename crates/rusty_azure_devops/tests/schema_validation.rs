@@ -1027,7 +1027,14 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
             props.get("data").is_some(),
             "{tool}: the result schema must publish the success data: {output}"
         );
-        let success = json!({
+        let is_mutation = matches!(
+            tool,
+            "create_pull_request"
+                | "update_pull_request"
+                | "abandon_pull_request"
+                | "reactivate_pull_request"
+        );
+        let mut success = json!({
             "ok": true,
             "data": result_examples
                 .iter()
@@ -1035,12 +1042,17 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 .expect("data example")
                 .1
         });
-        let refusal = json!({
+        let mut refusal = json!({
             "ok": false,
             "reason": "invalid_input",
             "detail": "invalid input",
             "hint": "Correct the named field or flag and retry."
         });
+        if is_mutation {
+            // A mutation carries its outcome on success and on refusal.
+            success["write_outcome"] = json!("applied");
+            refusal["write_outcome"] = json!("not_applied");
+        }
         assert!(
             jsonschema::is_valid(&output, &success),
             "{tool}: representative serialized success must validate: {success}"

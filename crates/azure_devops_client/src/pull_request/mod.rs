@@ -1140,6 +1140,14 @@ impl PullRequestClient for AzurePullRequestClient {
             );
         }
         if let Some(status) = &patch.status {
+            // Completion has its own policy-checked operation. This port only
+            // moves a pull request between active and abandoned.
+            if status != "active" && status != "abandoned" {
+                return Err(
+                    PrClientError::invalid_argument("status must be active or abandoned")
+                        .with_write_outcome(Some(PrWriteOutcome::NotApplied)),
+                );
+            }
             body.insert(
                 "status".to_string(),
                 serde_json::Value::String(status.clone()),
@@ -1298,5 +1306,32 @@ mod tests {
         assert!(guid("00000000-0000-0000-0000-000000000000", "project").is_err());
         assert!(object_id("abc").is_err());
         assert!(object_id(&"A".repeat(40)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn update_rejects_completion_status_before_dispatch() {
+        let project = "10000000-0000-4000-8000-000000000001";
+        let repository = "10000000-0000-4000-8000-000000000002";
+        let client = AzurePullRequestClient::new(PullRequestClientConfig::new(
+            "https://example.invalid",
+            "token",
+        ))
+        .expect("client");
+        let patch = PullRequestPatch {
+            status: Some("completed".to_string()),
+            ..PullRequestPatch::default()
+        };
+        let error = client
+            .update_pull_request(
+                project,
+                repository,
+                1,
+                &patch,
+                PrRequestDeadline::new(DEFAULT_OPERATION_BUDGET),
+            )
+            .await
+            .expect_err("completion is not part of this port");
+        assert_eq!(error.kind(), PrClientErrorKind::InvalidArgument);
+        assert_eq!(error.write_outcome(), Some(PrWriteOutcome::NotApplied));
     }
 }

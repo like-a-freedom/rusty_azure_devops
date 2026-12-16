@@ -233,8 +233,8 @@ Create one pull request between two existing branches of one repository.
   `write_outcome: applied` beside the new pull request. A lost response is
   `write_outcome_unknown` with `write_outcome: unknown`; search by branch pair
   instead of repeating the create. A 2xx response with an unreadable body is
-  `write_result_unavailable` with `write_outcome: applied`; read the pull
-  request by the returned ID to confirm.
+  `write_result_unavailable` with `write_outcome: applied`; search by branch
+  pair to confirm the stored pull request before acting again.
 
 ### `ado-cli update-pull-request`
 
@@ -244,7 +244,9 @@ Edit the title, description or target branch of an active pull request.
   Supply at least one of `--title`, `--description` or `--target`; an empty
   `--description ''` clears the text.
 - Only supplied fields are sent. The source branch is immutable. `--target`
-  must exist and differ from both the source and the current target branch.
+  must exist and differ from the source branch. A target equal to the current
+  branch is ignored when other fields change and refused when it is the only
+  change.
 - The command reads the pull request first and refuses anything that is not
   active with `invalid_transition`. The PATCH is sent once; a lost response is
   `write_outcome_unknown` with `write_outcome: unknown`. Read the pull request

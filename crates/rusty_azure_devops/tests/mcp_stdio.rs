@@ -1026,7 +1026,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_requests", true, false),
         ("get_pull_request", true, false),
         ("create_pull_request", false, false),
-        ("update_pull_request", false, false),
+        ("update_pull_request", false, true),
         ("abandon_pull_request", false, true),
         ("reactivate_pull_request", false, false),
     ] {

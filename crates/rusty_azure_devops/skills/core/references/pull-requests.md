@@ -79,10 +79,11 @@ ado-cli create-pull-request --project 'Delivery' --repository 'Web App' \
 - A 5xx, timeout or lost response is `write_outcome_unknown` with
   `write_outcome: unknown`. Do **not** repeat the create: run
   `list-pull-requests --project ... --status all --source <source> --target <target>`
-  and use the pull request that matches, if any. A stale duplicate is removed
-  later with the lifecycle commands, not re-created.
+  and use the pull request that matches, if any. A stale duplicate is abandoned
+  later with the lifecycle commands, never re-created or deleted.
 - A 2xx response whose body cannot be read is `write_result_unavailable` with
-  `write_outcome: applied`. Read the pull request by ID to confirm its state.
+  `write_outcome: applied`. Search by branch pair to confirm the stored pull
+  request before acting again.
 
 ## Editing a pull request
 
@@ -96,7 +97,9 @@ ado-cli update-pull-request --project 'Delivery' --repository 'Web App' \
 - Supply at least one of `--title`, `--description` or `--target`. Only the
   supplied fields are sent; an empty `--description ''` clears the text.
 - The source branch is immutable. `--target` is verified to exist and to
-  differ from both the source and the current target branch before the PATCH.
+  differ from the source branch before the PATCH. A target equal to the current
+  branch is ignored when other fields change and refused when it is the only
+  change.
 - Only an active pull request can be edited; a completed or abandoned one is
   refused with `invalid_transition`.
 - The PATCH is sent once. A lost response is `write_outcome_unknown` with

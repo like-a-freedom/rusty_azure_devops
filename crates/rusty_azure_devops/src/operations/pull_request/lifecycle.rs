@@ -145,7 +145,8 @@ async fn transition(
         .await;
     match written {
         Ok(PrMutation::Applied(updated)) => {
-            let updated = detail(updated, project_id, repository_id)?;
+            let updated = detail(updated, project_id, repository_id)
+                .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
             if updated.pull_request_id as i64 != pull_request_id {
                 return Err(PrError::new(
                     PrReason::UpstreamRejected,
@@ -153,14 +154,20 @@ async fn transition(
                 )
                 .with_write_outcome(PrWriteOutcome::Applied));
             }
-            if updated.status.as_deref() != Some(target_status) {
-                return Err(PrError::new(
+            match updated.status.as_deref() {
+                Some(status) if status == target_status => Ok(Write::applied(updated)),
+                Some(_) => Err(PrError::new(
                     PrReason::UpstreamRejected,
                     format!("the pull request did not become {target_status}"),
                 )
-                .with_write_outcome(PrWriteOutcome::Applied));
+                .with_write_outcome(PrWriteOutcome::Applied)),
+                None => Err(PrError::new(
+                    PrReason::WriteResultUnavailable,
+                    "Azure DevOps accepted the status change but did not report the new status",
+                )
+                .with_hint("Read the pull request by ID to confirm its status.")
+                .with_write_outcome(PrWriteOutcome::Applied)),
             }
-            Ok(Write::applied(updated))
         }
         Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
             PrReason::WriteResultUnavailable,

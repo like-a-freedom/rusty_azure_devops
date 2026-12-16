@@ -797,7 +797,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "create_pull_request",
-        description = "Create a pull request between two existing branches of one repository. Source and target must already exist and no active pull request may connect the pair. The write is sent once; a lost response is reported as an unknown outcome, so search by branch pair instead of repeating the create.",
+        description = "Create a pull request between two existing branches of one repository. Source and target must already exist and no active pull request may connect the pair. It is published unless draft is true. The write is sent once; a lost response is reported as an unknown outcome, so search by branch pair instead of repeating the create.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
@@ -815,9 +815,9 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "update_pull_request",
-        description = "Edit the title, description or target branch of an active pull request. Only supplied fields change; an empty description clears it. The source branch is immutable. The update is sent once; a lost response is an unknown outcome, so read the pull request before editing again.",
+        description = "Edit the title, description or target branch of an active pull request. Supply at least one field; only supplied fields change; an empty description clears it. The source branch is immutable. The update is sent once; a lost response is an unknown outcome, so read the pull request before editing again.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
     )]
     pub(crate) async fn update_pull_request(
         &self,

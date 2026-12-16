@@ -189,6 +189,68 @@ async fn repeated_transition_is_refused() {
 }
 
 #[tokio::test]
+async fn confirmed_abandon_with_unverifiable_result_keeps_applied_outcome() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", "active").await;
+    let mut foreign = pull_request(42, "abandoned");
+    foreign["repository"]["id"] = json!(REPO_B);
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(foreign))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .abandon_pull_request(abandon(true))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::ScopeUnverified);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied")
+    );
+    assert_eq!(count(&server, wiremock::http::Method::PATCH).await, 1);
+}
+
+#[tokio::test]
+async fn abandon_with_sparse_result_is_unconfirmed() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", "active").await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "repository": {
+                "id": REPO_A,
+                "name": "web",
+                "project": {"id": PROJECT, "name": "Delivery"}
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .abandon_pull_request(abandon(true))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::WriteResultUnavailable);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied")
+    );
+}
+
+#[tokio::test]
 async fn lost_abandon_is_dispatched_once() {
     let server = MockServer::start().await;
     mount_project(&server, "7.1", "Delivery").await;

@@ -131,12 +131,12 @@ FR-13: Pull request search and inspection
 FR-14: Pull request creation
 - Increment 3 of the pull request extension (plan task T03): `create_pull_request` / `ado-cli create-pull-request`. It calls `PullRequestOperations` over the `PullRequestClient` port and returns `Write<PullRequest>` (`data`, `write_outcome`).
 - Input: project, repository, source and target branch (short or full `refs/heads/...`, normalized; equal refs are refused), title (1..400 characters, single line, no control characters), optional literal Markdown description (at most 4000 characters), and optional `draft` (default `false`). Source and target must differ, both branches must exist in the verified repository, and no active pull request may already connect the exact pair; both checks run before the write.
-- The create is one POST and is never retried. An active pull request found for the pair, or an upstream conflict, is refused with `duplicate_pull_request` and `write_outcome: not_applied`. A 5xx, timeout or lost response is `write_outcome_unknown` with `write_outcome: unknown` and a hint to search by branch pair instead of repeating the create. A 2xx response whose body cannot be read is `write_result_unavailable` with `write_outcome: applied`.
+- The create is one POST and is never retried. An active pull request found for the pair, or an upstream conflict, is refused with `duplicate_pull_request` and `write_outcome: not_applied`. A 5xx, timeout or lost response is `write_outcome_unknown` with `write_outcome: unknown` and a hint to search by branch pair instead of repeating the create. A 2xx response whose body cannot be read is `write_result_unavailable` with `write_outcome: applied`; search by branch pair to confirm the stored pull request.
 - Acceptance: loopback fixtures cover the request body, duplicate-pair search before the POST, equal refs, blank or oversized title and description, missing branches, conflict mapping, lost response and accepted-without-body, with a single POST in every write case.
 
 FR-15: Pull request metadata edit
 - Increment 4 of the pull request extension (plan task T04): `update_pull_request` / `ado-cli update-pull-request`, returning `Write<PullRequest>`.
-- Input: project, repository, pull request ID, and any of `title` (1..400 characters), `description` (literal Markdown, at most 4000 characters, empty clears), `target` (short or full `refs/heads/...`, verified to exist and to differ from both the source and the current target). At least one field is required. The source branch is immutable.
+- Input: project, repository, pull request ID, and any of `title` (1..400 characters), `description` (literal Markdown, at most 4000 characters, empty clears), `target` (short or full `refs/heads/...`, verified to exist and to differ from the source; a target equal to the current branch is omitted when other fields change and refused when it is the only change). At least one field is required. The source branch is immutable.
 - The command reads the pull request first and refuses to edit anything that is not `active` (`invalid_transition`). A PATCH body contains only the supplied fields and never `status`; after the write the status must remain `active`. Conflicts map to `revision_conflict` and a lost response to `write_outcome_unknown`; the write is dispatched once.
 - Acceptance: loopback fixtures cover a sparse description-clearing patch, a title-only patch, retarget verification (current target, source and missing branch), a non-active pull request, a lost response and invalid text, with no PATCH reaching the backend on a refused request.
 
@@ -237,6 +237,14 @@ discriminated by `ok`. Inputs are closed to unknown properties and optional
 fields are omittable but not nullable. Lists return `Page<T>` with `items` and
 `next_cursor` (nullable). The CLI exposes the same fields as flags and prints
 the same envelope.
+
+Every pull request tool publishes MCP `annotations`. Read tools declare
+`readOnlyHint:true`, `destructiveHint:false`, `idempotentHint:true`. Create
+declares `false,false,false`; update and abandon declare `false,true,true`;
+reactivate declares `false,false,true`. All declare `openWorldHint:true`. The
+hints are advisory per the MCP specification: the server still validates scope,
+status and transitions itself. Every tool with an `outputSchema` returns a
+conforming `structuredContent` object on success and refusal alike.
 
 ## 8. StdIO tools (Tool Contracts): schemas (descriptive)
 

@@ -570,6 +570,130 @@ async fn lost_update_is_dispatched_once() {
 }
 
 #[tokio::test]
+async fn confirmed_create_with_unverifiable_result_keeps_applied_outcome() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_branches(&server, "7.1").await;
+    mount_empty_search(&server, "7.1").await;
+    let mut foreign = created(99);
+    foreign["repository"]["id"] = json!(REPO_B);
+    mount_post(
+        &server,
+        "7.1",
+        ResponseTemplate::new(201).set_body_json(foreign),
+    )
+    .await;
+
+    let error = operations(&server, "7.1")
+        .create_pull_request(params())
+        .await
+        .expect_err("the created record is outside the addressed scope");
+    assert_eq!(error.reason, PrReason::ScopeUnverified);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied"),
+        "a confirmed POST keeps its applied outcome even when the record is unusable"
+    );
+    assert_eq!(post_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn confirmed_update_with_unverifiable_result_keeps_applied_outcome() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    let mut foreign = created(42);
+    foreign["repository"]["id"] = json!(REPO_B);
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(foreign))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            title: Some("Renamed".to_string()),
+            ..update_params()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::ScopeUnverified);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied")
+    );
+    assert_eq!(patch_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn retarget_to_the_current_branch_is_omitted_when_other_edits_apply() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    mount_patch(&server, "7.1", json!({"title": "Renamed"})).await;
+
+    let written = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            title: Some("Renamed".to_string()),
+            target: Some("main".to_string()),
+            ..update_params()
+        })
+        .await
+        .expect("renamed without a redundant retarget");
+    assert_eq!(written.write_outcome, PrWriteOutcome::Applied);
+    let requests = server.received_requests().await.unwrap_or_default();
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.url.path().ends_with("/refs")),
+        "a no-op retarget must not read branch refs"
+    );
+}
+
+#[tokio::test]
+async fn update_accepts_a_sparse_patch_response() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "title": "Renamed",
+            "repository": {
+                "id": REPO_A,
+                "name": "web",
+                "project": {"id": PROJECT, "name": "Delivery"}
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let written = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            title: Some("Renamed".to_string()),
+            ..update_params()
+        })
+        .await
+        .expect("a sparse patch response is still a confirmed update");
+    assert_eq!(written.write_outcome, PrWriteOutcome::Applied);
+    assert!(
+        written.data.status.is_none(),
+        "an absent status stays absent"
+    );
+}
+
+#[tokio::test]
 async fn update_rejects_invalid_text_without_a_request() {
     let server = MockServer::start().await;
     let operations = operations(&server, "7.1");

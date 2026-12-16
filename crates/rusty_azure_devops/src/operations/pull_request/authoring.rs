@@ -88,7 +88,7 @@ impl PullRequestOperations {
                         source_ref_name: Some(source.clone()),
                         target_ref_name: Some(target.clone()),
                         skip: 0,
-                        top: 1,
+                        top: 50,
                     },
                     deadline.clone(),
                 )
@@ -117,9 +117,9 @@ impl PullRequestOperations {
                 )
                 .await;
             match written {
-                Ok(PrMutation::Applied(created)) => {
-                    detail(created, &project_id, &repository_id).map(Write::applied)
-                }
+                Ok(PrMutation::Applied(created)) => detail(created, &project_id, &repository_id)
+                    .map(Write::applied)
+                    .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied)),
                 Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
                     PrReason::WriteResultUnavailable,
                     "Azure DevOps accepted the pull request but did not describe it",
@@ -180,7 +180,7 @@ impl PullRequestOperations {
                 .map(validated_description)
                 .transpose()
                 .map_err(not_applied)?;
-            let target = params
+            let mut target = params
                 .target
                 .as_deref()
                 .map(|value| normalized_branch_ref(value, "target"))
@@ -215,7 +215,7 @@ impl PullRequestOperations {
                     "only an active pull request can be edited",
                 )));
             }
-            if let Some(new_target) = &target {
+            if let Some(new_target) = target.clone() {
                 if current.source_ref_name.as_deref() == Some(new_target.as_str()) {
                     return Err(not_applied(PrError::invalid_input(
                         "target",
@@ -223,22 +223,30 @@ impl PullRequestOperations {
                     )));
                 }
                 if current.target_ref_name.as_deref() == Some(new_target.as_str()) {
-                    return Err(not_applied(PrError::invalid_input(
-                        "target",
-                        "must differ from the current target branch",
-                    )));
-                }
-                let short = new_target.trim_start_matches("refs/heads/");
-                let refs = client
-                    .list_refs(&project_id, &repository_id, Some(short), deadline.clone())
-                    .await
-                    .map_err(PrError::from)
-                    .map_err(not_applied)?;
-                if !refs.iter().any(|branch| &branch.ref_name == new_target) {
-                    return Err(not_applied(PrError::new(
-                        PrReason::NotFound,
-                        format!("the target branch {new_target} does not exist in this repository"),
-                    )));
+                    if title.is_none() && description.is_none() {
+                        return Err(not_applied(PrError::invalid_input(
+                            "target",
+                            "must differ from the current target branch",
+                        )));
+                    }
+                    // A retarget to the current branch is a no-op; omit it so
+                    // the PATCH carries only the changes that matter.
+                    target = None;
+                } else {
+                    let short = new_target.trim_start_matches("refs/heads/");
+                    let refs = client
+                        .list_refs(&project_id, &repository_id, Some(short), deadline.clone())
+                        .await
+                        .map_err(PrError::from)
+                        .map_err(not_applied)?;
+                    if !refs.iter().any(|branch| branch.ref_name == new_target) {
+                        return Err(not_applied(PrError::new(
+                            PrReason::NotFound,
+                            format!(
+                                "the target branch {new_target} does not exist in this repository"
+                            ),
+                        )));
+                    }
                 }
             }
 
@@ -259,8 +267,11 @@ impl PullRequestOperations {
                 .await;
             match written {
                 Ok(PrMutation::Applied(updated)) => {
-                    let updated = detail(updated, &project_id, &repository_id)?;
-                    if updated.status.as_deref() != Some("active") {
+                    let updated = detail(updated, &project_id, &repository_id)
+                        .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
+                    if let Some(status) = updated.status.as_deref()
+                        && status != "active"
+                    {
                         return Err(PrError::new(
                             PrReason::UpstreamRejected,
                             "the update changed the pull request status unexpectedly",
