@@ -34,6 +34,7 @@ pub(crate) struct Dispatch<'a> {
     pub(crate) query: Vec<(String, String)>,
     pub(crate) api_version: &'a str,
     pub(crate) json: Option<serde_json::Value>,
+    pub(crate) content_type: Option<&'static str>,
     pub(crate) accept_bytes: bool,
     pub(crate) max_bytes: Option<usize>,
 }
@@ -52,6 +53,7 @@ impl<'a> Dispatch<'a> {
             query: Vec::new(),
             api_version,
             json: None,
+            content_type: None,
             accept_bytes: false,
             max_bytes: None,
         }
@@ -64,6 +66,13 @@ impl<'a> Dispatch<'a> {
 
     pub(crate) fn with_json(mut self, json: serde_json::Value) -> Self {
         self.json = Some(json);
+        self.content_type = Some("application/json");
+        self
+    }
+
+    pub(crate) fn with_json_patch(mut self, json: serde_json::Value) -> Self {
+        self.json = Some(json);
+        self.content_type = Some("application/json-patch+json");
         self
     }
 
@@ -227,9 +236,11 @@ impl PrHttp {
                 request = request.header(reqwest::header::ACCEPT, "application/octet-stream");
             }
             if let Some(json) = &dispatch.json {
+                let body = serde_json::to_vec(json).unwrap_or_default();
+                let content_type = dispatch.content_type.unwrap_or("application/json");
                 request = request
-                    .header(reqwest::header::CONTENT_TYPE, "application/json")
-                    .json(json);
+                    .header(reqwest::header::CONTENT_TYPE, content_type)
+                    .body(body);
             }
 
             deadline.record_request();

@@ -2016,3 +2016,138 @@ async fn reviewer_commands_share_the_envelope_and_confirm_remove() {
     assert_eq!(confirmed_json["write_outcome"], "applied");
     assert_eq!(confirmed_json["data"]["removed"], true);
 }
+
+#[tokio::test]
+async fn work_item_links_round_trip_and_confirm_gate() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let artifact_id = format!("vstfs:///Git/PullRequestId/{PROJECT}%2F{REPO_A}%2F42");
+    let mut pr_body = pull_request_body(42, REPO_A);
+    pr_body["artifactId"] = json!(artifact_id);
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pr_body))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/wit/workitems/77")))
+        .and(query_param("$expand", "relations"))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 77,
+            "rev": 4,
+            "fields": { "System.TeamProject": "Delivery" },
+            "relations": [{
+                "rel": "ArtifactLink",
+                "url": format!("vstfs:///Git/PullRequestId/{PROJECT}%2F{REPO_A}%2F42"),
+                "attributes": {"name": "Pull Request"}
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!("/{PROJECT}/_apis/wit/workitems/77")))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 77,
+            "rev": 5,
+            "relations": []
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/workitems"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "value": [{ "id": "77", "url": "https://example.invalid/wit/workItems/77" }]
+        })))
+        .mount(&server)
+        .await;
+
+    let list_out = run(
+        &server,
+        &[
+            "list-pull-request-work-items",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+        ],
+    );
+    assert_eq!(list_out.status, Some(0), "stderr: {}", list_out.stderr);
+    assert!(list_out.stdout.contains("#77"), "{}", list_out.stdout);
+
+    let duplicate_link = run(
+        &server,
+        &[
+            "link-pull-request-work-item",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--work-item-id",
+            "77",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        duplicate_link.status,
+        Some(0),
+        "stderr: {}",
+        duplicate_link.stderr
+    );
+    let duplicate_json = json(&duplicate_link.stdout);
+    assert_eq!(duplicate_json["write_outcome"], "not_applied");
+    assert_eq!(duplicate_json["data"]["explicit_relation_present"], true);
+
+    let unconfirmed = run(
+        &server,
+        &[
+            "unlink-pull-request-work-item",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--work-item-id",
+            "77",
+            "--json",
+        ],
+    );
+    assert_eq!(unconfirmed.status, Some(3));
+    assert_eq!(json(&unconfirmed.stderr)["reason"], "confirmation_required");
+
+    let unlinked = run(
+        &server,
+        &[
+            "unlink-pull-request-work-item",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--work-item-id",
+            "77",
+            "--confirm",
+            "--json",
+        ],
+    );
+    assert_eq!(unlinked.status, Some(0), "stderr: {}", unlinked.stderr);
+    let unlinked_json = json(&unlinked.stdout);
+    assert_eq!(unlinked_json["write_outcome"], "applied");
+    assert_eq!(unlinked_json["data"]["rev"], 5);
+    assert_eq!(unlinked_json["data"]["explicit_relation_present"], false);
+    assert_eq!(unlinked_json["data"]["git_associated"], true);
+}

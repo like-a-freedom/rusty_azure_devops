@@ -49,6 +49,9 @@ ado-cli get-pull-request-diff --project P --repository R --pull-request-id 42 --
 ado-cli list-pull-request-reviewers --project P --repository R --pull-request-id 42 --limit 50
 ado-cli add-pull-request-reviewer --project P --repository R --pull-request-id 42 --reviewer-id 30000000-0000-4000-8000-000000000001
 ado-cli remove-pull-request-reviewer --project P --repository R --pull-request-id 42 --reviewer-id 30000000-0000-4000-8000-000000000001 --confirm
+ado-cli list-pull-request-work-items --project P --repository R --pull-request-id 42 --limit 50
+ado-cli link-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77
+ado-cli unlink-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77 --confirm
 ado-cli skills get core
 ado-cli help skills
 
@@ -377,6 +380,23 @@ Inspect and manage reviewer assignments on a pull request.
 - `remove-pull-request-reviewer` requires `--confirm` (exit 3 otherwise).
   Policy-required reviewers (`is_required: true`) and entries without a
   verified `is_required` flag are refused before any `DELETE`.
+
+### `ado-cli list-pull-request-work-items`, `link-pull-request-work-item` and `unlink-pull-request-work-item`
+
+Inspect and manage explicit pull request artifact links on same-project Work Items.
+
+- `list-pull-request-work-items` lists Git pull request work-item
+  associations with local `--limit`/`--cursor` paging.
+- `link-pull-request-work-item` and `unlink-pull-request-work-item` verify the
+  Work Item belongs to the same project (`System.TeamProject`), guard the WIT
+  `application/json-patch+json` edit with a `/rev` test, and refuse
+  cross-project Work Items (`scope_unverified`) or duplicate matching relations
+  (`ambiguous_relation`) before patching.
+- Duplicate links and already absent explicit relations return
+  `write_outcome: not_applied` with zero PATCH requests.
+- `unlink-pull-request-work-item` requires `--confirm` (exit 3 otherwise).
+  Results report `explicit_relation_present` separately from `git_associated`
+  because commit-derived associations may remain after removing the explicit link.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

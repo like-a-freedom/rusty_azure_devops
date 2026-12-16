@@ -11,11 +11,12 @@ use std::future::Future;
 use crate::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, CreatePullRequestParams,
     CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestDiffParams,
-    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
-    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
-    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
-    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, UpdatePullRequestCommentParams,
+    GetPullRequestParams, GetPullRequestThreadParams, LinkPullRequestWorkItemParams,
+    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
+    ListPullRequestWorkItemsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
+    PullRequestToolResult, ReactivatePullRequestParams, RemovePullRequestReviewerParams,
+    ReplyPullRequestCommentParams, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
     UpdatePullRequestParams, UpdatePullRequestThreadParams, Write,
 };
 use crate::domain::*;
@@ -72,6 +73,9 @@ pub enum Tool {
     ListPullRequestReviewers,
     AddPullRequestReviewer,
     RemovePullRequestReviewer,
+    ListPullRequestWorkItems,
+    LinkPullRequestWorkItem,
+    UnlinkPullRequestWorkItem,
 }
 
 impl Tool {
@@ -120,6 +124,9 @@ impl Tool {
         Tool::ListPullRequestReviewers,
         Tool::AddPullRequestReviewer,
         Tool::RemovePullRequestReviewer,
+        Tool::ListPullRequestWorkItems,
+        Tool::LinkPullRequestWorkItem,
+        Tool::UnlinkPullRequestWorkItem,
     ];
 
     /// Tool names as a comma-separated string.
@@ -177,6 +184,9 @@ impl Tool {
             Tool::ListPullRequestReviewers => "list_pull_request_reviewers",
             Tool::AddPullRequestReviewer => "add_pull_request_reviewer",
             Tool::RemovePullRequestReviewer => "remove_pull_request_reviewer",
+            Tool::ListPullRequestWorkItems => "list_pull_request_work_items",
+            Tool::LinkPullRequestWorkItem => "link_pull_request_work_item",
+            Tool::UnlinkPullRequestWorkItem => "unlink_pull_request_work_item",
         }
     }
 }
@@ -1161,6 +1171,60 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.remove_pull_request_reviewer(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_request_work_items",
+        description = "List WorkItems associated with a pull request via the Git pull request workitems endpoint. Paging is local over the returned list.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::WorkItemRef>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_request_work_items(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestWorkItemsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_request_work_items(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "link_pull_request_work_item",
+        description = "Add an explicit ArtifactLink (Pull Request) from a same-project WorkItem to a pull request using a revision-guarded JSON Patch. Duplicate explicit links return an unchanged write outcome.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::RelationState>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn link_pull_request_work_item(
+        &self,
+        params: Parameters<PullRequestParameters<LinkPullRequestWorkItemParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.link_pull_request_work_item(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "unlink_pull_request_work_item",
+        description = "Remove an explicit ArtifactLink (Pull Request) between a same-project WorkItem and a pull request after explicit confirm=true using a revision-guarded JSON Patch. Commit-derived Git associations may remain.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::RelationState>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn unlink_pull_request_work_item(
+        &self,
+        params: Parameters<PullRequestParameters<UnlinkPullRequestWorkItemParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.unlink_pull_request_work_item(params)
             })
             .await,
         ))

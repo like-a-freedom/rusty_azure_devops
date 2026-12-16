@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "confirm": {
+      "description": "Must be `true` to confirm removing the explicit pull request link.",
+      "type": "boolean"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "work_item_id": {
+      "description": "Same-project WorkItem ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id",
+    "work_item_id"
+  ],
+  "type": "object"
+}

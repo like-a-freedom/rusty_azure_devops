@@ -63,6 +63,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "get_status",
     "get_work_item",
     "get_workitem_comments",
+    "link_pull_request_work_item",
     "list_branches",
     "list_dashboard_widget_types",
     "list_dashboards",
@@ -72,6 +73,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_pull_request_iterations",
     "list_pull_request_reviewers",
     "list_pull_request_threads",
+    "list_pull_request_work_items",
     "list_pull_requests",
     "list_repositories",
     "list_teams",
@@ -80,6 +82,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "remove_pull_request_reviewer",
     "reply_pull_request_comment",
     "search_work_items",
+    "unlink_pull_request_work_item",
     "update_dashboard",
     "update_dashboard_widget",
     "update_pull_request",
@@ -1099,6 +1102,9 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_reviewers", true, false),
         ("add_pull_request_reviewer", false, false),
         ("remove_pull_request_reviewer", false, true),
+        ("list_pull_request_work_items", true, false),
+        ("link_pull_request_work_item", false, false),
+        ("unlink_pull_request_work_item", false, true),
     ] {
         let descriptor = tools
             .iter()
@@ -1167,6 +1173,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         if name == "update_pull_request_comment"
             || name == "update_pull_request_thread"
             || name == "add_pull_request_reviewer"
+            || name == "link_pull_request_work_item"
         {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], true,
@@ -1176,6 +1183,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         if name == "reply_pull_request_comment"
             || name == "delete_pull_request_comment"
             || name == "remove_pull_request_reviewer"
+            || name == "unlink_pull_request_work_item"
         {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], false,

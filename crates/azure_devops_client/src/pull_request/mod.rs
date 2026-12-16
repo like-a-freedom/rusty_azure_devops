@@ -396,6 +396,7 @@ pub struct PullRequest {
     /// The source repository when the pull request comes from a fork.
     pub fork_source_repository_id: Option<String>,
     pub supports_iterations: Option<bool>,
+    pub artifact_id: Option<String>,
     pub url: Option<String>,
 }
 
@@ -474,6 +475,7 @@ impl TryFrom<PullRequestRecord> for PullRequest {
                 .map(|repository| repository.id)
                 .filter(|id| !id.trim().is_empty()),
             supports_iterations: record.supports_iterations,
+            artifact_id: record.artifact_id.filter(|id| !id.trim().is_empty()),
             url: record.url,
         })
     }
@@ -1022,13 +1024,75 @@ pub trait PullRequestClient: Send + Sync {
         reviewer_id: &str,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<()>, PrClientError>;
+
+    /// Read WorkItems associated with a pull request via the Git API.
+    async fn list_pull_request_work_items(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestWorkItemRef>, PrClientError>;
+}
+
+/// A WorkItem association returned by the Git pull request workitems endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestWorkItemRef {
+    pub id: String,
+    pub url: String,
+}
+
+/// One relation attached to a WorkItem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkItemRelation {
+    pub rel: Option<String>,
+    pub url: String,
+    pub name: Option<String>,
+}
+
+/// Revision-stamped WorkItem relations snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationSnapshot {
+    pub id: i32,
+    pub rev: i32,
+    pub team_project: Option<String>,
+    pub relations: Vec<WorkItemRelation>,
+}
+
+/// One revision-guarded artifact relation edit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactEdit {
+    Add {
+        url: String,
+        comment: Option<String>,
+    },
+    Remove {
+        index: usize,
+    },
 }
 
 /// Narrow port for revision-guarded WorkItem artifact links.
 ///
-/// The link methods are added with the WorkItem increment; keeping the port
-/// distinct ensures pull request calls never mutate unrelated WIT relations.
-pub trait PullRequestLinks: Send + Sync {}
+/// Keeping this port distinct ensures pull request calls never mutate
+/// unrelated WIT relations.
+#[async_trait]
+pub trait PullRequestLinks: Send + Sync {
+    async fn read(
+        &self,
+        project_id: &str,
+        id: i32,
+        deadline: PrRequestDeadline,
+    ) -> Result<RelationSnapshot, PrClientError>;
+
+    async fn patch(
+        &self,
+        project_id: &str,
+        id: i32,
+        rev: i32,
+        edit: &ArtifactEdit,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<i32>, PrClientError>;
+}
 
 /// Configuration for [`AzurePullRequestClient`].
 #[derive(Clone)]
@@ -2094,6 +2158,48 @@ impl PullRequestClient for AzurePullRequestClient {
         self.http.write_no_content(&dispatch, deadline).await?;
         Ok(PrMutation::Applied(()))
     }
+
+    async fn list_pull_request_work_items(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestWorkItemRef>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        let repository_id = guid(repository_id, "repository_id")?;
+        if pull_request_id <= 0 {
+            return Err(PrClientError::invalid_argument(
+                "pull_request_id must be positive",
+            ));
+        }
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "pullRequests".to_string(),
+            pull_request_id.to_string(),
+            "workitems".to_string(),
+        ];
+        let dispatch = self.dispatch(
+            "list_pull_request_work_items",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let records: Vec<models::WorkItemRefRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_pull_request_work_items")
+            .await?;
+        Ok(records
+            .into_iter()
+            .map(|item| PullRequestWorkItemRef {
+                id: item.id,
+                url: item.url,
+            })
+            .collect())
+    }
 }
 
 fn reviewers_segments(
@@ -2343,7 +2449,166 @@ fn sha1_hex(value: &str, field: &'static str) -> Result<String, PrClientError> {
     Ok(value.to_ascii_lowercase())
 }
 
-impl PullRequestLinks for AzurePullRequestClient {}
+#[async_trait]
+impl PullRequestLinks for AzurePullRequestClient {
+    async fn read(
+        &self,
+        project_id: &str,
+        id: i32,
+        deadline: PrRequestDeadline,
+    ) -> Result<RelationSnapshot, PrClientError> {
+        let segments = wit_work_item_segments(project_id, id)?;
+        let dispatch = self
+            .dispatch(
+                "read_work_item_relations",
+                Method::GET,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_query(vec![("$expand".to_string(), "relations".to_string())]);
+        let raw: models::RelationSnapshot = self.http.read(&dispatch, deadline).await?;
+        let observed_id = i32::try_from(raw.id)
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or_else(|| {
+                PrClientError::new(
+                    PrClientErrorKind::UnexpectedResponse,
+                    "work item snapshot carries no positive id",
+                )
+            })?;
+        if observed_id != id {
+            return Err(PrClientError::new(
+                PrClientErrorKind::UnexpectedResponse,
+                "work item snapshot id does not match the requested work item",
+            ));
+        }
+        let rev = i32::try_from(raw.rev)
+            .ok()
+            .filter(|v| *v > 0)
+            .ok_or_else(|| {
+                PrClientError::new(
+                    PrClientErrorKind::UnexpectedResponse,
+                    "work item snapshot carries no positive revision",
+                )
+            })?;
+        let team_project = raw
+            .fields
+            .as_ref()
+            .and_then(|fields| fields.get("System.TeamProject"))
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let relations = raw
+            .relations
+            .into_iter()
+            .map(|rel| {
+                let name = rel
+                    .attributes
+                    .as_ref()
+                    .and_then(|attrs| attrs.get("name"))
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string);
+                WorkItemRelation {
+                    rel: rel.rel,
+                    url: rel.url,
+                    name,
+                }
+            })
+            .collect();
+        Ok(RelationSnapshot {
+            id: observed_id,
+            rev,
+            team_project,
+            relations,
+        })
+    }
+
+    async fn patch(
+        &self,
+        project_id: &str,
+        id: i32,
+        rev: i32,
+        edit: &ArtifactEdit,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<i32>, PrClientError> {
+        let segments = wit_work_item_segments(project_id, id)?;
+        if rev <= 0 {
+            return Err(PrClientError::invalid_argument("rev must be positive")
+                .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        let op = match edit {
+            ArtifactEdit::Add { url, comment } => {
+                if url.trim().is_empty() {
+                    return Err(
+                        PrClientError::invalid_argument("artifact url must not be blank")
+                            .with_write_outcome(Some(PrWriteOutcome::NotApplied)),
+                    );
+                }
+                let mut attributes = serde_json::json!({ "name": "Pull Request" });
+                if let Some(comment) = comment
+                    && !comment.trim().is_empty()
+                {
+                    attributes["comment"] = serde_json::json!(comment);
+                }
+                serde_json::json!({
+                    "op": "add",
+                    "path": "/relations/-",
+                    "value": {
+                        "rel": "ArtifactLink",
+                        "url": url,
+                        "attributes": attributes
+                    }
+                })
+            }
+            ArtifactEdit::Remove { index } => serde_json::json!({
+                "op": "remove",
+                "path": format!("/relations/{index}")
+            }),
+        };
+        let patch_doc = serde_json::json!([
+            { "op": "test", "path": "/rev", "value": rev },
+            op
+        ]);
+        let dispatch = self
+            .dispatch(
+                "patch_work_item_relations",
+                Method::PATCH,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json_patch(patch_doc);
+        let written: PrMutation<models::RelationSnapshot> =
+            self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(snapshot) if snapshot.rev > 0 => {
+                match i32::try_from(snapshot.rev) {
+                    Ok(new_rev) => PrMutation::Applied(new_rev),
+                    Err(_) => PrMutation::AppliedWithoutResult,
+                }
+            }
+            PrMutation::Applied(_) | PrMutation::AppliedWithoutResult => {
+                PrMutation::AppliedWithoutResult
+            }
+        })
+    }
+}
+
+fn wit_work_item_segments(project_id: &str, id: i32) -> Result<Vec<String>, PrClientError> {
+    let project_id = guid(project_id, "project_id")?;
+    if id <= 0 {
+        return Err(PrClientError::invalid_argument(
+            "work_item_id must be positive",
+        ));
+    }
+    Ok(vec![
+        project_id,
+        "_apis".to_string(),
+        "wit".to_string(),
+        "workitems".to_string(),
+        id.to_string(),
+    ])
+}
 
 /// Largest `$top` the adapter sends: one page of 100 plus a lookahead item.
 const MAX_SEARCH_TOP: u32 = 101;

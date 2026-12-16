@@ -165,6 +165,8 @@ pub struct PullRequestRecord {
     pub merge_options: Option<serde_json::Value>,
     #[serde(default)]
     pub supports_iterations: Option<bool>,
+    #[serde(default)]
+    pub artifact_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -462,6 +464,8 @@ pub struct RelationSnapshot {
     pub id: i64,
     #[serde(default)]
     pub rev: i64,
+    #[serde(default)]
+    pub fields: Option<serde_json::Value>,
     #[serde(default)]
     pub relations: Vec<RelationRecord>,
 }

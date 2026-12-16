@@ -193,6 +193,13 @@ FR-23: Pull request reviewer assignments
 - `remove_pull_request_reviewer` requires an active pull request, `confirm: true` (exit 3 in CLI otherwise), and refuses missing reviewers (`not_found`), policy-required reviewers (`policy_blocked`), and unavailable `is_required` metadata (`upstream_rejected`) before issuing a DELETE.
 - Acceptance: loopback fixtures cover vote preservation with 0 repeat PUTs, policy-required removal refusal with 0 DELETEs, group attribution (`votedFor`, `isContainer`), incompatible assignment refusal, unavailable `isRequired` refusals, confirmation gate, inactive PR refusal, and CLI/MCP parity.
 
+FR-24: Pull request WorkItem artifact links
+- Increment 13 of the pull request extension (plan task T13): `list_pull_request_work_items` / `ado-cli list-pull-request-work-items`, `link_pull_request_work_item` / `ado-cli link-pull-request-work-item`, and `unlink_pull_request_work_item` / `ado-cli unlink-pull-request-work-item`.
+- `list_pull_request_work_items` reads Git pull request workitems and pages locally with a scoped cursor.
+- `link_pull_request_work_item` and `unlink_pull_request_work_item` read the target pull request to verify scope and canonical `artifactId` (comparing `%2F`, `%2f`, and `/` separators consistently), read the WorkItem via the dedicated `PullRequestLinks` port with `$expand=relations` to verify `System.TeamProject` and current `rev`, and patch WIT with `application/json-patch+json` (`test /rev` first, then `add /relations/-` or `remove /relations/{index}`).
+- Duplicate explicit links and already absent explicit relations return `write_outcome: not_applied` without sending a PATCH. Multiple matching relations are refused with `ambiguous_relation`; cross-project or unverified `System.TeamProject` WorkItems are refused with `scope_unverified`; `unlink_pull_request_work_item` requires `confirm: true` (exit 3 in CLI otherwise); HTTP 409/412 maps to `revision_conflict`. Both operations report `explicit_relation_present` separately from `git_associated` because commit-derived associations may remain after removing the explicit link.
+- Acceptance: loopback fixtures cover list paging, `test /rev` plus `add /relations/-` and `remove /relations/{index}` with unrelated relations preserved, encoded/plain URI separators, duplicate/absent idempotence, retained `git_associated` state after unlink, confirmation gate, cross-project/missing-project refusals, ambiguous relations, revision conflict, unknown PATCH outcomes, and CLI/MCP parity.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -276,7 +283,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional

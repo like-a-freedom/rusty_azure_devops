@@ -9,6 +9,7 @@ mod changes;
 mod comments;
 mod diff;
 mod lifecycle;
+mod links;
 mod queries;
 mod repositories;
 mod reviewers;
@@ -37,11 +38,6 @@ use crate::domain::pull_request::{
     selector_is_guid,
 };
 
-/// Empty link port used when the surface is unavailable at startup.
-struct UnavailableLinks;
-
-impl PullRequestLinks for UnavailableLinks {}
-
 /// Read and write operations over Azure Repos pull requests.
 ///
 /// A profile failure disables only this surface: the adapter is stored as a
@@ -49,8 +45,7 @@ impl PullRequestLinks for UnavailableLinks {}
 #[derive(Clone)]
 pub struct PullRequestOperations {
     client: Result<Arc<dyn PullRequestClient>, PrError>,
-    #[allow(dead_code)]
-    links: Arc<dyn PullRequestLinks>,
+    links: Result<Arc<dyn PullRequestLinks>, PrError>,
 }
 
 struct OperationTrace {
@@ -117,20 +112,24 @@ impl PullRequestOperations {
     pub fn new(git: Arc<dyn PullRequestClient>, links: Arc<dyn PullRequestLinks>) -> Self {
         Self {
             client: Ok(git),
-            links,
+            links: Ok(links),
         }
     }
 
     /// Operations that report `error` on every call.
     pub fn unavailable(error: PrError) -> Self {
         Self {
-            client: Err(error),
-            links: Arc::new(UnavailableLinks),
+            client: Err(error.clone()),
+            links: Err(error),
         }
     }
 
     pub(crate) fn client(&self) -> Result<&Arc<dyn PullRequestClient>, PrError> {
         self.client.as_ref().map_err(Clone::clone)
+    }
+
+    pub(crate) fn links(&self) -> Result<&Arc<dyn PullRequestLinks>, PrError> {
+        self.links.as_ref().map_err(Clone::clone)
     }
 
     async fn with_operation<T, F, Fut>(&self, operation: &'static str, run: F) -> Result<T, PrError>

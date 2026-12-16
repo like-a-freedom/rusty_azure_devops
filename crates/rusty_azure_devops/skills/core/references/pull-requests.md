@@ -4,9 +4,9 @@ Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
-comment moderation, revision history, inline anchors, revision diffs and
-reviewer assignments; later increments extend it with Work Item links, voting,
-checks and completion.
+comment moderation, revision history, inline anchors, revision diffs, reviewer
+assignments and Work Item links; later increments extend it with voting, checks
+and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -17,8 +17,9 @@ The commands below are the operations the `list_repositories`,
 `delete_pull_request_comment`, `update_pull_request_thread`,
 `list_pull_request_commits`, `list_pull_request_iterations`,
 `list_pull_request_changes`, `get_pull_request_diff`,
-`list_pull_request_reviewers`, `add_pull_request_reviewer` and
-`remove_pull_request_reviewer` tools expose.
+`list_pull_request_reviewers`, `add_pull_request_reviewer`,
+`remove_pull_request_reviewer`, `list_pull_request_work_items`,
+`link_pull_request_work_item` and `unlink_pull_request_work_item` tools expose.
 
 ## Before anything else
 
@@ -253,6 +254,29 @@ ado-cli remove-pull-request-reviewer --project 'Delivery' --repository 'Web App'
 - `remove-pull-request-reviewer` requires `--confirm` and refuses
   policy-required reviewers or entries with an unavailable `is_required` flag.
 
+## Work Item links
+
+```bash
+ado-cli list-pull-request-work-items --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+ado-cli link-pull-request-work-item --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --work-item-id 77 --json
+ado-cli unlink-pull-request-work-item --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --work-item-id 77 --confirm --json
+```
+
+- `link-pull-request-work-item` and `unlink-pull-request-work-item` verify that
+  the Work Item belongs to the same project (`System.TeamProject`), check the
+  pull request's canonical artifact URI, and patch WIT with a `/rev` test first
+  so a concurrent Work Item edit fails with `revision_conflict` instead of
+  removing an unrelated relation.
+- Duplicate explicit links and already absent explicit relations return
+  `write_outcome: not_applied` without sending a PATCH. Multiple matching
+  relations are refused with `ambiguous_relation`.
+- `unlink-pull-request-work-item` requires `--confirm` (exit 3 otherwise).
+  Because commit messages can create Git-derived associations independently, the
+  result reports `explicit_relation_present` separately from `git_associated`.
+
 ## Selecting branches
 
 `list-branches` returns branches under `refs/heads/` only:
@@ -331,7 +355,8 @@ are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
 | `write_result_unavailable` | The write was applied but not described; read the object by ID to confirm its state |
 | `invalid_transition` | Only an active pull request can be edited; read its status first |
 | `stale_anchor` | Read the latest iteration and its changes, then anchor to a current file, side and line |
-| `revision_conflict` | The pull request changed since it was read; read it again and reapply the intended edit |
+| `revision_conflict` | The pull request or Work Item changed since it was read; read it again and reapply the intended edit |
+| `ambiguous_relation` | Multiple matching pull request links exist on the Work Item; reconcile manually before retrying |
 | `confirmation_required` | Re-run with the confirmation flag or `confirm=true` after checking the target |
 
 ## Recovery

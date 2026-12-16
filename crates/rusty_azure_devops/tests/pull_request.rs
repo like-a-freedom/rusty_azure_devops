@@ -11,6 +11,8 @@ mod comments;
 mod diff;
 #[path = "pull_request/lifecycle.rs"]
 mod lifecycle;
+#[path = "pull_request/links.rs"]
+mod links;
 #[path = "pull_request/queries.rs"]
 mod queries;
 #[path = "pull_request/repositories.rs"]

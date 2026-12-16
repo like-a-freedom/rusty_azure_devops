@@ -4,8 +4,8 @@
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
     Branch, Change, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
-    PullRequestIdentity, PullRequestSummary, PullRequestToolResult, Repository, ReviewComment,
-    Reviewer, ReviewerAck, Thread, Write,
+    PullRequestIdentity, PullRequestSummary, PullRequestToolResult, RelationState, Repository,
+    ReviewComment, Reviewer, ReviewerAck, Thread, WorkItemRef, Write,
 };
 use rusty_azure_devops::{escape_terminal, escape_terminal_inline};
 
@@ -394,6 +394,27 @@ pub(crate) fn reviewer_removed(written: &Write<ReviewerAck>) {
         escape_terminal_inline(&written.data.reviewer_id),
         written.data.pull_request_id
     );
+}
+
+pub(crate) fn work_items(page: &Page<WorkItemRef>) {
+    if page.items.is_empty() {
+        println!("No work items associated with this pull request.");
+    }
+    for item in &page.items {
+        println!("#{}  {}", item.id, escape_terminal_inline(&item.url));
+    }
+    print_page(page);
+}
+
+pub(crate) fn relation_state(written: &Write<RelationState>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    println!(
+        "WorkItem #{} (rev {}): explicit_relation_present={}",
+        written.data.work_item_id, written.data.rev, written.data.explicit_relation_present
+    );
+    if let Some(git_associated) = written.data.git_associated {
+        println!("  git_associated: {git_associated}");
+    }
 }
 
 fn reviewer_line(reviewer: &Reviewer) {

@@ -74,6 +74,9 @@ Two binaries ship from `rusty_azure_devops`:
 | `list_pull_request_reviewers` | `ado-cli list-pull-request-reviewers` | List assigned reviewers, required flags, votes and group attribution |
 | `add_pull_request_reviewer` | `ado-cli add-pull-request-reviewer` | Assign an optional or required reviewer GUID without overwriting existing votes |
 | `remove_pull_request_reviewer` | `ado-cli remove-pull-request-reviewer` | Remove an optional reviewer assignment after confirmation |
+| `list_pull_request_work_items` | `ado-cli list-pull-request-work-items` | List WorkItems associated with a pull request |
+| `link_pull_request_work_item` | `ado-cli link-pull-request-work-item` | Link a same-project WorkItem to a pull request with `/rev` protection |
+| `unlink_pull_request_work_item` | `ado-cli unlink-pull-request-work-item` | Remove an explicit pull request artifact link from a WorkItem after confirmation |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,

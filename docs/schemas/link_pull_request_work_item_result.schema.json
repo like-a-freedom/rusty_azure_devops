@@ -1,0 +1,254 @@
+{
+  "$defs": {
+    "PrReason": {
+      "description": "Stable failure tokens shared by the CLI envelope and the MCP result.",
+      "oneOf": [
+        {
+          "const": "invalid_input",
+          "description": "A field or flag the local contract rejects.",
+          "type": "string"
+        },
+        {
+          "const": "configuration_error",
+          "description": "Endpoint, credential or configuration problem.",
+          "type": "string"
+        },
+        {
+          "const": "unauthenticated",
+          "description": "The token was rejected.",
+          "type": "string"
+        },
+        {
+          "const": "access_denied",
+          "description": "The token is valid but not allowed here.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "The object is not visible in the addressed scope.",
+          "type": "string"
+        },
+        {
+          "const": "scope_unverified",
+          "description": "The object does not belong to the scope the caller asked for.",
+          "type": "string"
+        },
+        {
+          "const": "confirmation_required",
+          "description": "The caller must repeat explicit confirmation.",
+          "type": "string"
+        },
+        {
+          "const": "revision_conflict",
+          "description": "A revision the write was based on is no longer current.",
+          "type": "string"
+        },
+        {
+          "const": "revision_unavailable",
+          "description": "The object reports no revision, so it cannot be edited safely.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_api_version",
+          "description": "The configured REST profile is not one this build speaks.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_operation",
+          "description": "The profile cannot support the operation safely.",
+          "type": "string"
+        },
+        {
+          "const": "upstream_rejected",
+          "description": "Azure DevOps rejected the request.",
+          "type": "string"
+        },
+        {
+          "const": "upstream_unavailable",
+          "description": "Azure DevOps is unreachable or failing.",
+          "type": "string"
+        },
+        {
+          "const": "throttled",
+          "description": "Azure DevOps asked the caller to slow down.",
+          "type": "string"
+        },
+        {
+          "const": "response_too_large",
+          "description": "The upstream response is larger than supported.",
+          "type": "string"
+        },
+        {
+          "const": "write_outcome_unknown",
+          "description": "The write may or may not have been applied.",
+          "type": "string"
+        },
+        {
+          "const": "write_result_unavailable",
+          "description": "The write was applied but Azure DevOps did not describe the result.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate_pull_request",
+          "description": "An active pull request already exists for the branch pair.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_transition",
+          "description": "The requested lifecycle transition is not valid from the current state.",
+          "type": "string"
+        },
+        {
+          "const": "stale_source",
+          "description": "The source head moved since the caller observed it.",
+          "type": "string"
+        },
+        {
+          "const": "stale_anchor",
+          "description": "The inline anchor no longer matches the reviewed revision.",
+          "type": "string"
+        },
+        {
+          "const": "identity_unavailable",
+          "description": "The authenticated identity could not be resolved.",
+          "type": "string"
+        },
+        {
+          "const": "ambiguous_relation",
+          "description": "More than one matching link makes the target unsafe to edit.",
+          "type": "string"
+        },
+        {
+          "const": "policy_blocked",
+          "description": "A policy blocks the requested operation.",
+          "type": "string"
+        },
+        {
+          "const": "checks_incomplete",
+          "description": "Required checks are still running or incomplete.",
+          "type": "string"
+        },
+        {
+          "const": "merge_conflict",
+          "description": "The merge has conflicts that need a new source commit.",
+          "type": "string"
+        }
+      ]
+    },
+    "PrWriteOutcome": {
+      "description": "Whether a failed write was stored.",
+      "oneOf": [
+        {
+          "const": "not_applied",
+          "description": "The request was refused before or by the server, so nothing changed.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The request may or may not have been applied.",
+          "type": "string"
+        },
+        {
+          "const": "applied",
+          "description": "Azure DevOps acknowledged the change.",
+          "type": "string"
+        }
+      ]
+    },
+    "RelationState": {
+      "description": "Explicit artifact link and Git association state for a WorkItem and PR.",
+      "properties": {
+        "explicit_relation_present": {
+          "description": "Whether an explicit `ArtifactLink` (\"Pull Request\") connects the\nWorkItem to this pull request after the operation.",
+          "type": "boolean"
+        },
+        "git_associated": {
+          "description": "Whether the pull request's Git work-item associations still include\nthis WorkItem (commit-derived associations can remain after unlink).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rev": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "work_item_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "work_item_id",
+        "rev",
+        "explicit_relation_present"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "detail": false,
+        "hint": false,
+        "ok": {
+          "const": true
+        },
+        "reason": false,
+        "retry_after_seconds": false
+      },
+      "required": [
+        "data"
+      ]
+    },
+    {
+      "properties": {
+        "data": false,
+        "ok": {
+          "const": false
+        }
+      },
+      "required": [
+        "reason",
+        "detail",
+        "hint"
+      ]
+    }
+  ],
+  "properties": {
+    "data": {
+      "$ref": "#/$defs/RelationState"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "hint": {
+      "type": "string"
+    },
+    "ok": {
+      "description": "`true` for a success, `false` for a refused operation.",
+      "type": "boolean"
+    },
+    "reason": {
+      "$ref": "#/$defs/PrReason"
+    },
+    "retry_after_seconds": {
+      "description": "Present when Azure DevOps sent a usable `Retry-After`.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "write_outcome": {
+      "$ref": "#/$defs/PrWriteOutcome",
+      "description": "Present for mutations, on success and on refusal."
+    }
+  },
+  "required": [
+    "ok"
+  ],
+  "type": "object"
+}

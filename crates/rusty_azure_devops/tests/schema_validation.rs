@@ -5,12 +5,14 @@ use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, Branch, Change, CommentAck, Commit,
     CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
     FileDiff, GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
-    Iteration, ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
-    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
-    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
-    PullRequestToolResult, ReactivatePullRequestParams, RemovePullRequestReviewerParams,
+    Iteration, LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
+    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
+    ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
+    ListRepositoriesParams, Page, PullRequest, PullRequestSummary, PullRequestToolResult,
+    ReactivatePullRequestParams, RelationState, RemovePullRequestReviewerParams,
     ReplyPullRequestCommentParams, Repository, ReviewComment, Reviewer, ReviewerAck, Thread,
-    UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
+    UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams, WorkItemRef,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -216,6 +218,15 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     (
         "remove-pull-request-reviewer",
         "remove_pull_request_reviewer",
+    ),
+    (
+        "list-pull-request-work-items",
+        "list_pull_request_work_items",
+    ),
+    ("link-pull-request-work-item", "link_pull_request_work_item"),
+    (
+        "unlink-pull-request-work-item",
+        "unlink_pull_request_work_item",
     ),
 ];
 
@@ -1005,6 +1016,21 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<RemovePullRequestReviewerParams>(),
             tool_output_schema::<PullRequestToolResult<ReviewerAck>>(),
         ),
+        (
+            "list_pull_request_work_items",
+            tool_input_schema::<ListPullRequestWorkItemsParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<WorkItemRef>>>(),
+        ),
+        (
+            "link_pull_request_work_item",
+            tool_input_schema::<LinkPullRequestWorkItemParams>(),
+            tool_output_schema::<PullRequestToolResult<RelationState>>(),
+        ),
+        (
+            "unlink_pull_request_work_item",
+            tool_input_schema::<UnlinkPullRequestWorkItemParams>(),
+            tool_output_schema::<PullRequestToolResult<RelationState>>(),
+        ),
     ]
 }
 
@@ -1265,6 +1291,34 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "removed": true
             }),
         ),
+        (
+            "list_pull_request_work_items",
+            json!({
+                "items": [{
+                    "id": 77,
+                    "url": "https://example.invalid/wit/workItems/77"
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "link_pull_request_work_item",
+            json!({
+                "work_item_id": 77,
+                "rev": 6,
+                "explicit_relation_present": true,
+                "git_associated": true
+            }),
+        ),
+        (
+            "unlink_pull_request_work_item",
+            json!({
+                "work_item_id": 77,
+                "rev": 7,
+                "explicit_relation_present": false,
+                "git_associated": false
+            }),
+        ),
     ]
 }
 
@@ -1300,6 +1354,8 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 | "update_pull_request_thread"
                 | "add_pull_request_reviewer"
                 | "remove_pull_request_reviewer"
+                | "link_pull_request_work_item"
+                | "unlink_pull_request_work_item"
         );
         let mut success = json!({
             "ok": true,
@@ -2087,6 +2143,27 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "repository": "web",
                 "pull_request_id": 42,
                 "reviewer_id": "30000000-0000-4000-8000-000000000001"
+            }),
+            vec!["/confirm"],
+        ),
+        (
+            "list_pull_request_work_items",
+            root_schema::<ListPullRequestWorkItemsParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/limit", "/cursor"],
+        ),
+        (
+            "unlink_pull_request_work_item",
+            root_schema::<UnlinkPullRequestWorkItemParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "work_item_id": 77
             }),
             vec!["/confirm"],
         ),

@@ -10,13 +10,14 @@ mod pull_request;
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, Anchor, AnchorSide,
     CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
-    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
-    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
-    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
+    LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
+    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
+    ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
     ListRepositoriesParams, PrError, PrWriteOutcome, PullRequestStatusFilter,
     ReactivatePullRequestParams, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
-    ThreadStatus, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams,
+    ThreadStatus, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -1165,6 +1166,71 @@ enum Command {
         reviewer_id: String,
 
         /// Confirm removing the reviewer.
+        #[arg(long)]
+        confirm: bool,
+    },
+
+    /// Pull requests: list WorkItems associated with a pull request.
+    ListPullRequestWorkItems {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: link a same-project WorkItem to a pull request.
+    LinkPullRequestWorkItem {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Same-project WorkItem ID.
+        #[arg(long)]
+        work_item_id: u32,
+    },
+
+    /// Pull requests: remove an explicit pull request link from a WorkItem.
+    UnlinkPullRequestWorkItem {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Same-project WorkItem ID.
+        #[arg(long)]
+        work_item_id: u32,
+
+        /// Confirm removing the explicit pull request relation.
         #[arg(long)]
         confirm: bool,
     },
@@ -2701,6 +2767,67 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::reviewer_removed,
+            );
+        }
+        Command::ListPullRequestWorkItems {
+            project,
+            repository,
+            pull_request_id,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_request_work_items(ListPullRequestWorkItemsParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::work_items,
+            );
+        }
+        Command::LinkPullRequestWorkItem {
+            project,
+            repository,
+            pull_request_id,
+            work_item_id,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .link_pull_request_work_item(LinkPullRequestWorkItemParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        work_item_id,
+                    })
+                    .await,
+                cli.json,
+                pull_request::relation_state,
+            );
+        }
+        Command::UnlinkPullRequestWorkItem {
+            project,
+            repository,
+            pull_request_id,
+            work_item_id,
+            confirm,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .unlink_pull_request_work_item(UnlinkPullRequestWorkItemParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        work_item_id,
+                        confirm: confirm.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::relation_state,
             );
         }
     }
