@@ -133,6 +133,9 @@ fn pull_request_commands_are_discoverable_in_help() {
         "list-pull-request-threads",
         "get-pull-request-thread",
         "create-pull-request-thread",
+        "reply-pull-request-comment",
+        "update-pull-request-comment",
+        "delete-pull-request-comment",
     ] {
         let line = help
             .lines()
@@ -226,6 +229,27 @@ fn pull_request_commands_are_discoverable_in_help() {
         assert!(
             threads_help.contains(flag),
             "the help must document {flag}: {threads_help}"
+        );
+    }
+
+    let delete_comment_help = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["delete-pull-request-comment", "--help"])
+        .env("HOME", isolated_home())
+        .output()
+        .expect("run delete-pull-request-comment --help");
+    assert_eq!(delete_comment_help.status.code(), Some(0));
+    let delete_comment_help = String::from_utf8_lossy(&delete_comment_help.stdout);
+    for flag in [
+        "--project",
+        "--repository",
+        "--pull-request-id",
+        "--thread-id",
+        "--comment-id",
+        "--confirm",
+    ] {
+        assert!(
+            delete_comment_help.contains(flag),
+            "the help must document {flag}: {delete_comment_help}"
         );
     }
 
@@ -1148,4 +1172,151 @@ async fn thread_commands_share_the_envelope_and_human_output() {
             human.stdout
         );
     }
+}
+
+fn comment_body(id: u32, parent: u32, content: &str) -> Value {
+    json!({
+        "id": id,
+        "parentCommentId": parent,
+        "content": content,
+        "commentType": "text",
+        "author": {
+            "id": "20000000-0000-4000-8000-000000000001",
+            "displayName": "Ada"
+        },
+        "publishedDate": "2026-12-16T10:00:00Z",
+        "isDeleted": false
+    })
+}
+
+#[tokio::test]
+async fn comment_commands_share_the_envelope_and_require_confirmation() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 9,
+            "status": "active",
+            "isDeleted": false,
+            "comments": [comment_body(1, 0, "Please add a test")]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .and(query_param("api-version", "6.0-preview.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": {
+                "id": "20000000-0000-4000-8000-000000000001",
+                "displayName": "Ada"
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9/comments"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(comment_body(2, 1, "Thanks")))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9/comments/1"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(comment_body(1, 0, "Updated")))
+        .mount(&server)
+        .await;
+
+    let reply = run(
+        &server,
+        &[
+            "reply-pull-request-comment",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--thread-id",
+            "9",
+            "--parent-comment-id",
+            "1",
+            "--content",
+            "Thanks",
+            "--json",
+        ],
+    );
+    assert_eq!(reply.status, Some(0), "stderr: {}", reply.stderr);
+    let envelope = json(&reply.stdout);
+    assert_eq!(envelope["write_outcome"], "applied");
+    assert_eq!(envelope["data"]["parent_comment_id"], 1);
+
+    let update = run(
+        &server,
+        &[
+            "update-pull-request-comment",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--thread-id",
+            "9",
+            "--comment-id",
+            "1",
+            "--content",
+            "Updated",
+            "--json",
+        ],
+    );
+    assert_eq!(update.status, Some(0), "stderr: {}", update.stderr);
+    let envelope = json(&update.stdout);
+    assert_eq!(envelope["write_outcome"], "applied");
+    assert_eq!(envelope["data"]["content"], "Updated");
+
+    let delete = run(
+        &server,
+        &[
+            "delete-pull-request-comment",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--thread-id",
+            "9",
+            "--comment-id",
+            "1",
+            "--json",
+        ],
+    );
+    assert_eq!(delete.status, Some(3), "stderr: {}", delete.stderr);
+    let envelope = json(&delete.stderr);
+    assert_eq!(envelope["reason"], "confirmation_required");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .all(|request| request.method != wiremock::http::Method::DELETE)
+    );
 }

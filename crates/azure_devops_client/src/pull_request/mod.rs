@@ -6,9 +6,11 @@
 //! the values exported here.
 
 mod http;
+mod identity;
 mod models;
 mod profile;
 
+pub use identity::IdentityId;
 pub use profile::PrApiVersion;
 
 use std::collections::HashSet;
@@ -22,7 +24,10 @@ use reqwest::Method;
 use url::Url;
 
 use http::{Dispatch, PrHttp};
-use models::{ProjectRef, PullRequestRecord, RefRecord, RepositoryRecord, ThreadRecord};
+use identity::ConnectionDataRecord;
+use models::{
+    CommentRecord, ProjectRef, PullRequestRecord, RefRecord, RepositoryRecord, ThreadRecord,
+};
 
 /// Default operation budget: 30 seconds, shared by all requests of one call.
 pub const DEFAULT_OPERATION_BUDGET: Duration = Duration::from_secs(30);
@@ -109,6 +114,7 @@ pub enum PrClientErrorKind {
     Transport,
     DeadlineExceeded,
     WriteOutcomeUnknown,
+    IdentityUnavailable,
 }
 
 impl PrClientErrorKind {
@@ -131,6 +137,7 @@ impl PrClientErrorKind {
             | Self::DeadlineExceeded => "upstream_unavailable",
             Self::ResponseTooLarge => "response_too_large",
             Self::WriteOutcomeUnknown => "write_outcome_unknown",
+            Self::IdentityUnavailable => "identity_unavailable",
         }
     }
 }
@@ -662,6 +669,15 @@ impl PullRequestPatch {
     }
 }
 
+/// The addressed comment scope inside one review thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommentTarget<'a> {
+    pub project_id: &'a str,
+    pub repository_id: &'a str,
+    pub pull_request_id: i64,
+    pub thread_id: i64,
+}
+
 /// Public port for the Git pull request surface.
 #[async_trait]
 pub trait PullRequestClient: Send + Sync {
@@ -758,6 +774,40 @@ pub trait PullRequestClient: Send + Sync {
         content: &str,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequestThread>, PrClientError>;
+
+    /// Resolve the authenticated user through `connectionData`.
+    async fn authenticated_user(
+        &self,
+        deadline: PrRequestDeadline,
+    ) -> Result<IdentityId, PrClientError>;
+
+    /// Reply to a comment in a review thread. The request is dispatched at
+    /// most once.
+    async fn reply_pull_request_comment(
+        &self,
+        target: &CommentTarget<'_>,
+        parent_comment_id: i64,
+        content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestComment>, PrClientError>;
+
+    /// Edit the content of a review comment. The request is dispatched at
+    /// most once.
+    async fn update_pull_request_comment(
+        &self,
+        target: &CommentTarget<'_>,
+        comment_id: i64,
+        content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestComment>, PrClientError>;
+
+    /// Delete a review comment. The request is dispatched at most once.
+    async fn delete_pull_request_comment(
+        &self,
+        target: &CommentTarget<'_>,
+        comment_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<()>, PrClientError>;
 }
 
 /// Narrow port for revision-guarded WorkItem artifact links.
@@ -1437,6 +1487,142 @@ impl PullRequestClient for AzurePullRequestClient {
             }
             _ => PrMutation::AppliedWithoutResult,
         })
+    }
+
+    async fn authenticated_user(
+        &self,
+        deadline: PrRequestDeadline,
+    ) -> Result<IdentityId, PrClientError> {
+        let dispatch = self.dispatch(
+            "authenticated_user",
+            Method::GET,
+            vec!["_apis".to_string(), "connectionData".to_string()],
+            self.api.connection_data(),
+        );
+        let record: ConnectionDataRecord = self.http.read(&dispatch, deadline).await?;
+        identity::identity_from_connection_data(record)
+    }
+
+    async fn reply_pull_request_comment(
+        &self,
+        target: &CommentTarget<'_>,
+        parent_comment_id: i64,
+        content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestComment>, PrClientError> {
+        valid_comment_text(content)?;
+        if parent_comment_id <= 0 {
+            return Err(
+                PrClientError::invalid_argument("parent_comment_id must be positive")
+                    .with_write_outcome(Some(PrWriteOutcome::NotApplied)),
+            );
+        }
+        let segments = comment_segments(target, None)?;
+        let body = serde_json::json!({
+            "parentCommentId": parent_comment_id,
+            "content": content,
+            "commentType": "text"
+        });
+        let dispatch = self
+            .dispatch(
+                "reply_pull_request_comment",
+                Method::POST,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(body);
+        let written: PrMutation<CommentRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(written_comment(written))
+    }
+
+    async fn update_pull_request_comment(
+        &self,
+        target: &CommentTarget<'_>,
+        comment_id: i64,
+        content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestComment>, PrClientError> {
+        valid_comment_text(content)?;
+        let segments = comment_segments(target, Some(comment_id))?;
+        let body = serde_json::json!({"content": content});
+        let dispatch = self
+            .dispatch(
+                "update_pull_request_comment",
+                Method::PATCH,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(body);
+        let written: PrMutation<CommentRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(written_comment(written))
+    }
+
+    async fn delete_pull_request_comment(
+        &self,
+        target: &CommentTarget<'_>,
+        comment_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<()>, PrClientError> {
+        let segments = comment_segments(target, Some(comment_id))?;
+        let dispatch = self.dispatch(
+            "delete_pull_request_comment",
+            Method::DELETE,
+            segments,
+            self.api.major_minor(),
+        );
+        self.http.write_no_content(&dispatch, deadline).await?;
+        Ok(PrMutation::Applied(()))
+    }
+}
+
+fn valid_comment_text(content: &str) -> Result<(), PrClientError> {
+    if content.trim().is_empty() {
+        return Err(PrClientError::invalid_argument("content must not be blank")
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+    }
+    if content
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err(PrClientError::invalid_argument(
+            "content must not contain control characters other than line breaks and tabs",
+        )
+        .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+    }
+    Ok(())
+}
+
+fn comment_segments(
+    target: &CommentTarget<'_>,
+    comment_id: Option<i64>,
+) -> Result<Vec<String>, PrClientError> {
+    if target.thread_id <= 0 {
+        return Err(PrClientError::invalid_argument(
+            "thread_id must be positive",
+        ));
+    }
+    let mut segments = threads_segments(
+        target.project_id,
+        target.repository_id,
+        target.pull_request_id,
+    )?;
+    segments.push(target.thread_id.to_string());
+    segments.push("comments".to_string());
+    if let Some(comment_id) = comment_id {
+        if comment_id <= 0 {
+            return Err(PrClientError::invalid_argument(
+                "comment_id must be positive",
+            ));
+        }
+        segments.push(comment_id.to_string());
+    }
+    Ok(segments)
+}
+
+fn written_comment(written: PrMutation<CommentRecord>) -> PrMutation<PullRequestComment> {
+    match written {
+        PrMutation::Applied(record) if record.id > 0 => PrMutation::Applied(record.into()),
+        _ => PrMutation::AppliedWithoutResult,
     }
 }
 

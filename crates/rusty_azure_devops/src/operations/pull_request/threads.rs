@@ -218,7 +218,7 @@ impl PullRequestOperations {
     }
 }
 
-fn thread_from_port(thread: port::PullRequestThread) -> Result<Thread, PrError> {
+pub(super) fn thread_from_port(thread: port::PullRequestThread) -> Result<Thread, PrError> {
     Ok(Thread {
         id: positive_u32(thread.id, "thread_id")?,
         status: thread.status,
@@ -234,7 +234,9 @@ fn thread_from_port(thread: port::PullRequestThread) -> Result<Thread, PrError> 
     })
 }
 
-fn comment_from_port(comment: port::PullRequestComment) -> Result<ReviewComment, PrError> {
+pub(super) fn comment_from_port(
+    comment: port::PullRequestComment,
+) -> Result<ReviewComment, PrError> {
     Ok(ReviewComment {
         id: positive_u32(comment.id, "comment_id")?,
         parent_comment_id: non_negative_u32(comment.parent_comment_id, "parent_comment_id")?,

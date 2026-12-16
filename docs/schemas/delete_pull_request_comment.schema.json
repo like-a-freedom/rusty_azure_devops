@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "comment_id": {
+      "description": "Comment ID inside the thread.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "confirm": {
+      "description": "Must be `true`. A deleted comment may leave a tombstone.",
+      "type": "boolean"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "thread_id": {
+      "description": "Thread ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id",
+    "thread_id",
+    "comment_id"
+  ],
+  "type": "object"
+}

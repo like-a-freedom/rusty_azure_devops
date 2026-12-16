@@ -2,11 +2,12 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, Branch, CreatePullRequestParams, CreatePullRequestThreadParams,
-    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
-    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams, Page,
-    PullRequest, PullRequestSummary, PullRequestToolResult, ReactivatePullRequestParams,
-    Repository, Thread, UpdatePullRequestParams,
+    AbandonPullRequestParams, Branch, CommentAck, CreatePullRequestParams,
+    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestParams,
+    GetPullRequestThreadParams, ListBranchesParams, ListPullRequestThreadsParams,
+    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
+    PullRequestToolResult, ReactivatePullRequestParams, ReplyPullRequestCommentParams, Repository,
+    ReviewComment, Thread, UpdatePullRequestCommentParams, UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -196,6 +197,9 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("list-pull-request-threads", "list_pull_request_threads"),
     ("get-pull-request-thread", "get_pull_request_thread"),
     ("create-pull-request-thread", "create_pull_request_thread"),
+    ("reply-pull-request-comment", "reply_pull_request_comment"),
+    ("update-pull-request-comment", "update_pull_request_comment"),
+    ("delete-pull-request-comment", "delete_pull_request_comment"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -929,6 +933,21 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<CreatePullRequestThreadParams>(),
             tool_output_schema::<PullRequestToolResult<Thread>>(),
         ),
+        (
+            "reply_pull_request_comment",
+            tool_input_schema::<ReplyPullRequestCommentParams>(),
+            tool_output_schema::<PullRequestToolResult<ReviewComment>>(),
+        ),
+        (
+            "update_pull_request_comment",
+            tool_input_schema::<UpdatePullRequestCommentParams>(),
+            tool_output_schema::<PullRequestToolResult<ReviewComment>>(),
+        ),
+        (
+            "delete_pull_request_comment",
+            tool_input_schema::<DeletePullRequestCommentParams>(),
+            tool_output_schema::<PullRequestToolResult<CommentAck>>(),
+        ),
     ]
 }
 
@@ -1065,6 +1084,34 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 }]
             }),
         ),
+        (
+            "reply_pull_request_comment",
+            json!({
+                "id": 8,
+                "parent_comment_id": 7,
+                "author": {"id": "20000000-0000-4000-8000-000000000001"},
+                "content": "Thanks",
+                "comment_type": "text"
+            }),
+        ),
+        (
+            "update_pull_request_comment",
+            json!({
+                "id": 8,
+                "parent_comment_id": 7,
+                "content": "Updated",
+                "comment_type": "text"
+            }),
+        ),
+        (
+            "delete_pull_request_comment",
+            json!({
+                "thread_id": 9,
+                "comment_id": 8,
+                "deleted": true,
+                "tombstone_retained": true
+            }),
+        ),
     ]
 }
 
@@ -1094,6 +1141,9 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 | "abandon_pull_request"
                 | "reactivate_pull_request"
                 | "create_pull_request_thread"
+                | "reply_pull_request_comment"
+                | "update_pull_request_comment"
+                | "delete_pull_request_comment"
         );
         let mut success = json!({
             "ok": true,
@@ -1481,6 +1531,83 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
             "content": ""
         })
     ));
+
+    let reply = root_schema::<ReplyPullRequestCommentParams>();
+    let props = properties(&reply);
+    assert_eq!(props["parent_comment_id"]["minimum"], 1);
+    assert_eq!(props["content"]["minLength"], 1);
+    assert_eq!(props["content"]["maxLength"], 10000);
+    assert_eq!(
+        reply["required"],
+        json!([
+            "project",
+            "repository",
+            "pull_request_id",
+            "thread_id",
+            "parent_comment_id",
+            "content"
+        ])
+    );
+    assert!(!jsonschema::is_valid(
+        &reply,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "thread_id": 9,
+            "parent_comment_id": 0,
+            "content": "Thanks"
+        })
+    ));
+    assert!(!jsonschema::is_valid(
+        &reply,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "thread_id": 9,
+            "parent_comment_id": 7,
+            "content": "é".repeat(10_001)
+        })
+    ));
+
+    let update = root_schema::<UpdatePullRequestCommentParams>();
+    assert_eq!(
+        update["required"],
+        json!([
+            "project",
+            "repository",
+            "pull_request_id",
+            "thread_id",
+            "comment_id",
+            "content"
+        ])
+    );
+    assert_eq!(properties(&update)["comment_id"]["minimum"], 1);
+    assert_eq!(properties(&update)["content"]["maxLength"], 10000);
+
+    let delete = root_schema::<DeletePullRequestCommentParams>();
+    assert_eq!(
+        delete["required"],
+        json!([
+            "project",
+            "repository",
+            "pull_request_id",
+            "thread_id",
+            "comment_id"
+        ])
+    );
+    assert_eq!(properties(&delete)["comment_id"]["minimum"], 1);
+    assert!(!jsonschema::is_valid(
+        &delete,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "thread_id": 9,
+            "comment_id": 0
+        })
+    ));
 }
 
 #[test]
@@ -1554,6 +1681,18 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "pull_request_id": 42
             }),
             vec!["/status", "/include_deleted", "/limit", "/cursor"],
+        ),
+        (
+            "delete_pull_request_comment",
+            root_schema::<DeletePullRequestCommentParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "thread_id": 9,
+                "comment_id": 8
+            }),
+            vec!["/confirm"],
         ),
     ];
 

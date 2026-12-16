@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "comment_id": {
+      "description": "Comment ID inside the thread.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "content": {
+      "description": "New comment text as literal Markdown, 1 to 10000 characters.",
+      "maxLength": 10000,
+      "minLength": 1,
+      "type": "string"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "thread_id": {
+      "description": "Thread ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id",
+    "thread_id",
+    "comment_id",
+    "content"
+  ],
+  "type": "object"
+}

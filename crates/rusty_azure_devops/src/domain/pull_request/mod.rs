@@ -7,12 +7,14 @@
 //! The published behavior is documented in `docs/pull-requests-design.md`.
 
 pub mod authoring;
+pub mod comments;
 pub mod lifecycle;
 pub mod queries;
 pub mod repositories;
 pub mod threads;
 
 pub use authoring::*;
+pub use comments::*;
 pub use lifecycle::*;
 pub use queries::*;
 pub use repositories::*;
@@ -333,6 +335,7 @@ impl From<PrClientError> for PrError {
             | PrClientErrorKind::DeadlineExceeded => PrReason::UpstreamUnavailable,
             PrClientErrorKind::ResponseTooLarge => PrReason::ResponseTooLarge,
             PrClientErrorKind::WriteOutcomeUnknown => PrReason::WriteOutcomeUnknown,
+            PrClientErrorKind::IdentityUnavailable => PrReason::IdentityUnavailable,
         };
         let mut mapped = Self::new(reason, error.detail().to_string());
         mapped.write_outcome = error.write_outcome().map(PrWriteOutcome::from);

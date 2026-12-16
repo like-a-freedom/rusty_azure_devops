@@ -52,6 +52,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "create_work_item",
     "delete_dashboard",
     "delete_dashboard_widget",
+    "delete_pull_request_comment",
     "get_dashboard",
     "get_dashboard_widget",
     "get_pull_request",
@@ -70,10 +71,12 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_teams",
     "manage_work_item_link",
     "reactivate_pull_request",
+    "reply_pull_request_comment",
     "search_work_items",
     "update_dashboard",
     "update_dashboard_widget",
     "update_pull_request",
+    "update_pull_request_comment",
     "update_work_item",
 ];
 
@@ -1035,6 +1038,9 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_threads", true, false),
         ("get_pull_request_thread", true, false),
         ("create_pull_request_thread", false, false),
+        ("reply_pull_request_comment", false, false),
+        ("update_pull_request_comment", false, true),
+        ("delete_pull_request_comment", false, true),
     ] {
         let descriptor = tools
             .iter()
@@ -1076,6 +1082,18 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], false,
                 "a new thread is not idempotent"
+            );
+        }
+        if name == "update_pull_request_comment" {
+            assert_eq!(
+                descriptor["annotations"]["idempotentHint"], true,
+                "a comment edit is idempotent"
+            );
+        }
+        if name == "reply_pull_request_comment" || name == "delete_pull_request_comment" {
+            assert_eq!(
+                descriptor["annotations"]["idempotentHint"], false,
+                "{name} is not idempotent"
             );
         }
         for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {

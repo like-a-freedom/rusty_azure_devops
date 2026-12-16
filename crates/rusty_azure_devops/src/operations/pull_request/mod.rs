@@ -5,6 +5,7 @@
 //! arguments or a `clap` parse result.
 
 mod authoring;
+mod comments;
 mod lifecycle;
 mod queries;
 mod repositories;

@@ -9,9 +9,10 @@ mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
-    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
-    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams,
-    PullRequestStatusFilter, ReactivatePullRequestParams, ThreadStatusFilter,
+    DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
+    ListBranchesParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListRepositoriesParams, PullRequestStatusFilter, ReactivatePullRequestParams,
+    ReplyPullRequestCommentParams, ThreadStatusFilter, UpdatePullRequestCommentParams,
     UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
@@ -852,6 +853,87 @@ enum Command {
         content: String,
     },
 
+    /// Pull requests: reply to a review comment.
+    ReplyPullRequestComment {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Thread ID.
+        #[arg(long)]
+        thread_id: u32,
+
+        /// Comment ID inside the thread that this reply answers.
+        #[arg(long)]
+        parent_comment_id: u32,
+
+        /// Reply as literal Markdown.
+        #[arg(long)]
+        content: String,
+    },
+
+    /// Pull requests: edit one of your review comments.
+    UpdatePullRequestComment {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Thread ID.
+        #[arg(long)]
+        thread_id: u32,
+
+        /// Comment ID inside the thread.
+        #[arg(long)]
+        comment_id: u32,
+
+        /// New comment as literal Markdown.
+        #[arg(long)]
+        content: String,
+    },
+
+    /// Pull requests: delete one of your review comments.
+    DeletePullRequestComment {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Thread ID.
+        #[arg(long)]
+        thread_id: u32,
+
+        /// Comment ID inside the thread.
+        #[arg(long)]
+        comment_id: u32,
+
+        /// Confirm deleting the comment. Without it the request is refused.
+        #[arg(long)]
+        confirm: bool,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1275,6 +1357,9 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::ListPullRequestThreads { .. }
             | Command::GetPullRequestThread { .. }
             | Command::CreatePullRequestThread { .. }
+            | Command::ReplyPullRequestComment { .. }
+            | Command::UpdatePullRequestComment { .. }
+            | Command::DeletePullRequestComment { .. }
     )
 }
 
@@ -2029,6 +2114,75 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::thread_created,
+            );
+        }
+        Command::ReplyPullRequestComment {
+            project,
+            repository,
+            pull_request_id,
+            thread_id,
+            parent_comment_id,
+            content,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .reply_pull_request_comment(ReplyPullRequestCommentParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        thread_id,
+                        parent_comment_id,
+                        content,
+                    })
+                    .await,
+                cli.json,
+                pull_request::comment_created,
+            );
+        }
+        Command::UpdatePullRequestComment {
+            project,
+            repository,
+            pull_request_id,
+            thread_id,
+            comment_id,
+            content,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .update_pull_request_comment(UpdatePullRequestCommentParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        thread_id,
+                        comment_id,
+                        content,
+                    })
+                    .await,
+                cli.json,
+                pull_request::comment_updated,
+            );
+        }
+        Command::DeletePullRequestComment {
+            project,
+            repository,
+            pull_request_id,
+            thread_id,
+            comment_id,
+            confirm,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .delete_pull_request_comment(DeletePullRequestCommentParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        thread_id,
+                        comment_id,
+                        confirm: confirm.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::comment_deleted,
             );
         }
     }

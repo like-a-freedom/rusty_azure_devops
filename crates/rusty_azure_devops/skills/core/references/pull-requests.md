@@ -3,15 +3,17 @@
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
-request search, inspection, creation, metadata edits, lifecycle and review
-threads; later increments extend it with comment moderation, review, reviewers,
+request search, inspection, creation, metadata edits, lifecycle, review threads
+and comment moderation; later increments extend it with review, reviewers,
 Work Item links and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
 `create_pull_request`, `update_pull_request`, `abandon_pull_request`,
 `reactivate_pull_request`, `list_pull_request_threads`,
-`get_pull_request_thread` and `create_pull_request_thread` tools expose.
+`get_pull_request_thread`, `create_pull_request_thread`,
+`reply_pull_request_comment`, `update_pull_request_comment` and
+`delete_pull_request_comment` tools expose.
 
 ## Before anything else
 
@@ -152,6 +154,30 @@ ado-cli create-pull-request-thread --project 'Delivery' --repository 'Web App' \
   with `invalid_transition`.
 - The POST is sent once. A lost response is `write_outcome_unknown`; read the
   threads and look for your root comment before posting again.
+
+## Moderating comments
+
+```bash
+ado-cli reply-pull-request-comment --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --thread-id 9 --parent-comment-id 1 --content 'Thanks' --json
+ado-cli update-pull-request-comment --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --thread-id 9 --comment-id 8 --content 'Updated' --json
+ado-cli delete-pull-request-comment --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --thread-id 9 --comment-id 8 --confirm --json
+```
+
+- A reply must answer a live text comment that belongs to the addressed thread;
+  a missing parent is `not_found`, a deleted parent or system event is
+  `invalid_transition`.
+- Edits and deletes are limited to the authenticated author's live text
+  comments. Another author is `access_denied`; system events and deleted
+  comments are `invalid_transition`. Ownership is read from `connectionData`;
+  a missing identity is `identity_unavailable` before any write.
+- `delete-pull-request-comment` requires `--confirm`, exits 3 without it and
+  touches nothing. The confirmation result reports whether the comment or
+  thread remained as a tombstone.
+- Every write is sent once. A lost response is `write_outcome_unknown`; read the
+  thread before repeating the write.
 
 ## Selecting branches
 

@@ -16,7 +16,7 @@
 
 ## 2. Goals and scope
 
-Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools, two search/inspection tools, one create tool, one update tool, two lifecycle tools and three discussion tools, FR-12 through FR-17). Later increments add comment moderation, review, reviewers, Work Item links, and completion.
+Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools, two search/inspection tools, one create tool, one update tool, two lifecycle tools, three thread tools and three comment-moderation tools, FR-12 through FR-18). Later increments add review, reviewers, Work Item links, and completion.
 
 - Provide a convenient MCP interface and CLI for Azure DevOps Work Item, dashboard, and pull request operations.
 - Support external automations and agents through MCP stdio, and direct human/agent workflows through `ado-cli`.
@@ -154,6 +154,13 @@ FR-17: Pull request review threads
 - `create_pull_request_thread` starts a general thread with one text root comment (`parentCommentId: 0`, no `threadContext`), 1..10000 literal Markdown characters. Discussion writes are allowed only on an active pull request. The POST is dispatched once; a lost response is `write_outcome_unknown`, and an accepted response without a body is `write_result_unavailable` with `write_outcome: applied`.
 - Acceptance: loopback fixtures cover the exact thread POST body, status and deletion filtering, hidden deleted content with tombstones, local paging and cursor scoping, unknown status and system-event preservation, active-only writes, a lost response and invalid input without a request.
 
+FR-18: Review comment moderation
+- Increment 7 of the pull request extension (plan task T07): `reply_pull_request_comment` / `ado-cli reply-pull-request-comment`, `update_pull_request_comment` / `ado-cli update-pull-request-comment` and `delete_pull_request_comment` / `ado-cli delete-pull-request-comment`. Reply and update return `Write<ReviewComment>`; delete returns `Write<CommentAck>`.
+- A reply targets a live text comment that belongs to the addressed thread. A missing parent is `not_found`; a deleted parent or a system event is `invalid_transition`. The reply body carries the actual `parentCommentId`, the content and `commentType: text`.
+- Edits and deletes are limited to the authenticated author's live text comments. The authenticated identity comes from `connectionData`; a missing identity is `identity_unavailable` before any write, another author is `access_denied`, and deleted or system comments are `invalid_transition`. Writes require an active pull request.
+- An edit sends only `content`. A delete requires `confirm=true` (CLI `--confirm`, exit 3 without it) and re-reads the thread: the acknowledgement reports whether the comment or thread remained as a tombstone, or was removed entirely when the last visible comment disappeared. Every write is dispatched once; lost responses are `write_outcome_unknown`.
+- Acceptance: loopback fixtures cover the reply body and single dispatch, parent membership, deleted/system parents, content-only PATCH, ownership and missing identity before a write, confirmed DELETE 204 with tombstone and missing-thread readback, a lost delete, and invalid input without a request.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -214,7 +221,7 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 
 ## 7. MCP transport and tool contracts
 
-The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 32 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
+The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 35 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
 
 Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
 
@@ -237,7 +244,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional
@@ -304,7 +311,7 @@ output: `{ "ids": [1,2,3], "total": 3 }` (with details=true, the detailed record
 
 ## 10. Verification status
 
-Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, pull request repository/branch discovery, pull request search, creation, editing, lifecycle and review threads, scoped cursors, bounded reads and write outcomes, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
+Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, pull request repository/branch discovery, pull request search, creation, editing, lifecycle, review threads and comment moderation, scoped cursors, bounded reads and write outcomes, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
 
 A Server 2020 session exercised dashboard and widget CRUD. The dashboard client also contains API-profile fixtures for 7.0 and 7.1, but fixtures and wire tests are not live-server acceptance. Server 2022/API 7.0 acceptance, Codex CLI host compatibility, and portal rendering are deferred. Query Tile settings therefore remain opaque; the implementation does not claim that a successful REST write renders as expected in the portal.
 
@@ -316,7 +323,7 @@ Windows CLI CI acceptance is deferred. Performance testing is not part of the pr
 
 - Azure DevOps Server installations can support different REST API profiles. The dashboard adapter accepts 6.0, 7.0, and 7.1; deployment compatibility depends on the actual server and permissions.
 - Dashboard APIs use preview endpoint versions. The local wire tests do not replace acceptance against each target server release.
-- Pull request endpoints require Code (Read) and, for pull request writes such as creation, metadata edits, lifecycle changes and review threads, Code (Read & Write) scopes; Work Item or dashboard permissions do not grant repository access. On-prem servers may answer `401` when the scope or version is wrong. Pull request routes on Server are fixture-tested only; live E2E against a specific Server release has not been recorded.
+- Pull request endpoints require Code (Read) and, for pull request writes such as creation, metadata edits, lifecycle changes, review threads and comment moderation, Code (Read & Write) scopes; Work Item or dashboard permissions do not grant repository access. On-prem servers may answer `401` when the scope or version is wrong. Pull request routes on Server are fixture-tested only; live E2E against a specific Server release has not been recorded.
 - Dashboard and widget writes are not transactional as a group. A multi-widget dashboard setup can leave confirmed partial state; callers must reconcile by reading before continuing.
 - Widget settings are opaque. A successful API response does not prove that the Azure DevOps portal renders a widget or its configuration correctly.
 - Work Item attachments are not supported.

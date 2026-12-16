@@ -38,6 +38,9 @@ ado-cli reactivate-pull-request --project P --repository R --pull-request-id 42
 ado-cli list-pull-request-threads --project P --repository R --pull-request-id 42 --status active
 ado-cli get-pull-request-thread --project P --repository R --pull-request-id 42 --thread-id 7
 ado-cli create-pull-request-thread --project P --repository R --pull-request-id 42 --content C
+ado-cli reply-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --parent-comment-id 1 --content C
+ado-cli update-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --comment-id 8 --content C
+ado-cli delete-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --comment-id 8 --confirm
 ado-cli skills get core
 ado-cli help skills
 
@@ -286,6 +289,24 @@ Read and start review threads on a pull request.
   response is `write_outcome_unknown`, so read the threads before posting
   again.
 
+### `ado-cli reply-pull-request-comment`, `update-pull-request-comment` and `delete-pull-request-comment`
+
+Moderate comments inside a review thread of an active pull request.
+
+- `reply-pull-request-comment` needs `--thread-id`, `--parent-comment-id` and
+  `--content` (1..10000 characters). The parent must be a live text comment in
+  that thread; the reply is sent once.
+- `update-pull-request-comment` and `delete-pull-request-comment` need
+  `--thread-id` and `--comment-id`. Only the authenticated author's live text
+  comments can be changed; system events, deleted comments and other authors'
+  comments are refused (`access_denied` or `invalid_transition`).
+- `delete-pull-request-comment` requires `--confirm`. Without it the command
+  refuses with `confirmation_required`, exits 3 and touches nothing. The
+  result names whether the comment or thread remained as a tombstone.
+- Ownership is resolved through `connectionData`; when the authenticated user
+  cannot be read the command refuses with `identity_unavailable` before any
+  write.
+
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,
 `not_found`, `scope_unverified`, `unsupported_api_version`,
@@ -300,7 +321,8 @@ create adds `duplicate_pull_request`; the writes add `write_outcome_unknown`
 and `write_result_unavailable`; update and the lifecycle commands add
 `invalid_transition`, and update also reports `revision_conflict`.
 `abandon-pull-request` can report `confirmation_required`; discussion writes
-add `invalid_transition`. The pull request reference lists the recovery step
+add `invalid_transition`, and comment moderation also reports `access_denied`
+and `identity_unavailable`. The pull request reference lists the recovery step
 for each.
 
 ### Dashboard commands

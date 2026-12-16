@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "content": {
+      "description": "Reply as literal Markdown, 1 to 10000 characters.",
+      "maxLength": 10000,
+      "minLength": 1,
+      "type": "string"
+    },
+    "parent_comment_id": {
+      "description": "Comment ID inside the thread that this reply answers.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "thread_id": {
+      "description": "Thread ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id",
+    "thread_id",
+    "parent_comment_id",
+    "content"
+  ],
+  "type": "object"
+}

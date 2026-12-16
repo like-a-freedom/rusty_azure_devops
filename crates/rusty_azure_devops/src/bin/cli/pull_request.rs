@@ -3,8 +3,8 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    Branch, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
-    PullRequestToolResult, Repository, Thread, Write,
+    Branch, CommentAck, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
+    PullRequestToolResult, Repository, ReviewComment, Thread, Write,
 };
 use rusty_azure_devops::escape_terminal_inline;
 
@@ -220,6 +220,62 @@ pub(crate) fn thread(thread: &Thread) {
 pub(crate) fn thread_created(written: &Write<Thread>) {
     println!("Write outcome: {}", written.write_outcome.as_str());
     thread_detail(&written.data);
+}
+
+pub(crate) fn comment_created(written: &Write<ReviewComment>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    comment_detail(&written.data);
+}
+
+pub(crate) fn comment_updated(written: &Write<ReviewComment>) {
+    comment_created(written);
+}
+
+pub(crate) fn comment_deleted(written: &Write<CommentAck>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    let tombstone = match written.data.tombstone_retained {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    };
+    println!(
+        "Deleted comment #{} in thread #{} (tombstone retained: {tombstone})",
+        written.data.comment_id, written.data.thread_id
+    );
+}
+
+fn comment_detail(comment: &ReviewComment) {
+    let author = comment
+        .author
+        .as_ref()
+        .map(|identity| {
+            identity
+                .display_name
+                .as_deref()
+                .or(identity.unique_name.as_deref())
+                .unwrap_or(identity.id.as_str())
+        })
+        .unwrap_or("unknown");
+    let kind = match comment.comment_type.as_deref() {
+        Some("system") => " [system]",
+        Some("codeChange") => " [code change]",
+        _ => "",
+    };
+    let deleted = if comment.is_deleted == Some(true) {
+        " [deleted]"
+    } else {
+        ""
+    };
+    println!(
+        "#{} {}{}{}",
+        comment.id,
+        escape_terminal_inline(author),
+        kind,
+        deleted
+    );
+    if let Some(content) = &comment.content {
+        println!("  {}", escape_terminal_inline(content));
+    }
 }
 
 fn thread_detail(thread: &Thread) {

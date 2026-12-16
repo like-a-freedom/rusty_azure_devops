@@ -10,9 +10,10 @@ use std::future::Future;
 
 use crate::domain::pull_request::{
     AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
-    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
-    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
-    PullRequestToolResult, ReactivatePullRequestParams, UpdatePullRequestParams, Write,
+    DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
+    ListBranchesParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
+    ReplyPullRequestCommentParams, UpdatePullRequestCommentParams, UpdatePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -57,6 +58,9 @@ pub enum Tool {
     ListPullRequestThreads,
     GetPullRequestThread,
     CreatePullRequestThread,
+    ReplyPullRequestComment,
+    UpdatePullRequestComment,
+    DeletePullRequestComment,
 }
 
 impl Tool {
@@ -94,6 +98,9 @@ impl Tool {
         Tool::ListPullRequestThreads,
         Tool::GetPullRequestThread,
         Tool::CreatePullRequestThread,
+        Tool::ReplyPullRequestComment,
+        Tool::UpdatePullRequestComment,
+        Tool::DeletePullRequestComment,
     ];
 
     /// Tool names as a comma-separated string.
@@ -140,6 +147,9 @@ impl Tool {
             Tool::ListPullRequestThreads => "list_pull_request_threads",
             Tool::GetPullRequestThread => "get_pull_request_thread",
             Tool::CreatePullRequestThread => "create_pull_request_thread",
+            Tool::ReplyPullRequestComment => "reply_pull_request_comment",
+            Tool::UpdatePullRequestComment => "update_pull_request_comment",
+            Tool::DeletePullRequestComment => "delete_pull_request_comment",
         }
     }
 }
@@ -926,6 +936,60 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.create_pull_request_thread(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "reply_pull_request_comment",
+        description = "Reply to a live text comment in a review thread of an active pull request. The parent comment must belong to the thread. The reply is sent once; a lost response is an unknown outcome, so read the thread before posting again.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::ReviewComment>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn reply_pull_request_comment(
+        &self,
+        params: Parameters<PullRequestParameters<ReplyPullRequestCommentParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.reply_pull_request_comment(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "update_pull_request_comment",
+        description = "Edit the content of your own live text comment in an active pull request thread. System events, deleted comments and other authors' comments are refused. The edit is sent once; a lost response is an unknown outcome.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::ReviewComment>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn update_pull_request_comment(
+        &self,
+        params: Parameters<PullRequestParameters<UpdatePullRequestCommentParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.update_pull_request_comment(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "delete_pull_request_comment",
+        description = "Delete your own live text comment in an active pull request thread. Requires confirm=true. The comment may remain as a tombstone or disappear with the last visible comment. The delete is sent once; a lost response is an unknown outcome.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::CommentAck>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn delete_pull_request_comment(
+        &self,
+        params: Parameters<PullRequestParameters<DeletePullRequestCommentParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.delete_pull_request_comment(params)
             })
             .await,
         ))
