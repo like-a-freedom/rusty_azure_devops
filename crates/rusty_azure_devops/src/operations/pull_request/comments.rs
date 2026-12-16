@@ -18,7 +18,7 @@ use super::{PullRequestOperations, resolve_project, resolve_repository};
 use crate::domain::pull_request::{
     CommentAck, DeletePullRequestCommentParams, PrError, PrReason, PrWriteOutcome,
     ReplyPullRequestCommentParams, ReviewComment, Thread, UpdatePullRequestCommentParams, Write,
-    observed_guid, validated_comment_content, validated_comment_id, validated_pull_request_id,
+    is_non_nil_guid, validated_comment_content, validated_comment_id, validated_pull_request_id,
     validated_selector, validated_thread_id,
 };
 
@@ -87,9 +87,18 @@ impl PullRequestOperations {
                 )
                 .await;
             match written {
-                Ok(PrMutation::Applied(comment)) => comment_from_port(comment)
-                    .map(Write::applied)
-                    .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied)),
+                Ok(PrMutation::Applied(comment)) => {
+                    let reply = comment_from_port(comment)
+                        .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
+                    if reply.parent_comment_id != parent_comment_id {
+                        return Err(PrError::new(
+                            PrReason::UpstreamRejected,
+                            "Azure DevOps described a reply to a different comment",
+                        )
+                        .with_write_outcome(PrWriteOutcome::Applied));
+                    }
+                    Ok(Write::applied(reply))
+                }
                 Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
                     PrReason::WriteResultUnavailable,
                     "Azure DevOps accepted the reply but did not describe it",
@@ -438,7 +447,13 @@ async fn authenticated_guid(
         .authenticated_user(deadline)
         .await
         .map_err(PrError::from)?;
-    observed_guid(identity.as_str(), "authenticated_user")
+    if !is_non_nil_guid(identity.as_str()) {
+        return Err(PrError::new(
+            PrReason::IdentityUnavailable,
+            "connectionData returned an unusable authenticated user id",
+        ));
+    }
+    Ok(identity.as_str().to_ascii_lowercase())
 }
 
 fn require_author(comment: &ReviewComment, identity: &str) -> Result<(), PrError> {

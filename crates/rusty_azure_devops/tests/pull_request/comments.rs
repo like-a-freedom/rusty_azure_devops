@@ -458,3 +458,51 @@ async fn invalid_comment_inputs_never_reach_the_backend() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn reply_response_must_answer_the_requested_parent() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread_once(&server, discussion_thread()).await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9/comments"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(comment(11, 999, "Thanks", "text", false, AUTHOR)),
+        )
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .reply_pull_request_comment(reply_params(7, "Thanks"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::UpstreamRejected);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied")
+    );
+    assert_eq!(count(&server, wiremock::http::Method::POST).await, 1);
+}
+
+#[tokio::test]
+async fn malformed_identity_is_unavailable() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread_once(&server, discussion_thread()).await;
+    mount_connection_data(&server, authenticated("not-a-guid")).await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request_comment(update_params(8, "Updated"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::IdentityUnavailable);
+    assert_eq!(count(&server, wiremock::http::Method::PATCH).await, 0);
+}
