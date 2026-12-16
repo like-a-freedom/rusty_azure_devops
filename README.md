@@ -52,6 +52,8 @@ Two binaries ship from `rusty_azure_devops`:
 | `add_dashboard_widget` | `ado-cli add-dashboard-widget` | Add one widget at fixed grid coordinates |
 | `update_dashboard_widget` | `ado-cli update-dashboard-widget` | Rename, move, resize or reconfigure one widget |
 | `delete_dashboard_widget` | `ado-cli delete-dashboard-widget` | Remove one widget, keep the dashboard |
+| `list_repositories` | `ado-cli list-repositories` | List Git repositories in a project, with scoped opaque cursors |
+| `list_branches` | `ado-cli list-branches` | List branches under `refs/heads/` in one repository, filtered by prefix |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,
@@ -63,6 +65,22 @@ Dashboard endpoints need a PAT with **Dashboard (read)** and **Dashboard
 Server 2020 profile, missing dashboard permissions returned `401` with an empty
 body while Work Item reads still succeeded; other server profiles may report
 authorization failures differently.
+
+Pull request discovery tools share the same result envelope as the
+dashboard tools. They are scoped to one project and repository, resolve names
+to canonical GUIDs before scoped requests, return full branch refs and 40-char
+object IDs, and bind each paging cursor to the operation, API profile, scope
+and filter. `list-branches --prefix release/` selects branch names by prefix;
+`refs/heads/...` is not accepted as a prefix. Use Code (Read) for these reads.
+
+The pull request client defaults to Services API `7.1` and Server `6.0`, accepts
+`ADO_API_VERSION` values `6.0`, `7.0` or `7.1`, and uses 10-second request
+deadlines inside a 30-second operation budget with an 8 MiB decoded response
+limit. A read may be replayed once; writes are dispatched once. These routes are
+covered by loopback HTTP fixtures; live-server acceptance across releases is not
+yet claimed. See [docs/pull-requests-design.md](docs/pull-requests-design.md),
+[ADR-0019](docs/adr/0019-pull-request-boundary.md), and
+`ado-cli skills get core --ref references/pull-requests.md`.
 
 ---
 
@@ -308,10 +326,15 @@ ado-cli update-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope proj
 ado-cli delete-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope project \
   --if-delete-revision <TOKEN> --confirm-name "Release sync" --json
 
+# Pull request discovery
+ado-cli list-repositories --project Demo --limit 50 --json
+ado-cli list-branches --project Demo --repository "Web App" --prefix release/ --json
+
 # Agent skills
 ado-cli skills list
 ado-cli skills get core
 ado-cli skills get core --ref references/dashboards.md
+ado-cli skills get core --ref references/pull-requests.md
 ```
 
 ---
@@ -414,6 +437,7 @@ then send the combined value in `update_work_item`.
                         comments, projects,     │
                         queries                 │
                        DashboardOperations ──▶ DashboardClient ──▶ AzureDashboardClient (reqwest)
+                       PullRequestOperations ──▶ PullRequestClient ──▶ AzurePullRequestClient (reqwest)
                    domain/ (DTOs, params, validation, results)
                    config.rs  (CLI + YAML + env)
                    skills/    (embedded agent guides)
@@ -425,7 +449,8 @@ then send the combined value in `update_work_item`.
 - **`ProjectLookup`** — project enumeration and server status.
 - **`QueryOperations`** — runs a saved query and returns matching IDs.
 - **`DashboardOperations`** — validates dashboard/widget scope, revisions, layout and configuration before using the dashboard REST client.
-- **`AdoMcpHandler`** — maps `Parameters<T>` into shared operations. Existing tools return `Json<T>`; dashboard tools return structured MCP content with `isError:true` for domain refusals.
+- **`PullRequestOperations`** — validates pull request selectors, prefixes, limits and opaque cursors, resolves names to GUIDs, and calls the pull request REST client.
+- **`AdoMcpHandler`** — maps `Parameters<T>` into shared operations. Existing tools return `Json<T>`; dashboard and pull request tools return structured MCP content with `isError:true` for domain refusals.
 - **`skills/`** — the agent usage guides embedded in the binary, served by `ado-cli skills`.
 - **`Config`** — resolves credentials and endpoint settings from CLI overrides, environment variables, and protected YAML config files.
 - **`RetryStrategy`** and **`OnPremFallback`** — two seams for resilience: exponential backoff with jitter, and the direct HTTP GET that bypasses the SDK for on-prem quirks.
@@ -451,6 +476,8 @@ Test suites:
 | `cargo test -p azure_devops_client` | Work Item client, dashboard REST adapter, retries, fallbacks and test doubles |
 | `cargo test -p rusty_azure_devops --lib` | Operations, domain, skills module |
 | `cargo test -p rusty_azure_devops --test dashboard_cli` | Dashboard CLI flows against loopback HTTP fixtures |
+| `cargo test -p rusty_azure_devops --test pull_request` | Pull request discovery against loopback REST fixtures and transport boundaries |
+| `cargo test -p rusty_azure_devops --test pull_request_cli` | Pull request CLI flows and envelopes against loopback HTTP fixtures |
 | `cargo test -p rusty_azure_devops --test mcp_stdio` | MCP stdio protocol and tool calls in a real subprocess |
 | `cargo test -p rusty_azure_devops --test schema_validation` | MCP tool schemas, the CLI-to-tool parity check, the skill command-map guard |
 | `cargo test -p rusty_azure_devops --test skills_cli` | The `ado-cli skills` command surface |

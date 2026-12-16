@@ -27,6 +27,8 @@ ado-cli get-dashboard-widget D W --project-id UUID --scope project --include-set
 ado-cli add-dashboard-widget D --project-id UUID --scope project --contribution-id ID --name NAME --row 0 --column 0 --rows 1 --columns 1
 ado-cli update-dashboard-widget D W --project-id UUID --scope project --if-revision 3 --row 1 --column 0
 ado-cli delete-dashboard-widget D W --project-id UUID --scope project --if-revision 3 --confirm-name NAME
+ado-cli list-repositories --project P --limit 50
+ado-cli list-branches --project P --repository R --prefix release/
 ado-cli skills get core
 ado-cli help skills
 
@@ -71,11 +73,11 @@ Success output uses `{"ok":true,...}` for the CLI-only commands (`login`,
 `logout`, `skills`). The WorkItem commands that mirror an MCP tool return the
 bare result object.
 
-The dashboard commands are the exception: their `--json` output is the shared
-envelope `{"ok":true,"data":...}` on stdout and, for a refusal,
-`{"ok":false,"reason","detail","hint","write_outcome"?,"retry_after_seconds"?}`
-on stderr with an empty stdout. That is the same object the MCP tools return,
-so an agent can use one parser for both. `write_outcome` is `not_applied`,
+The dashboard and pull request commands are the exception: their `--json`
+output is the shared envelope `{"ok":true,"data":...}` on stdout and, for a
+refusal, `{"ok":false,"reason","detail","hint","write_outcome"?,
+"retry_after_seconds"?}` on stderr with an empty stdout. That is the same
+object the MCP tools return, so an agent can use one parser for both. `write_outcome` is `not_applied`,
 `unknown` or `applied`; a `unknown` outcome means the change may have landed and
 must be reconciled by reading the target, not by repeating the write.
 
@@ -165,6 +167,38 @@ and `_queries/query-edit/GUID` URL shapes are accepted.
 Run `ado-cli skills list` to discover guides and `ado-cli skills get <NAME>` to
 read an entry point. Add `--ref references/<file>.md` to load one reference.
 Use `--full` to load all references or `ado-cli skills path` to see the catalog source.
+
+### `ado-cli list-repositories` and `ado-cli list-branches`
+
+Read-only discovery for Azure Repos pull requests. `list-repositories`
+lists Git repositories in a project; `list-branches` lists branch heads
+under `refs/heads/` in one repository.
+
+- `--project` is a project name or non-nil GUID; `--repository` is a
+  repository name or GUID resolved inside that verified project. Names are
+  resolved to canonical GUIDs before any branch request.
+- `--prefix` narrows branches to a branch-name prefix such as `release/`.
+  It is not a full ref: `refs/heads/...` and `heads/...` are refused.
+- `--limit` is 1..100 (default 50). `--cursor` is the opaque token from a
+  previous page's `next_cursor` (human output prints `Next cursor:`). Omit it
+  on the first page. A cursor is bound to the API profile, operation,
+  project, repository and prefix; using it with another scope fails with
+  `invalid_input` before reading that scope.
+- Branches return full 40-character SHA-1 object IDs and full
+  `refs/heads/...` names. Refs outside `refs/heads/` or outside the prefix
+  are excluded.
+
+Both commands use the shared envelope. Their reason tokens include
+`invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,
+`not_found`, `scope_unverified`, `unsupported_api_version`,
+`unsupported_operation`, `upstream_rejected`, `upstream_unavailable`,
+`throttled`, `response_too_large`, `revision_conflict`,
+`revision_unavailable`, `duplicate_pull_request`, `invalid_transition`,
+`stale_source`, `stale_anchor`, `identity_unavailable`,
+`ambiguous_relation`, `policy_blocked`, `checks_incomplete`,
+`merge_conflict`, `write_outcome_unknown`, `write_result_unavailable` and
+`confirmation_required`. A discovery read returns only the applicable read
+tokens; the pull request reference lists the recovery step for each.
 
 ### Dashboard commands
 

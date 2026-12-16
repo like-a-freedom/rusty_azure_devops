@@ -8,10 +8,13 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::borrow::Cow;
 use std::future::Future;
 
+use crate::domain::pull_request::{
+    ListBranchesParams, ListRepositoriesParams, PrError, PullRequestToolResult,
+};
 use crate::domain::*;
 use crate::operations::{
-    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, QueryOperations,
-    WorkItemOperations,
+    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, PullRequestOperations,
+    QueryOperations, WorkItemOperations,
 };
 
 /// Single source of truth for MCP tool names. The parity test in
@@ -40,6 +43,8 @@ pub enum Tool {
     AddDashboardWidget,
     UpdateDashboardWidget,
     DeleteDashboardWidget,
+    ListRepositories,
+    ListBranches,
 }
 
 impl Tool {
@@ -66,6 +71,8 @@ impl Tool {
         Tool::AddDashboardWidget,
         Tool::UpdateDashboardWidget,
         Tool::DeleteDashboardWidget,
+        Tool::ListRepositories,
+        Tool::ListBranches,
     ];
 
     /// Tool names as a comma-separated string.
@@ -101,6 +108,8 @@ impl Tool {
             Tool::AddDashboardWidget => "add_dashboard_widget",
             Tool::UpdateDashboardWidget => "update_dashboard_widget",
             Tool::DeleteDashboardWidget => "delete_dashboard_widget",
+            Tool::ListRepositories => "list_repositories",
+            Tool::ListBranches => "list_branches",
         }
     }
 }
@@ -202,6 +211,98 @@ where
     }
 }
 
+fn pull_request_result<T: Serialize + JsonSchema>(result: Result<T, PrError>) -> CallToolResult {
+    match result {
+        Ok(data) => CallToolResult::structured(pull_request_envelope_json(
+            PullRequestToolResult::success(data),
+        )),
+        Err(error) => CallToolResult::structured_error(pull_request_envelope_json(
+            PullRequestToolResult::<T>::failure(&error),
+        )),
+    }
+}
+
+fn pull_request_envelope_json<T: Serialize>(
+    envelope: PullRequestToolResult<T>,
+) -> serde_json::Value {
+    serde_json::to_value(envelope).unwrap_or_else(|_| {
+        serde_json::json!({
+            "ok": false,
+            "reason": "configuration_error",
+            "detail": "the result could not be serialized",
+            "hint": "Read the target to verify its state before attempting another write.",
+        })
+    })
+}
+
+/// Capture pull request DTO decoding failures so they use the shared
+/// structured refusal envelope while keeping the DTO's schema.
+struct PullRequestParameters<T>(Result<T, PrError>);
+
+fn reject_pull_request_nulls(value: &serde_json::Value, path: &str) -> Result<(), PrError> {
+    match value {
+        serde_json::Value::Null => Err(PrError::invalid_input(
+            path,
+            "must be omitted instead of null",
+        )),
+        serde_json::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                reject_pull_request_nulls(item, &format!("{path}[{index}]"))?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields {
+                reject_pull_request_nulls(value, &format!("{path}.{name}"))?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+impl<'de, T> Deserialize<'de> for PullRequestParameters<T>
+where
+    T: DeserializeOwned,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let params = reject_pull_request_nulls(&value, "arguments").and_then(|()| {
+            serde_json::from_value(value).map_err(|error| {
+                PrError::invalid_input("arguments", format!("cannot decode arguments: {error}"))
+            })
+        });
+        Ok(Self(params))
+    }
+}
+
+impl<T: JsonSchema> JsonSchema for PullRequestParameters<T> {
+    fn schema_name() -> Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        T::json_schema(generator)
+    }
+}
+
+async fn pull_request_call<T, R, F, Fut>(
+    params: Result<T, PrError>,
+    operation: F,
+) -> Result<R, PrError>
+where
+    F: FnOnce(T) -> Fut,
+    Fut: Future<Output = Result<R, PrError>>,
+{
+    match params {
+        Ok(params) => operation(params).await,
+        Err(error) => Err(error),
+    }
+}
+
 #[derive(Clone)]
 pub struct AdoMcpHandler {
     work_items: WorkItemOperations,
@@ -210,6 +311,7 @@ pub struct AdoMcpHandler {
     projects: ProjectLookup,
     queries: QueryOperations,
     dashboards: DashboardOperations,
+    pull_requests: PullRequestOperations,
     #[allow(dead_code)]
     tool_router: rmcp::handler::server::tool::ToolRouter<AdoMcpHandler>,
 }
@@ -222,6 +324,7 @@ impl AdoMcpHandler {
         projects: ProjectLookup,
         queries: QueryOperations,
         dashboards: DashboardOperations,
+        pull_requests: PullRequestOperations,
     ) -> Self {
         Self {
             work_items,
@@ -230,6 +333,7 @@ impl AdoMcpHandler {
             projects,
             queries,
             dashboards,
+            pull_requests,
             tool_router: Self::tool_router(),
         }
     }
@@ -585,6 +689,42 @@ impl AdoMcpHandler {
             .await,
         ))
     }
+
+    #[tool(
+        name = "list_repositories",
+        description = "List Git repositories in an Azure DevOps project. Use the returned repository ID or name for branch and pull request tools.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Repository>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_repositories(
+        &self,
+        params: Parameters<PullRequestParameters<ListRepositoriesParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_repositories(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_branches",
+        description = "List branches under refs/heads/ in a Git repository with their full commit object IDs. Optionally filter by a branch name prefix.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Branch>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_branches(
+        &self,
+        params: Parameters<PullRequestParameters<ListBranchesParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_branches(params)
+            })
+            .await,
+        ))
+    }
 }
 
 use rmcp::tool_handler;
@@ -625,6 +765,14 @@ mod tests {
         ))
     }
 
+    /// A pull request surface that is unavailable in work item tests.
+    fn unavailable_pull_requests() -> PullRequestOperations {
+        PullRequestOperations::unavailable(PrError::new(
+            crate::domain::pull_request::PrReason::ConfigurationError,
+            "the pull request surface is not configured in this test",
+        ))
+    }
+
     fn test_handler() -> AdoMcpHandler {
         let base = InMemoryAzureClient::default();
         // Seed work items that several link-management tests query by id.
@@ -655,6 +803,7 @@ mod tests {
             ProjectLookup::new(client.clone()),
             QueryOperations::new(client),
             unavailable_dashboards(),
+            unavailable_pull_requests(),
         )
     }
 
@@ -815,6 +964,7 @@ mod tests {
             ProjectLookup::new(bad.clone()),
             QueryOperations::new(bad),
             unavailable_dashboards(),
+            unavailable_pull_requests(),
         );
         let params = UpdateWorkItemParams {
             id: WorkItemId::Int(999),
@@ -1017,6 +1167,7 @@ mod tests {
             ProjectLookup::new(bad.clone()),
             QueryOperations::new(bad),
             unavailable_dashboards(),
+            unavailable_pull_requests(),
         );
         let params = ManageWorkItemLinkParams {
             action: "add".to_string(),

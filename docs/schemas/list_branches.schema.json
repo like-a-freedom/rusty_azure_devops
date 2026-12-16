@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "description": "Opaque continuation cursor from a previous page.",
+      "maxLength": 2048,
+      "minLength": 1,
+      "type": "string"
+    },
+    "limit": {
+      "description": "Page size, 50 by default, at most 100.",
+      "format": "uint32",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "prefix": {
+      "description": "Branch name prefix under `refs/heads/` (for example `release/`).",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "repository"
+  ],
+  "type": "object"
+}

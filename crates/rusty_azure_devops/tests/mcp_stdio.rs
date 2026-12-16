@@ -55,9 +55,11 @@ const EXPECTED_TOOLS: &[&str] = &[
     "get_status",
     "get_work_item",
     "get_workitem_comments",
+    "list_branches",
     "list_dashboard_widget_types",
     "list_dashboards",
     "list_projects",
+    "list_repositories",
     "list_teams",
     "manage_work_item_link",
     "search_work_items",
@@ -900,6 +902,155 @@ async fn dashboard_tools_publish_structured_results_over_stdio() {
     assert_eq!(delete_tool["annotations"]["destructiveHint"], true);
     assert_eq!(delete_tool["annotations"]["readOnlyHint"], false);
     assert_eq!(delete_tool["annotations"]["idempotentHint"], false);
+}
+
+/// The pull request discovery tools publish the shared envelope, a
+/// structured refusal, and output schemas over stdio.
+#[tokio::test]
+async fn pull_request_tools_publish_structured_results_over_stdio() {
+    const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
+    const REPOSITORY: &str = "10000000-0000-4000-8000-000000000002";
+    let mut harness = Harness::start_with(vec![
+        Mock::given(method("GET"))
+            .and(path("/demo/_apis/projects/Delivery"))
+            .and(query_param("api-version", "6.0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": PROJECT,
+                "name": "Delivery"
+            }))),
+        Mock::given(method("GET"))
+            .and(path(format!("/demo/{PROJECT}/_apis/git/repositories")))
+            .and(query_param("api-version", "6.0"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 1,
+                "value": [{
+                    "id": REPOSITORY,
+                    "name": "web",
+                    "defaultBranch": "refs/heads/main",
+                    "webUrl": "https://example.invalid/web",
+                    "project": {"id": PROJECT, "name": "Delivery"}
+                }]
+            }))),
+    ])
+    .await;
+
+    let init = harness.initialize_legacy("2025-06-18").await;
+    assert_ok(&init, "initialize");
+
+    let call = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "list_repositories",
+                "arguments": { "project": "Delivery" }
+            }),
+        )
+        .await;
+    let result = assert_ok(&call, "list_repositories");
+    assert_eq!(
+        result["isError"], false,
+        "a success is not an error: {result}"
+    );
+    let structured = result["structuredContent"].clone();
+    assert_eq!(structured["ok"], true);
+    assert_eq!(structured["data"]["items"][0]["id"], REPOSITORY);
+    assert_eq!(structured["data"]["items"][0]["name"], "web");
+    assert_eq!(structured["data"]["next_cursor"], Value::Null);
+    let text = result["content"][0]["text"]
+        .as_str()
+        .expect("text content mirrors the structured result");
+    let parsed: Value = serde_json::from_str(text).expect("text is JSON");
+    assert_eq!(parsed, structured);
+
+    // A decoded but invalid argument travels as a structured refusal.
+    let refusal = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "list_repositories",
+                "arguments": { "project": "Delivery", "limit": 0 }
+            }),
+        )
+        .await;
+    let result = assert_ok(&refusal, "refusal is a tool result, not a protocol error");
+    assert_eq!(result["isError"], true, "a refusal sets isError: {result}");
+    let structured = result["structuredContent"].clone();
+    assert_eq!(structured["ok"], false);
+    assert_eq!(structured["reason"], "invalid_input");
+    assert!(structured["detail"].is_string());
+    assert!(structured["hint"].is_string());
+    let refusal_envelope = structured.clone();
+
+    let list = harness.request("tools/list", json!({})).await;
+    let tools = assert_ok(&list, "tools/list")["tools"]
+        .as_array()
+        .cloned()
+        .expect("tools array");
+    let schemas_directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
+    for name in ["list_repositories", "list_branches"] {
+        let descriptor = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing from tools/list"));
+        assert_eq!(descriptor["annotations"]["readOnlyHint"], true);
+        assert_eq!(descriptor["annotations"]["destructiveHint"], false);
+        for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {
+            let path = schemas_directory.join(format!("{name}{suffix}.schema.json"));
+            let published: Value = serde_json::from_slice(
+                &std::fs::read(&path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
+            )
+            .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
+            let normalize_root_metadata = |mut schema: Value| {
+                if let Some(object) = schema.as_object_mut() {
+                    object.remove("title");
+                    object.remove("description");
+                }
+                schema
+            };
+            assert_eq!(
+                normalize_root_metadata(descriptor[field].clone()),
+                normalize_root_metadata(published),
+                "{name} {field} from tools/list must match {}",
+                path.display()
+            );
+        }
+        let tool = descriptor;
+        assert!(
+            jsonschema::is_valid(&tool["outputSchema"], &refusal_envelope),
+            "{name}: the refusal payload must satisfy the schema the host received"
+        );
+    }
+    let repositories_tool = tools
+        .iter()
+        .find(|tool| tool["name"] == "list_repositories")
+        .expect("list_repositories is published");
+    let mut explicit_null = json!({"project": "Delivery", "limit": null});
+    assert!(
+        !jsonschema::is_valid(&repositories_tool["inputSchema"], &explicit_null),
+        "omitted optionals are valid, explicit null is not"
+    );
+    explicit_null["limit"] = json!(50);
+    assert!(jsonschema::is_valid(
+        &repositories_tool["inputSchema"],
+        &explicit_null
+    ));
+    assert!(!jsonschema::is_valid(
+        &repositories_tool["inputSchema"],
+        &json!({"project": "Delivery", "unknown": true})
+    ));
+
+    let requests = harness.mock.received_requests().await.unwrap_or_default();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.url.path().contains("repositories"))
+            .count(),
+        1,
+        "a refused input must not reach the backend"
+    );
+    harness.shutdown().await;
 }
 
 #[tokio::test]

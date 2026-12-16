@@ -1,0 +1,107 @@
+# Pull requests
+
+Azure Repos pull request operations share one result envelope with the
+dashboard surface but use their own bounded REST client, API profile and
+permissions. This reference currently covers repository and branch discovery;
+later increments extend it with authoring, discussion, review, reviewers,
+Work Item links and completion.
+
+The commands below are the operations the `list_repositories` and
+`list_branches` tools expose.
+
+## Before anything else
+
+Read the surface you are about to work with:
+
+```bash
+ado-cli status --json
+ado-cli list-repositories --project '<PROJECT>' --json
+ado-cli list-branches --project '<PROJECT>' --repository '<REPOSITORY>' --json
+```
+
+Scope is one project and one repository. A project selector is a name or
+non-nil GUID; a repository selector is a name or non-nil GUID inside the
+verified project. Names resolve to canonical GUIDs before branch reads, and a
+supplied project GUID that does not match the returned project is refused with
+`scope_unverified`. Never infer a repository from the local working tree;
+discovery is remote and read-only.
+
+## Selecting branches
+
+`list-branches` returns branches under `refs/heads/` only:
+
+```bash
+ado-cli list-branches --project 'Delivery' --repository 'Web App' \
+  --prefix 'release/' --limit 50 --json
+```
+
+- `--prefix` takes a branch-name prefix, not a ref. `refs/heads/...`,
+  `heads/...`, empty path components and invalid Git ref syntax are refused
+  with `invalid_input`.
+- The result keeps full `refs/heads/...` names and full 40-character SHA-1
+  object IDs. Refs from other namespaces are never returned.
+- If upstream reports a malformed ref, object ID or repository identity, the
+  operation fails with `upstream_rejected`; it does not silently repair it.
+
+## Paging and cursors
+
+Lists return at most `limit` items (1..100, default 50) plus `next_cursor`.
+Both discovery operations read upstream pages exhaustively, then slice
+locally, so a short page never proves that a branch or repository is absent.
+
+`next_cursor` is opaque and versioned. It is bound to the operation, API
+version, resolved project (and repository), filter/prefix and offset. Treat
+it as data:
+
+- Pass it back unchanged as `--cursor` (CLI) or `cursor` (MCP).
+- A cursor from another API profile, project, repository or prefix is
+  refused with `invalid_input` before any branch read.
+- Do not build, edit or store a cursor as a URL.
+- `null` means this was the last page.
+
+If a cursor is refused, restart from the first page and reconcile by GUID.
+Do not retry with a modified token.
+
+## API profiles and permissions
+
+The pull request client defaults to Services `7.1` and Server `6.0`, and
+accepts explicit `ADO_API_VERSION` values `6.0`, `7.0` or `7.1`. Each
+endpoint family pins its own version; an unsupported value disables only the
+pull request surface with `unsupported_api_version` while other commands keep
+working. A version-specific contract plus synthetic positive and negative
+fixtures enables a route; fixtures are not live-server acceptance, and no
+capability is negotiated by retrying a write with another version.
+
+Discovery reads need a PAT with **Code (Read)** for the target project and
+repositories. Work Item or dashboard permissions do not grant repository
+access. Treat a `401` as `unauthenticated` and a `403` as `access_denied`; a
+missing repository is `not_found`, not a permission error.
+
+## Failures and next steps
+
+`--json` prints `{"ok":true,"data":...}` on stdout. Failures print
+`{"ok":false,"reason","detail","hint","write_outcome"?,
+"retry_after_seconds"?}` on stderr with stdout empty. MCP uses the same
+object as structured content and sets `isError: true` on refusal. Exit codes
+are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
+
+| Reason | Next step |
+|---|---|
+| `invalid_input` | Correct the named selector, limit, prefix or cursor; a cursor must match its original scope |
+| `configuration_error` | Check the collection URL, token presence and CA settings |
+| `unauthenticated` | Provide a valid PAT; for on-prem, include the collection path |
+| `access_denied` | Grant the PAT **Code (Read)** for this project and repository |
+| `not_found` | Re-list repositories in the verified project and use the returned GUID or exact name |
+| `scope_unverified` | The project GUID does not match the returned project; verify the collection and selector |
+| `unsupported_api_version` | Set `ADO_API_VERSION` to `6.0`, `7.0` or `7.1`; do not guess another version |
+| `upstream_rejected` | Azure DevOps refused the route or returned unusable data; report the profile evidence instead of retrying blindly |
+| `upstream_unavailable` | Azure DevOps was unreachable or failed; retry the read when service returns |
+| `throttled` | Wait for `retry_after_seconds` when present, then read again |
+| `response_too_large` | Narrow the request; the decoded response exceeded the 8 MiB limit |
+
+## Recovery
+
+- A rejected cursor means re-read from page one and reconcile by GUID rather
+  than assuming the page is empty.
+- A failed read changes nothing; there is no partial state to undo.
+- Never delete or rewrite branch data as part of discovery recovery.

@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 /// Override the schema of an optional input field with its non-null value
 /// shape. The Rust field remains `Option<T>` so omission keeps its meaning.
-struct NonNullableSchema<T>(PhantomData<T>);
+pub(crate) struct NonNullableSchema<T>(PhantomData<T>);
 
 impl<T: JsonSchema> JsonSchema for NonNullableSchema<T> {
     fn inline_schema() -> bool {

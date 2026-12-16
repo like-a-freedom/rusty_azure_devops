@@ -1,6 +1,6 @@
 # rusty_azure_devops
 
-MCP server and CLI for Azure DevOps Server and Services, proxying WorkItem, project, query, comment, dashboard, and widget operations through the Azure DevOps REST API.
+MCP server and CLI for Azure DevOps Server and Services, proxying WorkItem, project, query, comment, dashboard, widget, and pull request discovery operations through the Azure DevOps REST API.
 
 ## Language
 
@@ -33,7 +33,7 @@ The project or team area in which a Dashboard is addressed. A team scope carries
 _Avoid_: owner (scope does not grant or transfer permissions)
 
 **Tool**:
-One of the 21 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations and eleven Dashboard/Widget operations. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
+One of the 23 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and two Pull Request discovery operations (`list_repositories`, `list_branches`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
 _Avoid_: command (the CLI name), tool name, handler method
 
 **Relation**:
@@ -59,6 +59,26 @@ _Avoid_: search, WIQL query (that's `search_work_items`)
 **Dashboard Delete Revision**:
 An opaque operation token derived from the observed dashboard revision and the full widget revision snapshot. `delete_dashboard` requires it to detect changes before deletion; it is not an Azure DevOps ETag and cannot eliminate a race after the final read.
 _Avoid_: delete ETag, server revision
+
+**PrReason**:
+The stable failure token shared by the pull request CLI envelope and MCP result (`PrError.reason` / `PullRequestToolResult.reason`). It covers the shared input, configuration, authentication, scope, revision, transport and write-outcome tokens plus pull-request tokens such as `duplicate_pull_request`, `invalid_transition`, `stale_source`, `stale_anchor`, `identity_unavailable`, `ambiguous_relation`, `policy_blocked`, `checks_incomplete`, and `merge_conflict`. Both adapters publish the same token, safe detail, hint and optional write outcome or retry delay.
+_Avoid_: dashboard error, HTTP error
+
+**Pull Request**:
+A reviewable change between a source ref and a target ref within one repository, addressed by a pull request ID inside a project and repository. The pull request surface is bounded to one project and one repository per request; it never infers a repository from the local working tree.
+_Avoid_: PR request body, review task
+
+**PullRequestClient**:
+The narrow port for Azure Repos pull request REST operations (`PullRequestClient`) implemented by `AzurePullRequestClient`. It owns the pull request API profile (Services `7.1`, Server `6.0`, explicit `6.0`/`7.0`/`7.1`), per-endpoint `api-version`, bounded HTTP deadlines and response size, and single-dispatch writes. It is separate from `AzureDevOpsClient` and `DashboardClient`.
+_Avoid_: pull request service, dashboard client
+
+**PullRequestOperations**:
+The shared use-case layer for pull request discovery (and later increments). It validates selectors, prefixes, limits and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, and emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
+_Avoid_: pull request handler, Git service
+
+**Page**:
+One bounded slice of a pull request list (`{items, next_cursor}`) with a versioned opaque cursor bound to the operation, API profile, normalized scope, filter and offset. `next_cursor` is explicitly `null` on the last page; a cursor presented under another scope is refused with `invalid_input` before any request is sent.
+_Avoid_: offset page, link
 
 ## Configuration
 
@@ -116,7 +136,7 @@ _Avoid_: MockAzureClient, MockBuilder, mock client
 ## Operations
 
 **Modules**:
-The pre-built operation instances assembled by `create_modules` in `bootstrap.rs`: WorkItem operations use a shared `Arc<dyn AzureDevOpsClient>` and `ServiceConfig`; dashboard operations use the separate `DashboardClient` port. Constructed once at startup; handlers and the CLI receive them as a group.
+The pre-built operation instances assembled by `create_modules` in `bootstrap.rs`: WorkItem operations use a shared `Arc<dyn AzureDevOpsClient>` and `ServiceConfig`; dashboard operations use the separate `DashboardClient` port; pull request operations use the separate `PullRequestClient` and `PullRequestLinks` ports. Constructed once at startup; handlers and the CLI receive them as a group.
 _Avoid_: AppModules, app modules, service registry
 
 **QueryOperations**:

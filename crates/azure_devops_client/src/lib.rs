@@ -2,6 +2,8 @@
 
 pub mod http_error;
 
+pub mod pull_request;
+
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

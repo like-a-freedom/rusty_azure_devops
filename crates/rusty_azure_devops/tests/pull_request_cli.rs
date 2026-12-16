@@ -1,0 +1,533 @@
+//! Process-level tests for the pull request CLI surface.
+//!
+//! Each test runs the compiled `ado-cli` against a loopback backend, with an
+//! isolated `HOME`, so nothing here can reach a real server or the developer's
+//! own configuration.
+
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
+const REPO_A: &str = "10000000-0000-4000-8000-000000000002";
+const REPO_B: &str = "10000000-0000-4000-8000-000000000003";
+const OBJECT_ID: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A fresh, empty HOME so `config.yaml` from the developer machine is invisible.
+fn isolated_home() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let home = std::env::temp_dir().join(format!(
+        "ado-cli-pull-request-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&home).expect("create isolated HOME");
+    home
+}
+
+struct Run {
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+fn run_with_env(server: &MockServer, args: &[&str], envs: &[(&str, &str)]) -> Run {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ado-cli"));
+    command
+        .args(args)
+        .env("HOME", isolated_home())
+        .env("USERPROFILE", isolated_home())
+        .env("ADO_TOKEN", "synthetic-pat-for-cli-tests")
+        .env("ADO_BASE_URL", server.uri())
+        .env_remove("ADO_ORGANIZATION")
+        .env_remove("ADO_API_VERSION")
+        .env_remove("ADO_CA_CERT")
+        .env_remove("ADO_DEFAULT_PROJECT")
+        .stdin(Stdio::null());
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let output = command.output().expect("run ado-cli");
+    Run {
+        status: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+    }
+}
+
+fn run(server: &MockServer, args: &[&str]) -> Run {
+    run_with_env(server, args, &[])
+}
+
+fn json(value: &str) -> Value {
+    serde_json::from_str(value).unwrap_or_else(|error| panic!("not JSON ({error}): {value}"))
+}
+
+async fn project_route(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/_apis/projects/Delivery"))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": PROJECT,
+            "name": "Delivery"
+        })))
+        .mount(server)
+        .await;
+}
+
+async fn repositories_route(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/git/repositories")))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 2,
+            "value": [
+                {
+                    "id": REPO_A,
+                    "name": "Web App",
+                    "defaultBranch": "refs/heads/main",
+                    "webUrl": "https://example.invalid/web",
+                    "project": {"id": PROJECT, "name": "Delivery"}
+                },
+                {
+                    "id": REPO_B,
+                    "name": "api",
+                    "project": {"id": PROJECT, "name": "Delivery"}
+                }
+            ]
+        })))
+        .mount(server)
+        .await;
+}
+
+fn branch(name: &str, last: char) -> Value {
+    let suffix = format!("{last}{last}{last}");
+    let mut object_id = String::from(OBJECT_ID);
+    object_id.replace_range(37..40, &suffix);
+    json!({"name": name, "objectId": object_id})
+}
+
+/// Every pull request command is published, and it is published as a pull
+/// request command so an agent can find the group without reading every
+/// description.
+#[test]
+fn pull_request_commands_are_discoverable_in_help() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .arg("--help")
+        .output()
+        .expect("run --help");
+    let help = String::from_utf8_lossy(&output.stdout);
+    for command in ["list-repositories", "list-branches"] {
+        let line = help
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{command} ")))
+            .unwrap_or_else(|| panic!("{command} is missing from --help:\n{help}"));
+        assert!(
+            line.contains("Pull requests:"),
+            "{command} must announce its group: {line}"
+        );
+    }
+
+    let branches_help = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["list-branches", "--help"])
+        .env("HOME", isolated_home())
+        .output()
+        .expect("run list-branches --help");
+    assert_eq!(branches_help.status.code(), Some(0));
+    let branches_help = String::from_utf8_lossy(&branches_help.stdout);
+    for flag in [
+        "--project",
+        "--repository",
+        "--prefix",
+        "--limit",
+        "--cursor",
+        "--json",
+    ] {
+        assert!(
+            branches_help.contains(flag),
+            "the help must document {flag}: {branches_help}"
+        );
+    }
+}
+
+/// A read returns the shared envelope on stdout and exits 0; human output
+/// names the same identity and the paging state.
+#[tokio::test]
+async fn list_repositories_json_is_the_shared_envelope() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+
+    let result = run(
+        &server,
+        &["list-repositories", "--project", "Delivery", "--json"],
+    );
+    assert_eq!(result.status, Some(0), "stderr: {}", result.stderr);
+    assert!(result.stderr.is_empty(), "stderr: {}", result.stderr);
+    let envelope = json(&result.stdout);
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["data"]["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(envelope["data"]["items"][0]["id"], REPO_A);
+    assert_eq!(envelope["data"]["items"][0]["name"], "Web App");
+    assert_eq!(
+        envelope["data"]["items"][0]["default_branch"],
+        "refs/heads/main"
+    );
+    assert_eq!(
+        envelope["data"]["items"][0]["web_url"],
+        "https://example.invalid/web"
+    );
+    assert_eq!(envelope["data"]["next_cursor"], Value::Null);
+
+    let human = run(&server, &["list-repositories", "--project", "Delivery"]);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    assert!(human.stderr.is_empty(), "stderr: {}", human.stderr);
+    for expected in [
+        REPO_A,
+        "Web App",
+        "default branch: refs/heads/main",
+        "web: https://example.invalid/web",
+        "No more pages.",
+    ] {
+        assert!(
+            human.stdout.contains(expected),
+            "missing {expected:?}: {}",
+            human.stdout
+        );
+    }
+}
+
+#[tokio::test]
+async fn list_branches_filters_pages_and_binds_the_cursor_to_the_repository() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("filter", "heads/release/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 5,
+            "value": [
+                branch("refs/heads/release/1.0", 'a'),
+                branch("refs/heads/release/1.1", 'b'),
+                branch("refs/tags/release/1.0", 'c'),
+                branch("refs/heads/release/1.2", 'd'),
+                branch("refs/heads/main", 'e')
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let first = run(
+        &server,
+        &[
+            "list-branches",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--prefix",
+            "release/",
+            "--limit",
+            "2",
+            "--json",
+        ],
+    );
+    assert_eq!(first.status, Some(0), "stderr: {}", first.stderr);
+    assert!(first.stderr.is_empty(), "stderr: {}", first.stderr);
+    let first_envelope = json(&first.stdout);
+    assert_eq!(first_envelope["ok"], true);
+    let items = first_envelope["data"]["items"]
+        .as_array()
+        .expect("branch page");
+    assert_eq!(items.len(), 2, "{first_envelope}");
+    assert_eq!(items[0]["ref_name"], "refs/heads/release/1.0");
+    assert_eq!(items[0]["object_id"].as_str().map(str::len), Some(40));
+    assert_eq!(items[1]["ref_name"], "refs/heads/release/1.1");
+    let cursor = first_envelope["data"]["next_cursor"]
+        .as_str()
+        .expect("a continuation cursor")
+        .to_string();
+
+    let second = run(
+        &server,
+        &[
+            "list-branches",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--prefix",
+            "release/",
+            "--limit",
+            "2",
+            "--cursor",
+            &cursor,
+            "--json",
+        ],
+    );
+    assert_eq!(second.status, Some(0), "stderr: {}", second.stderr);
+    let second_envelope = json(&second.stdout);
+    let items = second_envelope["data"]["items"]
+        .as_array()
+        .expect("second branch page");
+    assert_eq!(items.len(), 1, "{second_envelope}");
+    assert_eq!(items[0]["ref_name"], "refs/heads/release/1.2");
+    assert_eq!(second_envelope["data"]["next_cursor"], Value::Null);
+
+    // The same cursor must not reveal branches of another repository, even
+    // when that repository resolves successfully.
+    let refs_a_count = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| {
+            request
+                .url
+                .path()
+                .ends_with(&format!("/repositories/{REPO_A}/refs"))
+        })
+        .count();
+    let cross_repo = run(
+        &server,
+        &[
+            "list-branches",
+            "--project",
+            "Delivery",
+            "--repository",
+            "api",
+            "--prefix",
+            "release/",
+            "--limit",
+            "2",
+            "--cursor",
+            &cursor,
+            "--json",
+        ],
+    );
+    assert_eq!(cross_repo.status, Some(1), "stderr: {}", cross_repo.stderr);
+    assert!(
+        cross_repo.stdout.is_empty(),
+        "stdout: {}",
+        cross_repo.stdout
+    );
+    let envelope = json(&cross_repo.stderr);
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["reason"], "invalid_input");
+    assert!(envelope["hint"].is_string());
+    let requests = server.received_requests().await.unwrap_or_default();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| {
+                request
+                    .url
+                    .path()
+                    .ends_with(&format!("/repositories/{REPO_A}/refs"))
+            })
+            .count(),
+        refs_a_count,
+        "the foreign cursor must be refused before reading repository A"
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| !request.url.path().ends_with("/refs")
+                || request.url.path().contains(REPO_A)),
+        "the foreign repository must not be read: {requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_limit_is_refused_before_any_request() {
+    let server = MockServer::start().await;
+    let result = run(
+        &server,
+        &[
+            "list-repositories",
+            "--project",
+            "Delivery",
+            "--limit",
+            "0",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status, Some(1), "stderr: {}", result.stderr);
+    assert!(result.stdout.is_empty());
+    let envelope = json(&result.stderr);
+    assert_eq!(envelope["reason"], "invalid_input");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty(),
+        "invalid input must not touch the server"
+    );
+}
+
+#[tokio::test]
+async fn human_output_escapes_upstream_control_bytes() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/git/repositories")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "id": REPO_A,
+                "name": "web",
+                "defaultBranch": "refs/heads/main\u{1b}[31m",
+                "project": {"id": PROJECT, "name": "Delivery"}
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let result = run(&server, &["list-repositories", "--project", "Delivery"]);
+    assert_eq!(result.status, Some(0), "stderr: {}", result.stderr);
+    assert!(
+        !result.stdout.contains('\u{1b}'),
+        "raw terminal escape: {:?}",
+        result.stdout
+    );
+    assert!(
+        result
+            .stdout
+            .contains("default branch: refs/heads/main\\u{1B}[31m"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[tokio::test]
+async fn runtime_failure_uses_stderr_envelope_without_leaking_the_token() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/projects/Delivery"))
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({"message": "upstream secret body content"})),
+        )
+        .mount(&server)
+        .await;
+
+    let result = run(
+        &server,
+        &["list-repositories", "--project", "Delivery", "--json"],
+    );
+    assert_eq!(result.status, Some(1), "stderr: {}", result.stderr);
+    assert!(result.stdout.is_empty(), "stdout: {}", result.stdout);
+    let envelope = json(&result.stderr);
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["reason"], "unauthenticated");
+    assert!(envelope["hint"].is_string());
+    for secret in [
+        "synthetic-pat-for-cli-tests",
+        "upstream secret body content",
+    ] {
+        assert!(
+            !result.stderr.contains(secret) && !result.stdout.contains(secret),
+            "leaked {secret:?}: {}",
+            result.stderr
+        );
+    }
+
+    let human = run(&server, &["list-repositories", "--project", "Delivery"]);
+    assert_eq!(human.status, Some(1), "stderr: {}", human.stderr);
+    assert!(human.stdout.is_empty(), "stdout: {}", human.stdout);
+    assert!(
+        !human.stderr.contains("synthetic-pat-for-cli-tests"),
+        "{}",
+        human.stderr
+    );
+    assert!(
+        !human.stderr.contains("upstream secret body content"),
+        "{}",
+        human.stderr
+    );
+    assert!(
+        human.stderr.contains("Error:") && human.stderr.contains("HTTP 401"),
+        "{}",
+        human.stderr
+    );
+    assert!(human.stderr.contains("Hint:"), "{}", human.stderr);
+}
+
+/// clap owns usage errors: plain text, exit 2, nothing on stdout.
+#[test]
+fn a_missing_required_argument_exits_two() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["list-repositories", "--json"])
+        .env("HOME", isolated_home())
+        .env("ADO_TOKEN", "synthetic")
+        .env("ADO_BASE_URL", "http://127.0.0.1:1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ado-cli");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--project"),
+        "the usage error names the missing flag: {stderr}"
+    );
+    assert!(
+        !stderr.contains("\"ok\""),
+        "usage errors are not JSON: {stderr}"
+    );
+}
+
+/// The pull request surface disables itself on an unsupported profile while
+/// the rest of the CLI keeps working.
+#[tokio::test]
+async fn an_unsupported_api_version_only_disables_pull_requests() {
+    let server = MockServer::start().await;
+    let result = run_with_env(
+        &server,
+        &["list-repositories", "--project", "Delivery", "--json"],
+        &[("ADO_API_VERSION", "5.0")],
+    );
+    assert_eq!(result.status, Some(1), "stderr: {}", result.stderr);
+    assert!(result.stdout.is_empty());
+    let envelope = json(&result.stderr);
+    assert_eq!(envelope["reason"], "unsupported_api_version");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty(),
+        "no request is made with a profile the surface cannot speak"
+    );
+}
+
+#[tokio::test]
+async fn pull_request_bootstrap_configuration_errors_use_the_json_envelope() {
+    let server = MockServer::start().await;
+    let result = run(
+        &server,
+        &[
+            "--base-url",
+            "not-a-url",
+            "list-repositories",
+            "--project",
+            "Delivery",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status, Some(1));
+    assert!(result.stdout.is_empty());
+    let envelope = json(&result.stderr);
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["reason"], "configuration_error");
+    assert!(envelope["hint"].is_string());
+}

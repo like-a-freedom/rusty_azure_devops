@@ -51,6 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         modules.projects,
         modules.queries,
         modules.dashboards,
+        modules.pull_requests,
     );
 
     tracing::info!("rusty_azure_devops: ready to serve (tools will be published to clients)");

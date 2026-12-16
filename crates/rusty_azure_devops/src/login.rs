@@ -131,6 +131,16 @@ impl From<crate::DashboardError> for CommandError {
     }
 }
 
+/// Map a pull request refusal onto the CLI error envelope.
+impl From<crate::domain::pull_request::PrError> for CommandError {
+    fn from(error: crate::domain::pull_request::PrError) -> Self {
+        let mut mapped = Self::new(error.reason.as_str(), error.detail, error.hint);
+        mapped.write_outcome = error.write_outcome.map(|outcome| outcome.as_str());
+        mapped.retry_after_seconds = error.retry_after_seconds;
+        mapped
+    }
+}
+
 /// Pure merge: explicit flags win over env values. Takes env values as
 /// parameters (caller reads env) so this stays side-effect free.
 pub fn resolve_credentials(

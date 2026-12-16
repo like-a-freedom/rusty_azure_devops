@@ -1,10 +1,13 @@
 use azure_devops_client::AzureSdkClient;
 use azure_devops_client::dashboard::{AzureDashboardClient, DashboardClientConfig};
+use azure_devops_client::pull_request::{
+    AzurePullRequestClient, PullRequestClient, PullRequestClientConfig, PullRequestLinks,
+};
 use std::sync::Arc;
 
 use crate::{
-    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, QueryOperations,
-    ServiceConfig, WorkItemOperations, config::Config,
+    CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, PullRequestOperations,
+    QueryOperations, ServiceConfig, WorkItemOperations, config::Config,
 };
 
 /// Pre-built operation modules assembled from a shared client and config.
@@ -16,6 +19,7 @@ pub struct Modules {
     pub projects: ProjectLookup,
     pub queries: QueryOperations,
     pub dashboards: DashboardOperations,
+    pub pull_requests: PullRequestOperations,
     pub client: Arc<dyn azure_devops_client::AzureDevOpsClient>,
     pub service_config: ServiceConfig,
 }
@@ -39,6 +43,24 @@ pub fn create_modules(config: &Config) -> Result<Modules, String> {
         match AzureDashboardClient::new(dashboard_config) {
             Ok(client) => DashboardOperations::new(Arc::new(client)),
             Err(error) => DashboardOperations::unavailable(error.into()),
+        }
+    };
+
+    // Pull requests have their own bounded REST adapter. A profile it cannot
+    // use disables this surface only; existing tools keep starting.
+    let pull_requests = {
+        let mut pr_config = PullRequestClientConfig::new(base.clone(), token.clone());
+        pr_config.organization = config.ado_organization.clone();
+        pr_config.ca_cert = config.ado_ca_cert.clone();
+        pr_config.api_version = config.ado_api_version.clone();
+        match AzurePullRequestClient::new(pr_config) {
+            Ok(client) => {
+                let client = Arc::new(client);
+                let git: Arc<dyn PullRequestClient> = client.clone();
+                let links: Arc<dyn PullRequestLinks> = client;
+                PullRequestOperations::new(git, links)
+            }
+            Err(error) => PullRequestOperations::unavailable(error.into()),
         }
     };
 
@@ -72,6 +94,7 @@ pub fn create_modules(config: &Config) -> Result<Modules, String> {
         projects: ProjectLookup::with_config(client.clone(), service_config.clone()),
         queries: QueryOperations::new(client.clone()),
         dashboards,
+        pull_requests,
         client,
         service_config,
     })

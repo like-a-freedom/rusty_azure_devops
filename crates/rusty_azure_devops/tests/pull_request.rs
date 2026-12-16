@@ -1,0 +1,7 @@
+//! Integration target for pull request tests. Each task adds one `#[path]`
+//! module beside this file.
+
+#[path = "pull_request/repositories.rs"]
+mod repositories;
+#[path = "pull_request/support.rs"]
+mod support;

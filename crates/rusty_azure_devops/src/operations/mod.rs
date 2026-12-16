@@ -3,6 +3,7 @@ mod dashboard;
 mod helpers;
 mod link;
 mod project;
+mod pull_request;
 mod query;
 mod work_item;
 
@@ -10,6 +11,7 @@ pub use comment::CommentOperations;
 pub use dashboard::DashboardOperations;
 pub use link::LinkOperations;
 pub use project::ProjectLookup;
+pub use pull_request::PullRequestOperations;
 pub use query::QueryOperations;
 pub use work_item::WorkItemOperations;
 

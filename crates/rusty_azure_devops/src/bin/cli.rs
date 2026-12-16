@@ -4,7 +4,10 @@ use std::io::IsTerminal;
 
 #[path = "cli/dashboard.rs"]
 mod dashboard;
+#[path = "cli/pull_request.rs"]
+mod pull_request;
 
+use rusty_azure_devops::domain::pull_request::{ListBranchesParams, ListRepositoriesParams};
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
     create_modules, domain::*, escape_terminal_inline, format_add_comment_result, format_comments,
@@ -590,6 +593,44 @@ enum Command {
         confirm_name: Option<String>,
     },
 
+    /// Pull requests: list Git repositories in a project.
+    ListRepositories {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: list branches under refs/heads/ in a repository.
+    ListBranches {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Branch name prefix under refs/heads/ (for example release/).
+        #[arg(long)]
+        prefix: Option<String>,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -955,6 +996,17 @@ fn is_dashboard_command(command: &Command) -> bool {
     )
 }
 
+fn is_pull_request_command(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::ListRepositories { .. } | Command::ListBranches { .. }
+    )
+}
+
+fn is_rest_command(command: &Command) -> bool {
+    is_dashboard_command(command) || is_pull_request_command(command)
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -972,10 +1024,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         dashboard::invalid_input(detail).report(cli.json);
     }
 
-    let dashboard_command = is_dashboard_command(&cli.command);
+    let rest_command = is_rest_command(&cli.command);
     let config = match Config::load_with_overrides(cli.token.as_deref(), cli.base_url.as_deref()) {
         Ok(config) => config,
-        Err(error) if dashboard_command => CommandError::new(
+        Err(error) if rest_command => CommandError::new(
             "configuration_error",
             error.to_string(),
             "Check the endpoint, token and optional CA settings, then retry.".to_string(),
@@ -985,7 +1037,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let modules = match create_modules(&config) {
         Ok(modules) => modules,
-        Err(error) if dashboard_command => CommandError::new(
+        Err(error) if rest_command => CommandError::new(
             "configuration_error",
             error,
             "Check the endpoint, token and optional CA settings, then retry.".to_string(),
@@ -999,6 +1051,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let projects = modules.projects;
     let queries = modules.queries;
     let dashboards = modules.dashboards;
+    let pull_requests = modules.pull_requests;
 
     match cli.command {
         // Auth and skills commands are dispatched before credential loading
@@ -1470,6 +1523,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 |result| dashboard::widget_deleted_with_revision(result, &shown_revision),
+            );
+        }
+        Command::ListRepositories {
+            project,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_repositories(ListRepositoriesParams {
+                        project,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::repositories,
+            );
+        }
+        Command::ListBranches {
+            project,
+            repository,
+            prefix,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_branches(ListBranchesParams {
+                        project,
+                        repository,
+                        prefix,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::branches,
             );
         }
     }

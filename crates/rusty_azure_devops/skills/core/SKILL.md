@@ -1,6 +1,6 @@
 ---
 name: core
-description: "Use ado-cli to work with Azure DevOps work items, saved queries, dashboards, and widgets."
+description: "Use ado-cli to work with Azure DevOps work items, saved queries, dashboards, widgets, and Git repositories and branches for pull requests."
 ---
 
 # Azure DevOps CLI
@@ -15,6 +15,7 @@ description: "Use ado-cli to work with Azure DevOps work items, saved queries, d
 | Read or update a work item | `ado-cli get-work-item <ID> --json` |
 | Run a saved query | `ado-cli get-query-results --help` |
 | Find dashboards | `ado-cli list-dashboards --project <PROJECT> --json` |
+| Find Git repositories or branches | `ado-cli list-repositories --project <PROJECT> --json` |
 
 Load only the reference you need with `ado-cli skills get core --ref references/<file>.md`.
 
@@ -22,6 +23,7 @@ Load only the reference you need with `ado-cli skills get core --ref references/
 |---|---|
 | `commands.md` | Command map, JSON results, exit codes, or authentication |
 | `dashboards.md` | Dashboard scope, widget settings, writes, or recovery |
+| `pull-requests.md` | Repository and branch discovery, profiles, paging, or cursor recovery |
 | `fields.md` | Field names or description round-trips |
 | `wiql.md` | WIQL syntax and examples |
 

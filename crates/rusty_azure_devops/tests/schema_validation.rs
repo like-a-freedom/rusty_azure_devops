@@ -1,6 +1,9 @@
 use schemars::schema_for;
 use serde_json::{Value, json};
 
+use rusty_azure_devops::domain::pull_request::{
+    Branch, ListBranchesParams, ListRepositoriesParams, Page, PullRequestToolResult, Repository,
+};
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
     CreateDashboardResult, CreateWorkItemParams, CreateWorkItemResult, DashboardToolResult,
@@ -17,13 +20,13 @@ fn root_schema<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(&s).expect("serialize schema")
 }
 
-fn dashboard_input_schema<T: schemars::JsonSchema + std::any::Any>() -> Value {
+fn tool_input_schema<T: schemars::JsonSchema + std::any::Any>() -> Value {
     let schema = rmcp::handler::server::tool::schema_for_input::<T>()
         .expect("RMCP input schema must be an object");
     Value::Object(schema.as_ref().clone())
 }
 
-fn dashboard_output_schema<T: schemars::JsonSchema + std::any::Any>() -> Value {
+fn tool_output_schema<T: schemars::JsonSchema + std::any::Any>() -> Value {
     let schema = rmcp::handler::server::tool::schema_for_output::<T>();
     Value::Object(schema.as_ref().clone())
 }
@@ -178,6 +181,8 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("add-dashboard-widget", "add_dashboard_widget"),
     ("update-dashboard-widget", "update_dashboard_widget"),
     ("delete-dashboard-widget", "delete_dashboard_widget"),
+    ("list-repositories", "list_repositories"),
+    ("list-branches", "list_branches"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -290,58 +295,58 @@ fn dashboard_schemas() -> Vec<(&'static str, Value, Value)> {
     vec![
         (
             "list_teams",
-            dashboard_input_schema::<ListTeamsParams>(),
-            dashboard_output_schema::<DashboardToolResult<ListTeamsResult>>(),
+            tool_input_schema::<ListTeamsParams>(),
+            tool_output_schema::<DashboardToolResult<ListTeamsResult>>(),
         ),
         (
             "list_dashboards",
-            dashboard_input_schema::<ListDashboardsParams>(),
-            dashboard_output_schema::<DashboardToolResult<ListDashboardsResult>>(),
+            tool_input_schema::<ListDashboardsParams>(),
+            tool_output_schema::<DashboardToolResult<ListDashboardsResult>>(),
         ),
         (
             "get_dashboard",
-            dashboard_input_schema::<GetDashboardParams>(),
-            dashboard_output_schema::<DashboardToolResult<GetDashboardResult>>(),
+            tool_input_schema::<GetDashboardParams>(),
+            tool_output_schema::<DashboardToolResult<GetDashboardResult>>(),
         ),
         (
             "create_dashboard",
-            dashboard_input_schema::<CreateDashboardParams>(),
-            dashboard_output_schema::<DashboardToolResult<CreateDashboardResult>>(),
+            tool_input_schema::<CreateDashboardParams>(),
+            tool_output_schema::<DashboardToolResult<CreateDashboardResult>>(),
         ),
         (
             "update_dashboard",
-            dashboard_input_schema::<UpdateDashboardParams>(),
-            dashboard_output_schema::<DashboardToolResult<UpdateDashboardResult>>(),
+            tool_input_schema::<UpdateDashboardParams>(),
+            tool_output_schema::<DashboardToolResult<UpdateDashboardResult>>(),
         ),
         (
             "delete_dashboard",
-            dashboard_input_schema::<DeleteDashboardParams>(),
-            dashboard_output_schema::<DashboardToolResult<DeleteDashboardResult>>(),
+            tool_input_schema::<DeleteDashboardParams>(),
+            tool_output_schema::<DashboardToolResult<DeleteDashboardResult>>(),
         ),
         (
             "list_dashboard_widget_types",
-            dashboard_input_schema::<ListDashboardWidgetTypesParams>(),
-            dashboard_output_schema::<DashboardToolResult<ListDashboardWidgetTypesResult>>(),
+            tool_input_schema::<ListDashboardWidgetTypesParams>(),
+            tool_output_schema::<DashboardToolResult<ListDashboardWidgetTypesResult>>(),
         ),
         (
             "get_dashboard_widget",
-            dashboard_input_schema::<GetDashboardWidgetParams>(),
-            dashboard_output_schema::<DashboardToolResult<GetDashboardWidgetResult>>(),
+            tool_input_schema::<GetDashboardWidgetParams>(),
+            tool_output_schema::<DashboardToolResult<GetDashboardWidgetResult>>(),
         ),
         (
             "add_dashboard_widget",
-            dashboard_input_schema::<AddDashboardWidgetParams>(),
-            dashboard_output_schema::<DashboardToolResult<AddDashboardWidgetResult>>(),
+            tool_input_schema::<AddDashboardWidgetParams>(),
+            tool_output_schema::<DashboardToolResult<AddDashboardWidgetResult>>(),
         ),
         (
             "update_dashboard_widget",
-            dashboard_input_schema::<UpdateDashboardWidgetParams>(),
-            dashboard_output_schema::<DashboardToolResult<UpdateDashboardWidgetResult>>(),
+            tool_input_schema::<UpdateDashboardWidgetParams>(),
+            tool_output_schema::<DashboardToolResult<UpdateDashboardWidgetResult>>(),
         ),
         (
             "delete_dashboard_widget",
-            dashboard_input_schema::<DeleteDashboardWidgetParams>(),
-            dashboard_output_schema::<DashboardToolResult<DeleteDashboardWidgetResult>>(),
+            tool_input_schema::<DeleteDashboardWidgetParams>(),
+            tool_output_schema::<DashboardToolResult<DeleteDashboardWidgetResult>>(),
         ),
     ]
 }
@@ -493,7 +498,7 @@ fn widget_inputs_publish_only_supported_configuration_modes() {
 }
 
 #[test]
-fn dashboard_input_schemas_publish_runtime_string_and_paging_bounds() {
+fn tool_input_schemas_publish_runtime_string_and_paging_bounds() {
     let list = root_schema::<ListDashboardsParams>();
     let list_properties = properties(&list);
     assert_eq!(list_properties["offset"]["maximum"], 1_000_000);
@@ -525,7 +530,7 @@ fn dashboard_input_schemas_publish_runtime_string_and_paging_bounds() {
 
 #[test]
 fn widget_settings_update_schema_enforces_the_runtime_byte_limit() {
-    let schema = dashboard_input_schema::<UpdateDashboardWidgetParams>();
+    let schema = tool_input_schema::<UpdateDashboardWidgetParams>();
     let mut input = json!({
         "scope":{"kind":"project","project_id":"10000000-0000-4000-8000-000000000001"},
         "dashboard_id":"10000000-0000-4000-8000-000000000002",
@@ -544,7 +549,7 @@ fn widget_settings_update_schema_enforces_the_runtime_byte_limit() {
 }
 
 #[test]
-fn dashboard_input_schemas_reject_null_and_empty_changes() {
+fn tool_input_schemas_reject_null_and_empty_changes() {
     let teams = root_schema::<ListTeamsParams>();
     assert!(
         !jsonschema::is_valid(&teams, &json!({"project":"Delivery","offset":null})),
@@ -827,6 +832,268 @@ fn dashboard_schemas_are_published_from_the_same_types() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
     let regenerate = std::env::var_os("REGEN_SCHEMAS").is_some();
     for (tool, input, output) in dashboard_schemas() {
+        for (suffix, schema) in [("", &input), ("_result", &output)] {
+            let path = directory.join(format!("{tool}{suffix}.schema.json"));
+            if regenerate {
+                let rendered = serde_json::to_string_pretty(schema).expect("render schema");
+                std::fs::write(&path, format!("{rendered}\n")).expect("write schema");
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            let committed: Value = serde_json::from_str(&raw)
+                .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
+            assert_eq!(
+                committed,
+                *schema,
+                "{} is stale; regenerate with REGEN_SCHEMAS=1",
+                path.display()
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pull request surfaces
+// ---------------------------------------------------------------------------
+
+/// The pull request tools published so far with their input and result
+/// schemas. Extend this list with each increment.
+fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
+    vec![
+        (
+            "list_repositories",
+            tool_input_schema::<ListRepositoriesParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Repository>>>(),
+        ),
+        (
+            "list_branches",
+            tool_input_schema::<ListBranchesParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Branch>>>(),
+        ),
+    ]
+}
+
+fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
+    let repository_id = "10000000-0000-4000-8000-000000000002";
+    let object_id = "0123456789abcdef0123456789abcdef01234567";
+    vec![
+        (
+            "list_repositories",
+            json!({
+                "items": [{
+                    "id": repository_id,
+                    "name": "web",
+                    "default_branch": "refs/heads/main",
+                    "web_url": "https://example.invalid/web"
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "list_branches",
+            json!({
+                "items": [{
+                    "ref_name": "refs/heads/main",
+                    "object_id": object_id
+                }],
+                "next_cursor": "v1:example"
+            }),
+        ),
+    ]
+}
+
+#[test]
+fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
+    let result_examples = pull_request_result_data_examples();
+    for (tool, input, output) in pull_request_schemas() {
+        assert_root_is_object(&input);
+        assert_root_is_object(&output);
+        let props = properties(&output);
+        assert!(
+            props.get("ok").is_some(),
+            "{tool}: the result schema must publish the ok discriminator: {output}"
+        );
+        assert!(
+            props.get("reason").is_some(),
+            "{tool}: the result schema must publish the failure reason: {output}"
+        );
+        assert!(
+            props.get("data").is_some(),
+            "{tool}: the result schema must publish the success data: {output}"
+        );
+        let success = json!({
+            "ok": true,
+            "data": result_examples
+                .iter()
+                .find(|(name, _)| *name == tool)
+                .expect("data example")
+                .1
+        });
+        let refusal = json!({
+            "ok": false,
+            "reason": "invalid_input",
+            "detail": "invalid input",
+            "hint": "Correct the named field or flag and retry."
+        });
+        assert!(
+            jsonschema::is_valid(&output, &success),
+            "{tool}: representative serialized success must validate: {success}"
+        );
+        assert!(
+            jsonschema::is_valid(&output, &refusal),
+            "{tool}: representative serialized refusal must validate: {refusal}"
+        );
+        for invalid in [
+            json!({"ok": true}),
+            json!({"ok": false}),
+            json!({"ok": true, "data": null}),
+            json!({"ok": false, "reason": "invalid_input", "detail": "invalid input"}),
+            json!({"ok": false, "reason": null, "detail": "invalid input", "hint": "Retry"}),
+            json!({"ok": true, "data": success["data"], "reason": "invalid_input"}),
+            json!({
+                "ok": false,
+                "data": success["data"],
+                "reason": refusal["reason"],
+                "detail": refusal["detail"],
+                "hint": refusal["hint"]
+            }),
+        ] {
+            assert!(
+                !jsonschema::is_valid(&output, &invalid),
+                "{tool}: {invalid} must not validate"
+            );
+        }
+    }
+}
+
+#[test]
+fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
+    let repositories = root_schema::<ListRepositoriesParams>();
+    let props = properties(&repositories);
+    assert_eq!(props["project"]["minLength"], 1);
+    assert_eq!(props["project"]["maxLength"], 128);
+    assert_eq!(props["limit"]["minimum"], 1);
+    assert_eq!(props["limit"]["maximum"], 100);
+    assert_eq!(props["cursor"]["minLength"], 1);
+    assert_eq!(props["cursor"]["maxLength"], 2048);
+    assert_eq!(repositories["required"], json!(["project"]));
+    for valid in [
+        json!({"project": "Delivery"}),
+        json!({"project": "Delivery", "limit": 1}),
+        json!({"project": "Delivery", "limit": 100, "cursor": "v1:abc"}),
+    ] {
+        assert!(jsonschema::is_valid(&repositories, &valid), "{valid}");
+    }
+    for invalid in [
+        json!({"project": ""}),
+        json!({"project": "x".repeat(129)}),
+        json!({"project": "Delivery", "limit": 0}),
+        json!({"project": "Delivery", "limit": 101}),
+        json!({"project": "Delivery", "cursor": ""}),
+        json!({"project": "Delivery", "cursor": "x".repeat(2049)}),
+        json!({"project": "Delivery", "unknown": true}),
+        json!({"limit": 50}),
+    ] {
+        assert!(!jsonschema::is_valid(&repositories, &invalid), "{invalid}");
+    }
+
+    let branches = root_schema::<ListBranchesParams>();
+    let props = properties(&branches);
+    assert_eq!(props["project"]["minLength"], 1);
+    assert_eq!(props["project"]["maxLength"], 128);
+    assert_eq!(props["repository"]["minLength"], 1);
+    assert_eq!(props["repository"]["maxLength"], 128);
+    assert_eq!(props["prefix"]["minLength"], 1);
+    assert_eq!(props["prefix"]["maxLength"], 256);
+    assert_eq!(props["limit"]["minimum"], 1);
+    assert_eq!(props["limit"]["maximum"], 100);
+    assert_eq!(props["cursor"]["minLength"], 1);
+    assert_eq!(props["cursor"]["maxLength"], 2048);
+    assert_eq!(branches["required"], json!(["project", "repository"]));
+    for valid in [
+        json!({"project": "Delivery", "repository": "web"}),
+        json!({"project": "Delivery", "repository": "web", "prefix": "release/"}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "prefix": "feature/",
+            "limit": 100,
+            "cursor": "v1:abc"
+        }),
+    ] {
+        assert!(jsonschema::is_valid(&branches, &valid), "{valid}");
+    }
+    for invalid in [
+        json!({"project": "Delivery"}),
+        json!({"repository": "web"}),
+        json!({"project": "", "repository": "web"}),
+        json!({"project": "Delivery", "repository": ""}),
+        json!({"project": "Delivery", "repository": "x".repeat(129)}),
+        json!({"project": "Delivery", "repository": "web", "prefix": ""}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "prefix": "x".repeat(257)
+        }),
+        json!({"project": "Delivery", "repository": "web", "limit": 0}),
+        json!({"project": "Delivery", "repository": "web", "limit": 101}),
+        json!({"project": "Delivery", "repository": "web", "cursor": ""}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "cursor": "x".repeat(2049)
+        }),
+        json!({"project": "Delivery", "repository": "web", "unknown": true}),
+    ] {
+        assert!(!jsonschema::is_valid(&branches, &invalid), "{invalid}");
+    }
+}
+
+#[test]
+fn pull_request_optional_inputs_are_omittable_but_not_null() {
+    let cases = vec![
+        (
+            "list_repositories",
+            root_schema::<ListRepositoriesParams>(),
+            json!({"project": "Delivery"}),
+            vec!["/limit", "/cursor"],
+        ),
+        (
+            "list_branches",
+            root_schema::<ListBranchesParams>(),
+            json!({"project": "Delivery", "repository": "web"}),
+            vec!["/prefix", "/limit", "/cursor"],
+        ),
+    ];
+
+    for (tool, schema, base, optional_paths) in cases {
+        assert!(
+            jsonschema::is_valid(&schema, &base),
+            "{tool}: omitted optionals must be valid"
+        );
+        for path in optional_paths {
+            let field = path.trim_start_matches('/');
+            let mut explicit_null = base.clone();
+            explicit_null
+                .as_object_mut()
+                .expect("base object")
+                .insert(field.to_string(), Value::Null);
+            assert!(
+                !jsonschema::is_valid(&schema, &explicit_null),
+                "{tool}: {path} must be omitted instead of null"
+            );
+        }
+    }
+}
+
+/// The published files are the schemas the code generates.
+/// Regenerate with `REGEN_SCHEMAS=1 cargo test -p rusty_azure_devops --test schema_validation`.
+#[test]
+fn pull_request_schemas_are_published_from_the_same_types() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
+    let regenerate = std::env::var_os("REGEN_SCHEMAS").is_some();
+    for (tool, input, output) in pull_request_schemas() {
         for (suffix, schema) in [("", &input), ("_result", &output)] {
             let path = directory.join(format!("{tool}{suffix}.schema.json"));
             if regenerate {
