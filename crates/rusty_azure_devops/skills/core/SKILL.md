@@ -23,6 +23,8 @@ description: "Use ado-cli to work with Azure DevOps work items, saved queries, d
 | Reply to or moderate review comments | `ado-cli reply-pull-request-comment --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --thread-id <THREAD> --parent-comment-id <COMMENT> --content <TEXT>` |
 | Resolve or reopen a thread | `ado-cli update-pull-request-thread --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --thread-id <THREAD> --status fixed` |
 | Inspect pull request revisions | `ado-cli list-pull-request-iterations --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --json` |
+| Manage reviewers, vote, or link WorkItems | `ado-cli list-pull-request-reviewers --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --json` |
+| Check readiness, publish draft, or complete a PR | `ado-cli get-pull-request-checks --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --json` |
 
 Load only the reference you need with `ado-cli skills get core --ref references/<file>.md`.
 
@@ -30,7 +32,7 @@ Load only the reference you need with `ado-cli skills get core --ref references/
 |---|---|
 | `commands.md` | Command map, JSON results, exit codes, or authentication |
 | `dashboards.md` | Dashboard scope, widget settings, writes, or recovery |
-| `pull-requests.md` | Repository and branch discovery, pull request search, inspection, creation, editing, lifecycle, review threads, inline anchors, comment moderation, revision history, write recovery, profiles, paging, or cursor recovery |
+| `pull-requests.md` | Pull request discovery, authoring, threads, diffs, reviewers, voting, WorkItem links, readiness checks, drafts, auto-complete, completion, write recovery, and paging |
 | `fields.md` | Field names or description round-trips |
 | `wiql.md` | WIQL syntax and examples |
 
