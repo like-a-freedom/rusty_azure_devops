@@ -10,14 +10,15 @@ mod pull_request;
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, Anchor, AnchorSide,
     CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
-    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
-    LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
-    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
-    ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PrWriteOutcome, PullRequestStatusFilter, PullRequestVote,
-    ReactivatePullRequestParams, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
-    ThreadStatus, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams, VotePullRequestParams,
+    GetPullRequestChecksParams, GetPullRequestDiffParams, GetPullRequestParams,
+    GetPullRequestThreadParams, LinkPullRequestWorkItemParams, ListBranchesParams,
+    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
+    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
+    ListPullRequestsParams, ListRepositoriesParams, PrError, PrWriteOutcome,
+    PullRequestStatusFilter, PullRequestVote, ReactivatePullRequestParams,
+    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, ThreadStatus,
+    UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams, VotePullRequestParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -1256,6 +1257,21 @@ enum Command {
         /// Confirm removing the explicit pull request relation.
         #[arg(long)]
         confirm: bool,
+    },
+
+    /// Pull requests: evaluate merge readiness, policies and statuses.
+    GetPullRequestChecks {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
     },
 
     /// Find and read built-in usage guides.
@@ -2895,6 +2911,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::relation_state,
+            );
+        }
+        Command::GetPullRequestChecks {
+            project,
+            repository,
+            pull_request_id,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .get_pull_request_checks(GetPullRequestChecksParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                    })
+                    .await,
+                cli.json,
+                pull_request::checks,
             );
         }
     }

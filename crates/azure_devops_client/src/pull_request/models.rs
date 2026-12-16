@@ -417,9 +417,33 @@ pub struct StatusRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PolicyTypeRef {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyConfigurationRecord {
+    #[serde(default)]
+    pub id: Option<serde_json::Value>,
+    #[serde(default)]
+    pub is_enabled: Option<bool>,
+    #[serde(default)]
+    pub is_blocking: Option<bool>,
+    #[serde(default, rename = "type")]
+    pub policy_type: Option<PolicyTypeRef>,
+    #[serde(default)]
+    pub settings: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PolicyEvalRecord {
     #[serde(default)]
-    pub id: String,
+    pub id: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
@@ -433,6 +457,8 @@ pub struct PolicyEvalRecord {
     #[serde(default)]
     pub is_enabled: Option<bool>,
     #[serde(default)]
+    pub configuration: Option<PolicyConfigurationRecord>,
+    #[serde(default)]
     pub context: Option<serde_json::Value>,
     #[serde(default)]
     pub artifact_id: Option<String>,
@@ -440,6 +466,8 @@ pub struct PolicyEvalRecord {
     pub evaluation_id: Option<String>,
     #[serde(default)]
     pub details_url: Option<String>,
+    #[serde(default, rename = "_links")]
+    pub links: Option<serde_json::Value>,
     #[serde(default)]
     pub started_date: Option<String>,
     #[serde(default)]

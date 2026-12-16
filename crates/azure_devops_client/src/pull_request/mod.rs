@@ -1033,6 +1033,23 @@ pub trait PullRequestClient: Send + Sync {
         pull_request_id: i64,
         deadline: PrRequestDeadline,
     ) -> Result<Vec<PullRequestWorkItemRef>, PrClientError>;
+
+    /// Exhaustively read statuses attached to a pull request.
+    async fn list_pull_request_statuses(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestStatus>, PrClientError>;
+
+    /// Exhaustively read policy evaluations for a CodeReview artifact.
+    async fn list_policy_evaluations(
+        &self,
+        project_id: &str,
+        artifact_id: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PolicyEvaluation>, PrClientError>;
 }
 
 /// A WorkItem association returned by the Git pull request workitems endpoint.
@@ -1040,6 +1057,33 @@ pub trait PullRequestClient: Send + Sync {
 pub struct PullRequestWorkItemRef {
     pub id: String,
     pub url: String,
+}
+
+/// A status attached to a pull request or iteration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestStatus {
+    pub id: Option<i64>,
+    pub state: Option<String>,
+    pub description: Option<String>,
+    pub name: Option<String>,
+    pub genre: Option<String>,
+    pub iteration_id: Option<i64>,
+    pub target_url: Option<String>,
+}
+
+/// A policy evaluation attached to a CodeReview artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyEvaluation {
+    pub evaluation_id: String,
+    pub configuration_id: Option<String>,
+    pub policy_type_id: Option<String>,
+    pub policy_type_name: Option<String>,
+    pub status: Option<String>,
+    pub is_enabled: Option<bool>,
+    pub is_blocking: Option<bool>,
+    pub details_url: Option<String>,
+    pub context: Option<serde_json::Value>,
+    pub settings: Option<serde_json::Value>,
 }
 
 /// One relation attached to a WorkItem.
@@ -1227,7 +1271,10 @@ impl AzurePullRequestClient {
                     .query
                     .push(("continuationToken".to_string(), token.clone()));
             }
-            let page: WirePage<T> = self.http.read(&dispatch, deadline.clone()).await?;
+            let (page, header_token): (WirePage<T>, Option<String>) = self
+                .http
+                .read_with_continuation(&dispatch, deadline.clone())
+                .await?;
             if let Some(count) = page.count
                 && count != page.value.len() as u64
             {
@@ -1237,9 +1284,12 @@ impl AzurePullRequestClient {
                 ));
             }
             values.extend(page.value);
-            match page.continuation_token {
+            let next_token = page
+                .continuation_token
+                .filter(|token| !token.is_empty())
+                .or(header_token);
+            match next_token {
                 None => return Ok(values),
-                Some(token) if token.is_empty() => return Ok(values),
                 Some(token) => {
                     if !seen.insert(token.clone()) {
                         return Err(PrClientError::new(
@@ -2199,6 +2249,147 @@ impl PullRequestClient for AzurePullRequestClient {
                 url: item.url,
             })
             .collect())
+    }
+
+    async fn list_pull_request_statuses(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestStatus>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        let repository_id = guid(repository_id, "repository_id")?;
+        if pull_request_id <= 0 {
+            return Err(PrClientError::invalid_argument(
+                "pull_request_id must be positive",
+            ));
+        }
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "pullRequests".to_string(),
+            pull_request_id.to_string(),
+            "statuses".to_string(),
+        ];
+        let dispatch = self.dispatch(
+            "list_pull_request_statuses",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let records: Vec<models::StatusRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_pull_request_statuses")
+            .await?;
+        Ok(records
+            .into_iter()
+            .map(|record| {
+                let (name, genre) = record
+                    .context
+                    .map(|ctx| (ctx.name, ctx.genre))
+                    .unwrap_or((None, None));
+                PullRequestStatus {
+                    id: record.id,
+                    state: record.state,
+                    description: record.description,
+                    name,
+                    genre,
+                    iteration_id: record.iteration_id,
+                    target_url: record.target_url,
+                }
+            })
+            .collect())
+    }
+
+    async fn list_policy_evaluations(
+        &self,
+        project_id: &str,
+        artifact_id: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PolicyEvaluation>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        if artifact_id.trim().is_empty() {
+            return Err(PrClientError::invalid_argument(
+                "artifact_id must not be blank",
+            ));
+        }
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "policy".to_string(),
+            "evaluations".to_string(),
+        ];
+        let dispatch = self
+            .dispatch(
+                "list_policy_evaluations",
+                Method::GET,
+                segments,
+                self.api.policy_evaluations(),
+            )
+            .with_query(vec![("artifactId".to_string(), artifact_id.to_string())]);
+        let records: Vec<models::PolicyEvalRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_policy_evaluations")
+            .await?;
+        Ok(records.into_iter().map(into_policy_evaluation).collect())
+    }
+}
+
+fn into_policy_evaluation(record: models::PolicyEvalRecord) -> PolicyEvaluation {
+    let config = record.configuration;
+    let configuration_id = record.configuration_id.or_else(|| {
+        config.as_ref().and_then(|cfg| {
+            cfg.id.as_ref().and_then(|id| {
+                id.as_str()
+                    .map(str::to_string)
+                    .or_else(|| id.as_i64().map(|n| n.to_string()))
+                    .or_else(|| id.as_u64().map(|n| n.to_string()))
+            })
+        })
+    });
+    let policy_type_id = record.policy_type_id.or_else(|| {
+        config
+            .as_ref()
+            .and_then(|cfg| cfg.policy_type.as_ref())
+            .and_then(|t| t.id.clone())
+    });
+    let policy_type_name = record.policy_type_name.or_else(|| {
+        config
+            .as_ref()
+            .and_then(|cfg| cfg.policy_type.as_ref())
+            .and_then(|t| t.display_name.clone())
+    });
+    let is_enabled = record
+        .is_enabled
+        .or_else(|| config.as_ref().and_then(|cfg| cfg.is_enabled));
+    let is_blocking = record
+        .is_blocking
+        .or_else(|| config.as_ref().and_then(|cfg| cfg.is_blocking));
+    let settings = config.and_then(|cfg| cfg.settings);
+    let details_url = record.details_url.or_else(|| {
+        record
+            .links
+            .as_ref()
+            .and_then(|links| links.get("self"))
+            .and_then(|entry| entry.get("href"))
+            .and_then(|href| href.as_str())
+            .map(str::to_string)
+    });
+    let evaluation_id = record.evaluation_id.or(record.id).unwrap_or_default();
+
+    PolicyEvaluation {
+        evaluation_id,
+        configuration_id,
+        policy_type_id,
+        policy_type_name,
+        status: record.status,
+        is_enabled,
+        is_blocking,
+        details_url,
+        context: record.context,
+        settings,
     }
 }
 

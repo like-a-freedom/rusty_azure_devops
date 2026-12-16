@@ -53,6 +53,7 @@ ado-cli vote-pull-request --project P --repository R --pull-request-id 42 --vote
 ado-cli list-pull-request-work-items --project P --repository R --pull-request-id 42 --limit 50
 ado-cli link-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77
 ado-cli unlink-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77 --confirm
+ado-cli get-pull-request-checks --project P --repository R --pull-request-id 42
 ado-cli skills get core
 ado-cli help skills
 
@@ -413,6 +414,18 @@ Inspect and manage explicit pull request artifact links on same-project Work Ite
 - `unlink-pull-request-work-item` requires `--confirm` (exit 3 otherwise).
   Results report `explicit_relation_present` separately from `git_associated`
   because commit-derived associations may remain after removing the explicit link.
+
+### `ado-cli get-pull-request-checks`
+
+Evaluate merge readiness from PR state, live source/target branch heads,
+current PR statuses, and CodeReview policy evaluations.
+
+- Classifies readiness with precedence `blocked` > `unknown` > `pending` >
+  `no_known_blockers`.
+- Excludes stale iteration statuses (`iteration_id < latest_iteration_id`),
+  keeps optional failures visible, preserves `target_url`/`details_url` and
+  per-source errors, and never treats forbidden (`401`/`403`) or incomplete
+  pages as empty.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

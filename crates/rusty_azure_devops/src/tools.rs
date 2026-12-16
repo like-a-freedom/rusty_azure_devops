@@ -10,14 +10,15 @@ use std::future::Future;
 
 use crate::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, CreatePullRequestParams,
-    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestDiffParams,
-    GetPullRequestParams, GetPullRequestThreadParams, LinkPullRequestWorkItemParams,
-    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
-    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
-    ListPullRequestWorkItemsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
-    PullRequestToolResult, ReactivatePullRequestParams, RemovePullRequestReviewerParams,
-    ReplyPullRequestCommentParams, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams, VotePullRequestParams, Write,
+    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestChecksParams,
+    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
+    LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
+    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
+    ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
+    ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
+    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
+    UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams, VotePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -77,6 +78,7 @@ pub enum Tool {
     ListPullRequestWorkItems,
     LinkPullRequestWorkItem,
     UnlinkPullRequestWorkItem,
+    GetPullRequestChecks,
 }
 
 impl Tool {
@@ -129,6 +131,7 @@ impl Tool {
         Tool::ListPullRequestWorkItems,
         Tool::LinkPullRequestWorkItem,
         Tool::UnlinkPullRequestWorkItem,
+        Tool::GetPullRequestChecks,
     ];
 
     /// Tool names as a comma-separated string.
@@ -190,6 +193,7 @@ impl Tool {
             Tool::ListPullRequestWorkItems => "list_pull_request_work_items",
             Tool::LinkPullRequestWorkItem => "link_pull_request_work_item",
             Tool::UnlinkPullRequestWorkItem => "unlink_pull_request_work_item",
+            Tool::GetPullRequestChecks => "get_pull_request_checks",
         }
     }
 }
@@ -1246,6 +1250,24 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.unlink_pull_request_work_item(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "get_pull_request_checks",
+        description = "Evaluate pull request merge readiness from PR state, live source/target branch heads, PR statuses (excluding stale iterations) and CodeReview policy evaluations, preserving per-source errors.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Checks>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn get_pull_request_checks(
+        &self,
+        params: Parameters<PullRequestParameters<GetPullRequestChecksParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.get_pull_request_checks(params)
             })
             .await,
         ))

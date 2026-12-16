@@ -2261,3 +2261,73 @@ async fn vote_pull_request_verifies_head_and_rejects_stale_commits() {
     assert_eq!(stale.status, Some(1));
     assert_eq!(json(&stale.stderr)["reason"], "stale_source");
 }
+
+#[tokio::test]
+async fn get_pull_request_checks_reports_readiness_and_preserves_errors() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let src = "1111111111111111111111111111111111111111";
+    let tgt = "2222222222222222222222222222222222222222";
+    let mut pr_body = pull_request_body(42, REPO_A);
+    pr_body["isDraft"] = json!(false);
+    pr_body["mergeStatus"] = json!("succeeded");
+    pr_body["lastMergeSourceCommit"] = json!({ "commitId": src });
+    pr_body["lastMergeTargetCommit"] = json!({ "commitId": tgt });
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pr_body))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "value": [
+                { "name": "refs/heads/feature/login", "objectId": src },
+                { "name": "refs/heads/main", "objectId": tgt }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/policy/evaluations")))
+        .and(query_param("api-version", "6.0-preview.1"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+
+    let out = run(
+        &server,
+        &[
+            "get-pull-request-checks",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--json",
+        ],
+    );
+    assert_eq!(out.status, Some(0), "stderr: {}", out.stderr);
+    let parsed = json(&out.stdout);
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["data"]["state"], "unknown");
+    assert_eq!(
+        parsed["data"]["policy_evaluations_error"]["reason"],
+        "access_denied"
+    );
+}

@@ -8,6 +8,7 @@
 
 pub mod authoring;
 pub mod changes;
+pub mod checks;
 pub mod comments;
 pub mod diff;
 pub mod lifecycle;
@@ -19,6 +20,7 @@ pub mod threads;
 
 pub use authoring::*;
 pub use changes::*;
+pub use checks::*;
 pub use comments::*;
 pub use diff::*;
 pub use lifecycle::*;

@@ -6,6 +6,7 @@
 
 mod authoring;
 mod changes;
+mod checks;
 mod comments;
 mod diff;
 mod lifecycle;

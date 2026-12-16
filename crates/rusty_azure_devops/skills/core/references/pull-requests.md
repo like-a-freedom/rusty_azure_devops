@@ -5,8 +5,8 @@ dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
 comment moderation, revision history, inline anchors, revision diffs, reviewer
-assignments, Work Item links and voting; later increments extend it with checks
-and completion.
+assignments, Work Item links, voting and merge checks; later increments extend
+it with draft publishing, auto-complete and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -19,8 +19,8 @@ The commands below are the operations the `list_repositories`,
 `list_pull_request_changes`, `get_pull_request_diff`,
 `list_pull_request_reviewers`, `add_pull_request_reviewer`,
 `remove_pull_request_reviewer`, `vote_pull_request`,
-`list_pull_request_work_items`, `link_pull_request_work_item` and
-`unlink_pull_request_work_item` tools expose.
+`list_pull_request_work_items`, `link_pull_request_work_item`,
+`unlink_pull_request_work_item` and `get_pull_request_checks` tools expose.
 
 ## Before anything else
 
@@ -295,6 +295,21 @@ ado-cli unlink-pull-request-work-item --project 'Delivery' --repository 'Web App
 - `unlink-pull-request-work-item` requires `--confirm` (exit 3 otherwise).
   Because commit messages can create Git-derived associations independently, the
   result reports `explicit_relation_present` separately from `git_associated`.
+
+## Evaluating merge readiness and checks
+
+```bash
+ado-cli get-pull-request-checks --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+```
+
+- `get-pull-request-checks` reads PR state, live source and target branch
+  heads, PR statuses, and CodeReview policy evaluations independently,
+  reporting `state` (`blocked` > `unknown` > `pending` > `no_known_blockers`).
+- Policy evaluations alone determine required checks. Stale iteration statuses
+  are excluded (`excluded_stale_statuses`), optional failed statuses stay
+  visible without blocking, and forbidden or incomplete reads stay `unknown`
+  with per-source errors preserved rather than treating empty as passing.
 
 ## Selecting branches
 

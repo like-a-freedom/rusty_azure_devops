@@ -208,6 +208,13 @@ FR-25: Authenticated reviewer voting
 - After the PUT, reviewers and source head are re-read; if the source branch or pull request moved during the vote, the receipt reports `head_changed_after_vote: true` and `observed_source_commit` without retrying or casting a second vote.
 - Acceptance: loopback fixtures cover all 5 votes in design order `[10, 5, 0, -5, -10]`, stale preflight refusal with 0 PUTs, racing post-write head drift with 1 PUT and no retry, missing identity, group container refusal, invalid SHA input, unknown PUT outcomes, and CLI/MCP parity.
 
+FR-26: Pull request merge readiness and check evaluation
+- Increment 15 of the pull request extension (plan task T15): `get_pull_request_checks` / `ado-cli get-pull-request-checks`, returning `Checks`.
+- Independently reads the pull request, live source/target branch heads, PR statuses (`GET .../statuses`), and CodeReview policy evaluations (`GET _apis/policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{pullRequestId}` using `policy_evaluations()` preview profile, following `continuationToken` and `x-ms-continuationtoken` exhaustively).
+- Excludes stale iteration statuses (`iteration_id < latest_iteration_id`), marks standalone statuses without iteration or matching policy with `freshness: unknown` and `requirement: unknown`, keeps optional failed statuses visible, and preserves per-source errors (`statuses_error`, `policy_evaluations_error`, `source_errors`) without treating forbidden or partial collections as empty.
+- Pure classifier `classify(&Evidence) -> Readiness` enforces `blocked` > `unknown` > `pending` > `no_known_blockers`: draft, inactive, `conflicts`/`rejectedByPolicy`/`failure`, or `rejected`/`broken` required policy evaluations yield `blocked`; missing evidence, source errors, changed/unverified heads, missing `is_enabled`/`is_blocking` metadata, or unrecognized required outcomes yield `unknown`; `queued`/`running` required evaluations or `mergeStatus: queued` yield `pending`; complete clean reads with `approved`/`notApplicable` required policies yield `no_known_blockers`.
+- Acceptance: unit table tests and loopback fixtures cover precedence (`blocked` > `unknown` > `pending` > `no_known_blockers`), `policy_gap` (`403` -> `unknown`, empty -> `no_known_blockers`, `conflicts` -> `blocked`), stale iterations, optional failed statuses, `x-ms-continuationtoken` paging, incomplete continuation loops, `401` statuses, changed heads, `queued`/`broken`/`notApplicable`, missing blocking metadata, draft/inactive PRs, preserved URLs/errors, and CLI/MCP parity.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -291,7 +298,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `vote_pull_request`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `vote_pull_request`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`, `get_pull_request_checks`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional

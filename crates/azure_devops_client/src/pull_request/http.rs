@@ -165,8 +165,17 @@ impl PrHttp {
         dispatch: &Dispatch<'_>,
         deadline: PrRequestDeadline,
     ) -> Result<T, PrClientError> {
-        let (_, body) = self.send(dispatch, deadline, false).await?;
-        serde_json::from_slice(&body).map_err(|_| {
+        let (value, _) = self.read_with_continuation(dispatch, deadline).await?;
+        Ok(value)
+    }
+
+    pub(crate) async fn read_with_continuation<T: DeserializeOwned>(
+        &self,
+        dispatch: &Dispatch<'_>,
+        deadline: PrRequestDeadline,
+    ) -> Result<(T, Option<String>), PrClientError> {
+        let (_, continuation, body) = self.send(dispatch, deadline, false).await?;
+        let parsed = serde_json::from_slice(&body).map_err(|_| {
             PrClientError::new(
                 PrClientErrorKind::UnexpectedResponse,
                 format!(
@@ -174,7 +183,8 @@ impl PrHttp {
                     dispatch.context
                 ),
             )
-        })
+        })?;
+        Ok((parsed, continuation))
     }
 
     pub(crate) async fn read_bytes(
@@ -182,7 +192,7 @@ impl PrHttp {
         dispatch: &Dispatch<'_>,
         deadline: PrRequestDeadline,
     ) -> Result<Vec<u8>, PrClientError> {
-        let (_, body) = self.send(dispatch, deadline, false).await?;
+        let (_, _, body) = self.send(dispatch, deadline, false).await?;
         Ok(body)
     }
 
@@ -191,7 +201,7 @@ impl PrHttp {
         dispatch: &Dispatch<'_>,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<T>, PrClientError> {
-        let (_, body) = self.send(dispatch, deadline, true).await?;
+        let (_, _, body) = self.send(dispatch, deadline, true).await?;
         Ok(match serde_json::from_slice(&body) {
             Ok(value) => PrMutation::Applied(value),
             Err(_) => PrMutation::AppliedWithoutResult,
@@ -211,7 +221,7 @@ impl PrHttp {
         dispatch: &Dispatch<'_>,
         deadline: PrRequestDeadline,
         write: bool,
-    ) -> Result<(StatusCode, Vec<u8>), PrClientError> {
+    ) -> Result<(StatusCode, Option<String>, Vec<u8>), PrClientError> {
         let mut attempt = 0u8;
         loop {
             attempt += 1;
@@ -250,6 +260,13 @@ impl PrHttp {
                 Ok(Ok(response)) => {
                     let status = response.status();
                     let retry_after = retry_after(&response);
+                    let continuation = response
+                        .headers()
+                        .get("x-ms-continuationtoken")
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string);
                     if !status.is_success() {
                         classify_status(status, retry_after, dispatch.context, write)
                     } else {
@@ -257,8 +274,8 @@ impl PrHttp {
                             .max_bytes
                             .map_or(self.max_body_bytes, |limit| limit.min(self.max_body_bytes));
                         match self.read_body(response, dispatch.context, limit).await {
-                            Ok(body) => return Ok((status, body)),
-                            Err(_) if write => return Ok((status, Vec::new())),
+                            Ok(body) => return Ok((status, continuation, body)),
+                            Err(_) if write => return Ok((status, continuation, Vec::new())),
                             Err(error) => error,
                         }
                     }

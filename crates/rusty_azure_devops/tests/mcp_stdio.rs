@@ -57,6 +57,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "get_dashboard",
     "get_dashboard_widget",
     "get_pull_request",
+    "get_pull_request_checks",
     "get_pull_request_diff",
     "get_pull_request_thread",
     "get_query_results",
@@ -1107,6 +1108,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_work_items", true, false),
         ("link_pull_request_work_item", false, false),
         ("unlink_pull_request_work_item", false, true),
+        ("get_pull_request_checks", true, false),
     ] {
         let descriptor = tools
             .iter()

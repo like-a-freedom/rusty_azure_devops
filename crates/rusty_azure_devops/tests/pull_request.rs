@@ -5,6 +5,8 @@
 mod authoring;
 #[path = "pull_request/changes.rs"]
 mod changes;
+#[path = "pull_request/checks.rs"]
+mod checks;
 #[path = "pull_request/comments.rs"]
 mod comments;
 #[path = "pull_request/diff.rs"]

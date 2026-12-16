@@ -3,7 +3,7 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    Branch, Change, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
+    Branch, Change, Checks, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
     PullRequestIdentity, PullRequestSummary, PullRequestToolResult, RelationState, Repository,
     ReviewComment, Reviewer, ReviewerAck, Thread, VoteReceipt, WorkItemRef, Write,
 };
@@ -432,6 +432,47 @@ pub(crate) fn relation_state(written: &Write<RelationState>) {
     if let Some(git_associated) = written.data.git_associated {
         println!("  git_associated: {git_associated}");
     }
+}
+
+pub(crate) fn checks(checks: &Checks) {
+    println!(
+        "Pull request #{} readiness: {}",
+        checks.pull_request_id,
+        checks.state.as_str()
+    );
+    println!(
+        "  status: {}  draft: {}  mergeStatus: {}  head_stable: {}",
+        escape_terminal_inline(checks.pr_status.as_deref().unwrap_or("unknown")),
+        checks
+            .is_draft
+            .map(|d| d.to_string())
+            .unwrap_or_else(|| "unknown".to_string()),
+        escape_terminal_inline(checks.merge_status.as_deref().unwrap_or("unknown")),
+        checks.head_stable
+    );
+    for blocker in &checks.readiness.blockers {
+        println!("  blocker: {}", escape_terminal_inline(blocker));
+    }
+    for unknown in &checks.readiness.unknowns {
+        println!("  unknown: {}", escape_terminal_inline(unknown));
+    }
+    for pending in &checks.readiness.pending {
+        println!("  pending: {}", escape_terminal_inline(pending));
+    }
+    for err in &checks.source_errors {
+        println!(
+            "  source error ({}): {} ({})",
+            escape_terminal_inline(&err.source),
+            err.reason.as_str(),
+            escape_terminal_inline(&err.detail)
+        );
+    }
+    println!(
+        "  policy evaluations: {}  current/standalone statuses: {}  excluded stale: {}",
+        checks.policy_evaluations.len(),
+        checks.statuses.len(),
+        checks.excluded_stale_statuses
+    );
 }
 
 fn reviewer_line(reviewer: &Reviewer) {

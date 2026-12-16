@@ -2,17 +2,18 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, AddPullRequestReviewerParams, Branch, Change, CommentAck, Commit,
-    CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
-    FileDiff, GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
-    Iteration, LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
-    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
-    ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
-    ListRepositoriesParams, Page, PullRequest, PullRequestSummary, PullRequestToolResult,
-    ReactivatePullRequestParams, RelationState, RemovePullRequestReviewerParams,
-    ReplyPullRequestCommentParams, Repository, ReviewComment, Reviewer, ReviewerAck, Thread,
-    UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams, VotePullRequestParams, VoteReceipt, WorkItemRef,
+    AbandonPullRequestParams, AddPullRequestReviewerParams, Branch, Change, Checks, CommentAck,
+    Commit, CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
+    FileDiff, GetPullRequestChecksParams, GetPullRequestDiffParams, GetPullRequestParams,
+    GetPullRequestThreadParams, Iteration, LinkPullRequestWorkItemParams, ListBranchesParams,
+    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
+    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
+    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
+    PullRequestToolResult, ReactivatePullRequestParams, RelationState,
+    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, Repository, ReviewComment,
+    Reviewer, ReviewerAck, Thread, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams, VotePullRequestParams, VoteReceipt,
+    WorkItemRef,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -229,6 +230,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
         "unlink-pull-request-work-item",
         "unlink_pull_request_work_item",
     ),
+    ("get-pull-request-checks", "get_pull_request_checks"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -1037,6 +1039,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<UnlinkPullRequestWorkItemParams>(),
             tool_output_schema::<PullRequestToolResult<RelationState>>(),
         ),
+        (
+            "get_pull_request_checks",
+            tool_input_schema::<GetPullRequestChecksParams>(),
+            tool_output_schema::<PullRequestToolResult<Checks>>(),
+        ),
     ]
 }
 
@@ -1341,6 +1348,30 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "rev": 7,
                 "explicit_relation_present": false,
                 "git_associated": false
+            }),
+        ),
+        (
+            "get_pull_request_checks",
+            json!({
+                "pull_request_id": 42,
+                "state": "no_known_blockers",
+                "readiness": {
+                    "state": "no_known_blockers",
+                    "blockers": [],
+                    "unknowns": [],
+                    "pending": []
+                },
+                "pr_status": "active",
+                "is_draft": false,
+                "merge_status": "succeeded",
+                "source_commit_id": object_id,
+                "target_commit_id": object_id,
+                "head_stable": true,
+                "latest_iteration_id": 1,
+                "excluded_stale_statuses": 0,
+                "statuses": [],
+                "policy_evaluations": [],
+                "source_errors": []
             }),
         ),
     ]
