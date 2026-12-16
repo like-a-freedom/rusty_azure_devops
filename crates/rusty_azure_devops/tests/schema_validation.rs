@@ -2,9 +2,10 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    Branch, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
-    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
-    PullRequestToolResult, Repository, UpdatePullRequestParams,
+    AbandonPullRequestParams, Branch, CreatePullRequestParams, GetPullRequestParams,
+    ListBranchesParams, ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest,
+    PullRequestSummary, PullRequestToolResult, ReactivatePullRequestParams, Repository,
+    UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -189,6 +190,8 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("get-pull-request", "get_pull_request"),
     ("create-pull-request", "create_pull_request"),
     ("update-pull-request", "update_pull_request"),
+    ("abandon-pull-request", "abandon_pull_request"),
+    ("reactivate-pull-request", "reactivate_pull_request"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -897,6 +900,16 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<UpdatePullRequestParams>(),
             tool_output_schema::<PullRequestToolResult<PullRequest>>(),
         ),
+        (
+            "abandon_pull_request",
+            tool_input_schema::<AbandonPullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<PullRequest>>(),
+        ),
+        (
+            "reactivate_pull_request",
+            tool_input_schema::<ReactivatePullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<PullRequest>>(),
+        ),
     ]
 }
 
@@ -967,6 +980,24 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
         ),
         (
             "update_pull_request",
+            json!({
+                "pull_request_id": 7,
+                "repository": {"id": repository_id},
+                "status": "active",
+                "reviewers": []
+            }),
+        ),
+        (
+            "abandon_pull_request",
+            json!({
+                "pull_request_id": 7,
+                "repository": {"id": repository_id},
+                "status": "abandoned",
+                "reviewers": []
+            }),
+        ),
+        (
+            "reactivate_pull_request",
             json!({
                 "pull_request_id": 7,
                 "repository": {"id": repository_id},
@@ -1244,6 +1275,48 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
     ] {
         assert!(!jsonschema::is_valid(&update, &invalid), "{invalid}");
     }
+
+    let abandon = root_schema::<AbandonPullRequestParams>();
+    assert_eq!(
+        abandon["required"],
+        json!(["project", "repository", "pull_request_id"])
+    );
+    for valid in [
+        json!({"project": "Delivery", "repository": "web", "pull_request_id": 42}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "confirm": true
+        }),
+    ] {
+        assert!(jsonschema::is_valid(&abandon, &valid), "{valid}");
+    }
+    for invalid in [
+        json!({"project": "Delivery", "repository": "web"}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "unknown": true
+        }),
+    ] {
+        assert!(!jsonschema::is_valid(&abandon, &invalid), "{invalid}");
+    }
+
+    let reactivate = root_schema::<ReactivatePullRequestParams>();
+    assert_eq!(
+        reactivate["required"],
+        json!(["project", "repository", "pull_request_id"])
+    );
+    assert!(!jsonschema::is_valid(
+        &reactivate,
+        &json!({"project": "Delivery", "repository": "web"})
+    ));
+    assert!(jsonschema::is_valid(
+        &reactivate,
+        &json!({"project": "Delivery", "repository": "web", "pull_request_id": 42})
+    ));
 }
 
 #[test]
@@ -1297,6 +1370,16 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "pull_request_id": 42
             }),
             vec!["/title", "/description", "/target"],
+        ),
+        (
+            "abandon_pull_request",
+            root_schema::<AbandonPullRequestParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/confirm"],
         ),
     ];
 

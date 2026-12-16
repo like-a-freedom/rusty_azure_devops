@@ -43,6 +43,7 @@ const NEWEST_WITH_INITIALIZE: &str = "2025-11-25";
 
 /// Expected MCP tool names, sorted.
 const EXPECTED_TOOLS: &[&str] = &[
+    "abandon_pull_request",
     "add_comment",
     "add_dashboard_widget",
     "create_dashboard",
@@ -65,6 +66,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_repositories",
     "list_teams",
     "manage_work_item_link",
+    "reactivate_pull_request",
     "search_work_items",
     "update_dashboard",
     "update_dashboard_widget",
@@ -1018,13 +1020,15 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         .expect("tools array");
     let schemas_directory =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
-    for (name, expected_read_only) in [
-        ("list_repositories", true),
-        ("list_branches", true),
-        ("list_pull_requests", true),
-        ("get_pull_request", true),
-        ("create_pull_request", false),
-        ("update_pull_request", false),
+    for (name, expected_read_only, expected_destructive) in [
+        ("list_repositories", true, false),
+        ("list_branches", true, false),
+        ("list_pull_requests", true, false),
+        ("get_pull_request", true, false),
+        ("create_pull_request", false, false),
+        ("update_pull_request", false, false),
+        ("abandon_pull_request", false, true),
+        ("reactivate_pull_request", false, false),
     ] {
         let descriptor = tools
             .iter()
@@ -1034,7 +1038,10 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
             descriptor["annotations"]["readOnlyHint"], expected_read_only,
             "{name}: readOnlyHint"
         );
-        assert_eq!(descriptor["annotations"]["destructiveHint"], false);
+        assert_eq!(
+            descriptor["annotations"]["destructiveHint"], expected_destructive,
+            "{name}: destructiveHint"
+        );
         if name == "create_pull_request" {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], false,
@@ -1045,6 +1052,18 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], true,
                 "an update is idempotent"
+            );
+        }
+        if name == "abandon_pull_request" {
+            assert_eq!(
+                descriptor["annotations"]["destructiveHint"], true,
+                "abandoning is destructive"
+            );
+        }
+        if name == "reactivate_pull_request" {
+            assert_eq!(
+                descriptor["annotations"]["destructiveHint"], false,
+                "reactivating is not destructive"
             );
         }
         for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {

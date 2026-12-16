@@ -58,6 +58,8 @@ Two binaries ship from `rusty_azure_devops`:
 | `get_pull_request` | `ado-cli get-pull-request` | Read one pull request with full description, commits, merge status and reviewers |
 | `create_pull_request` | `ado-cli create-pull-request` | Create a pull request between two existing branches, once, with a reported write outcome |
 | `update_pull_request` | `ado-cli update-pull-request` | Edit the title, description or target of an active pull request, sending only supplied fields |
+| `abandon_pull_request` | `ado-cli abandon-pull-request` | Abandon an active pull request (kept, not deleted); requires confirmation |
+| `reactivate_pull_request` | `ado-cli reactivate-pull-request` | Return an abandoned pull request to active with the same ID |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,

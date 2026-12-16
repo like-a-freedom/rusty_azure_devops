@@ -246,6 +246,7 @@ impl PullRequestOperations {
                 title,
                 description,
                 target_ref_name: target,
+                status: None,
             };
             let written = client
                 .update_pull_request(

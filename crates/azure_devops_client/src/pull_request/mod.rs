@@ -529,11 +529,16 @@ pub struct PullRequestPatch {
     pub title: Option<String>,
     pub description: Option<String>,
     pub target_ref_name: Option<String>,
+    /// Lifecycle status such as `active` or `abandoned`.
+    pub status: Option<String>,
 }
 
 impl PullRequestPatch {
     pub fn is_empty(&self) -> bool {
-        self.title.is_none() && self.description.is_none() && self.target_ref_name.is_none()
+        self.title.is_none()
+            && self.description.is_none()
+            && self.target_ref_name.is_none()
+            && self.status.is_none()
     }
 }
 
@@ -1132,6 +1137,12 @@ impl PullRequestClient for AzurePullRequestClient {
             body.insert(
                 "targetRefName".to_string(),
                 serde_json::Value::String(ref_name(target)?),
+            );
+        }
+        if let Some(status) = &patch.status {
+            body.insert(
+                "status".to_string(),
+                serde_json::Value::String(status.clone()),
             );
         }
         let segments = vec![

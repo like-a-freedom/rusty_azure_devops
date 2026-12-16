@@ -3,6 +3,8 @@
 
 #[path = "pull_request/authoring.rs"]
 mod authoring;
+#[path = "pull_request/lifecycle.rs"]
+mod lifecycle;
 #[path = "pull_request/queries.rs"]
 mod queries;
 #[path = "pull_request/repositories.rs"]

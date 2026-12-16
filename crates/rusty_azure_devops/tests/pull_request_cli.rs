@@ -128,6 +128,8 @@ fn pull_request_commands_are_discoverable_in_help() {
         "get-pull-request",
         "create-pull-request",
         "update-pull-request",
+        "abandon-pull-request",
+        "reactivate-pull-request",
     ] {
         let line = help
             .lines()
@@ -181,6 +183,26 @@ fn pull_request_commands_are_discoverable_in_help() {
         assert!(
             update_help.contains(flag),
             "the help must document {flag}: {update_help}"
+        );
+    }
+
+    let abandon_help = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["abandon-pull-request", "--help"])
+        .env("HOME", isolated_home())
+        .output()
+        .expect("run abandon-pull-request --help");
+    assert_eq!(abandon_help.status.code(), Some(0));
+    let abandon_help = String::from_utf8_lossy(&abandon_help.stdout);
+    for flag in [
+        "--project",
+        "--repository",
+        "--pull-request-id",
+        "--confirm",
+        "--json",
+    ] {
+        assert!(
+            abandon_help.contains(flag),
+            "the help must document {flag}: {abandon_help}"
         );
     }
 
@@ -939,4 +961,36 @@ async fn update_pull_request_patches_only_supplied_fields() {
     let envelope = json(&empty.stderr);
     assert_eq!(envelope["reason"], "invalid_input");
     assert_eq!(envelope["write_outcome"], "not_applied");
+}
+
+#[tokio::test]
+async fn abandon_without_confirmation_exits_three() {
+    let server = MockServer::start().await;
+    let result = run(
+        &server,
+        &[
+            "abandon-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--json",
+        ],
+    );
+    assert_eq!(result.status, Some(3), "stderr: {}", result.stderr);
+    assert!(result.stdout.is_empty(), "stdout: {}", result.stdout);
+    let envelope = json(&result.stderr);
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["reason"], "confirmation_required");
+    assert_eq!(envelope["write_outcome"], "not_applied");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty(),
+        "an unconfirmed abandon must not touch the server"
+    );
 }

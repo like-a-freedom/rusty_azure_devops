@@ -33,7 +33,7 @@ The project or team area in which a Dashboard is addressed. A team scope carries
 _Avoid_: owner (scope does not grant or transfer permissions)
 
 **Tool**:
-One of the 27 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and six Pull Request operations (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
+One of the 29 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and eight Pull Request operations (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
 _Avoid_: command (the CLI name), tool name, handler method
 
 **Relation**:
@@ -73,7 +73,7 @@ The narrow port for Azure Repos pull request REST operations (`PullRequestClient
 _Avoid_: pull request service, dashboard client
 
 **PullRequestOperations**:
-The shared use-case layer for pull request discovery, search, inspection, creation and metadata edits (and later increments). It validates selectors, prefixes, limits, titles, descriptions and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, checks branches and the active branch pair before a create, and checks activity and a verified target before an edit. It emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
+The shared use-case layer for pull request discovery, search, inspection, creation and metadata edits (and later increments). It validates selectors, prefixes, limits, titles, descriptions and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, checks branches and the active branch pair before a create, checks activity and a verified target before an edit, and moves active/abandoned pull requests through status-only lifecycle transitions without deleting them. It emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
 _Avoid_: pull request handler, Git service
 
 **PullRequest Write**:

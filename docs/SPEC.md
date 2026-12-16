@@ -16,7 +16,7 @@
 
 ## 2. Goals and scope
 
-Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools, two search/inspection tools, one create tool and one update tool, FR-12 through FR-15). Later increments add lifecycle, discussion, review, reviewers, Work Item links, and completion.
+Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools, two search/inspection tools, one create tool, one update tool and two lifecycle tools, FR-12 through FR-16). Later increments add discussion, review, reviewers, Work Item links, and completion.
 
 - Provide a convenient MCP interface and CLI for Azure DevOps Work Item, dashboard, and pull request operations.
 - Support external automations and agents through MCP stdio, and direct human/agent workflows through `ado-cli`.
@@ -140,6 +140,13 @@ FR-15: Pull request metadata edit
 - The command reads the pull request first and refuses to edit anything that is not `active` (`invalid_transition`). A PATCH body contains only the supplied fields and never `status`; after the write the status must remain `active`. Conflicts map to `revision_conflict` and a lost response to `write_outcome_unknown`; the write is dispatched once.
 - Acceptance: loopback fixtures cover a sparse description-clearing patch, a title-only patch, retarget verification (current target, source and missing branch), a non-active pull request, a lost response and invalid text, with no PATCH reaching the backend on a refused request.
 
+FR-16: Pull request lifecycle
+- Increment 5 of the pull request extension (plan task T05): `abandon_pull_request` / `ado-cli abandon-pull-request` and `reactivate_pull_request` / `ado-cli reactivate-pull-request`, each returning `Write<PullRequest>`.
+- Both move a pull request between `active` and `abandoned` with one status PATCH (`{"status":"abandoned"}` or `{"status":"active"}`). The pull request is never deleted; its ID, title, refs and history are preserved. A completed pull request is terminal: it can be neither abandoned nor reactivated.
+- Abandon requires explicit `confirm=true` (CLI `--confirm`). Without it the call is refused with `confirmation_required`, `write_outcome: not_applied`, and exits 3 in the CLI; nothing is read or written.
+- A transition from the wrong state is refused with `invalid_transition` before the PATCH. A lost response is `write_outcome_unknown`; the write is dispatched once.
+- Acceptance: loopback fixtures cover the unconfirmed refusal, ID preservation, the status-only PATCH body, completed-terminal refusal, repeated-transition refusal, no DELETE request and a lost response dispatched once.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -200,7 +207,7 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 
 ## 7. MCP transport and tool contracts
 
-The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 27 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
+The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 29 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
 
 Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
 
@@ -223,7 +230,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional
@@ -282,7 +289,7 @@ output: `{ "ids": [1,2,3], "total": 3 }` (with details=true, the detailed record
 
 ## 10. Verification status
 
-Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, pull request repository/branch discovery, pull request search, creation and editing, scoped cursors, bounded reads and write outcomes, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
+Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, pull request repository/branch discovery, pull request search, creation, editing and lifecycle, scoped cursors, bounded reads and write outcomes, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
 
 A Server 2020 session exercised dashboard and widget CRUD. The dashboard client also contains API-profile fixtures for 7.0 and 7.1, but fixtures and wire tests are not live-server acceptance. Server 2022/API 7.0 acceptance, Codex CLI host compatibility, and portal rendering are deferred. Query Tile settings therefore remain opaque; the implementation does not claim that a successful REST write renders as expected in the portal.
 

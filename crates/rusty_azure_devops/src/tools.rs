@@ -9,8 +9,9 @@ use std::borrow::Cow;
 use std::future::Future;
 
 use crate::domain::pull_request::{
-    CreatePullRequestParams, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PullRequestToolResult, UpdatePullRequestParams, Write,
+    AbandonPullRequestParams, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
+    ListPullRequestsParams, ListRepositoriesParams, PrError, PullRequestToolResult,
+    ReactivatePullRequestParams, UpdatePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -50,6 +51,8 @@ pub enum Tool {
     GetPullRequest,
     CreatePullRequest,
     UpdatePullRequest,
+    AbandonPullRequest,
+    ReactivatePullRequest,
 }
 
 impl Tool {
@@ -82,6 +85,8 @@ impl Tool {
         Tool::GetPullRequest,
         Tool::CreatePullRequest,
         Tool::UpdatePullRequest,
+        Tool::AbandonPullRequest,
+        Tool::ReactivatePullRequest,
     ];
 
     /// Tool names as a comma-separated string.
@@ -123,6 +128,8 @@ impl Tool {
             Tool::GetPullRequest => "get_pull_request",
             Tool::CreatePullRequest => "create_pull_request",
             Tool::UpdatePullRequest => "update_pull_request",
+            Tool::AbandonPullRequest => "abandon_pull_request",
+            Tool::ReactivatePullRequest => "reactivate_pull_request",
         }
     }
 }
@@ -819,6 +826,42 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.update_pull_request(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "abandon_pull_request",
+        description = "Abandon an active pull request. It is kept, never deleted, and can be reactivated. Requires confirm=true; without it the call is refused with confirmation_required and nothing is written.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn abandon_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<AbandonPullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.abandon_pull_request(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "reactivate_pull_request",
+        description = "Reactivate an abandoned pull request. It returns to active status with the same ID and history. Completed pull requests are terminal and cannot be reactivated.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn reactivate_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<ReactivatePullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.reactivate_pull_request(params)
             })
             .await,
         ))

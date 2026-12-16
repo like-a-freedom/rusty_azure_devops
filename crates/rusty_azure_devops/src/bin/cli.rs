@@ -8,8 +8,9 @@ mod dashboard;
 mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
-    CreatePullRequestParams, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
-    ListRepositoriesParams, PullRequestStatusFilter, UpdatePullRequestParams,
+    AbandonPullRequestParams, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
+    ListPullRequestsParams, ListRepositoriesParams, PullRequestStatusFilter,
+    ReactivatePullRequestParams, UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -746,6 +747,40 @@ enum Command {
         target: Option<String>,
     },
 
+    /// Pull requests: abandon an active pull request (kept, not deleted).
+    AbandonPullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Confirm abandoning the pull request. Without it the request is refused.
+        #[arg(long)]
+        confirm: bool,
+    },
+
+    /// Pull requests: reactivate an abandoned pull request.
+    ReactivatePullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1140,6 +1175,8 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::GetPullRequest { .. }
             | Command::CreatePullRequest { .. }
             | Command::UpdatePullRequest { .. }
+            | Command::AbandonPullRequest { .. }
+            | Command::ReactivatePullRequest { .. }
     )
 }
 
@@ -1791,6 +1828,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         title,
                         description,
                         target,
+                    })
+                    .await,
+                cli.json,
+                pull_request::updated,
+            );
+        }
+        Command::AbandonPullRequest {
+            project,
+            repository,
+            pull_request_id,
+            confirm,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .abandon_pull_request(AbandonPullRequestParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        confirm: confirm.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::updated,
+            );
+        }
+        Command::ReactivatePullRequest {
+            project,
+            repository,
+            pull_request_id,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .reactivate_pull_request(ReactivatePullRequestParams {
+                        project,
+                        repository,
+                        pull_request_id,
                     })
                     .await,
                 cli.json,

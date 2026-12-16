@@ -3,13 +3,14 @@
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
-request search, inspection, creation and metadata edits; later increments
-extend it with lifecycle, discussion, review, reviewers, Work Item links and
+request search, inspection, creation, metadata edits and lifecycle; later
+increments extend it with discussion, review, reviewers, Work Item links and
 completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
-`create_pull_request` and `update_pull_request` tools expose.
+`create_pull_request`, `update_pull_request`, `abandon_pull_request` and
+`reactivate_pull_request` tools expose.
 
 ## Before anything else
 
@@ -102,6 +103,25 @@ ado-cli update-pull-request --project 'Delivery' --repository 'Web App' \
   `write_outcome: unknown`; read the pull request and compare its fields before
   editing again. A conflict is `revision_conflict`; read and retry consciously.
 
+## Abandoning and reactivating
+
+```bash
+ado-cli abandon-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --confirm --json
+ado-cli reactivate-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+```
+
+- Abandoning is the recovery for an unwanted creation: the pull request is
+  kept, never deleted, and can be reactivated with the same ID.
+- `abandon-pull-request` requires `--confirm`. Without it the command refuses
+  with `confirmation_required`, exits 3 and does not read or write anything.
+- Both operations send one status PATCH. A completed pull request is terminal:
+  it cannot be abandoned or reactivated. A wrong-state transition is
+  `invalid_transition` before the PATCH.
+- A lost response is `write_outcome_unknown`; read the pull request and check
+  its status before acting again.
+
 ## Selecting branches
 
 `list-branches` returns branches under `refs/heads/` only:
@@ -180,6 +200,7 @@ are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
 | `write_result_unavailable` | The write was applied but not described; read the object by ID to confirm its state |
 | `invalid_transition` | Only an active pull request can be edited; read its status first |
 | `revision_conflict` | The pull request changed since it was read; read it again and reapply the intended edit |
+| `confirmation_required` | Re-run with the confirmation flag or `confirm=true` after checking the target |
 
 ## Recovery
 
