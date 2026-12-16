@@ -4,8 +4,8 @@ Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
-comment moderation and revision history; later increments extend it with
-revision diffs, review, reviewers, Work Item links and completion.
+comment moderation, revision history and inline anchors; later increments
+extend it with revision diffs, reviewers, Work Item links and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -150,10 +150,18 @@ ado-cli create-pull-request-thread --project 'Delivery' --repository 'Web App' \
   `by-design`, `pending`). Omit it to return every status. `--limit` and
   `--cursor` page the filtered list; the cursor is bound to the pull request,
   status and include-deleted choice.
-- `create-pull-request-thread` posts one general text root comment of 1..10000
-  literal Markdown characters. It has no code anchor. Discussion writes are
-  allowed only while the pull request is active; otherwise the command refuses
-  with `invalid_transition`.
+- `create-pull-request-thread` posts one text root comment of 1..10000
+  literal Markdown characters. Omit `--anchor-*` (`anchor` in MCP) for a
+  general thread, or supply all nine anchor fields (`iteration`, `compare_to`,
+  `change_tracking_id`, `path`, `side`, `start_line`, `start_offset`,
+  `end_line`, `end_offset`) for an inline comment.
+- Inline anchors use one-based ordered positions, `left` for old or `right`
+  for new, and verify the latest iteration, tracking ID, side availability and
+  matching file path before posting. Stale iterations fail with
+  `stale_anchor` rather than silently falling back to a general thread;
+  re-read threads after a push to observe moved positions. Discussion writes
+  are allowed only while the pull request is active; otherwise the command
+  refuses with `invalid_transition`.
 - The POST is sent once. A lost response is `write_outcome_unknown`; read the
   threads and look for your root comment before posting again.
 
@@ -293,6 +301,7 @@ are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
 | `write_outcome_unknown` | The write may have been applied; read the target scope and reconcile before writing again |
 | `write_result_unavailable` | The write was applied but not described; read the object by ID to confirm its state |
 | `invalid_transition` | Only an active pull request can be edited; read its status first |
+| `stale_anchor` | Read the latest iteration and its changes, then anchor to a current file, side and line |
 | `revision_conflict` | The pull request changed since it was read; read it again and reapply the intended edit |
 | `confirmation_required` | Re-run with the confirmation flag or `confirm=true` after checking the target |
 

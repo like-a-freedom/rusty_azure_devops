@@ -30,7 +30,7 @@ Load only the reference you need with `ado-cli skills get core --ref references/
 |---|---|
 | `commands.md` | Command map, JSON results, exit codes, or authentication |
 | `dashboards.md` | Dashboard scope, widget settings, writes, or recovery |
-| `pull-requests.md` | Repository and branch discovery, pull request search, inspection, creation, editing, lifecycle, review threads, comment moderation, revision history, write recovery, profiles, paging, or cursor recovery |
+| `pull-requests.md` | Repository and branch discovery, pull request search, inspection, creation, editing, lifecycle, review threads, inline anchors, comment moderation, revision history, write recovery, profiles, paging, or cursor recovery |
 | `fields.md` | Field names or description round-trips |
 | `wiql.md` | WIQL syntax and examples |
 

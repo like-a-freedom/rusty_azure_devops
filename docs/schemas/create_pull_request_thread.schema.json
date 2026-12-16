@@ -1,7 +1,101 @@
 {
+  "$defs": {
+    "AnchorSide": {
+      "description": "Which side of the diff an inline thread anchors to.",
+      "oneOf": [
+        {
+          "const": "left",
+          "description": "Left (old/base) version of the file.",
+          "type": "string"
+        },
+        {
+          "const": "right",
+          "description": "Right (new/head) version of the file.",
+          "type": "string"
+        }
+      ]
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "anchor": {
+      "additionalProperties": false,
+      "description": "Optional code anchor for an inline comment; omit for a general thread.",
+      "properties": {
+        "change_tracking_id": {
+          "description": "Positive change tracking ID from `list_pull_request_changes`.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "compare_to": {
+          "description": "Earlier iteration compared against, or 0 for the common base.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end_line": {
+          "description": "One-based end line, at least `start_line`.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "end_offset": {
+          "description": "One-based end character offset; when on `start_line`, at least `start_offset`.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "iteration": {
+          "description": "Iteration reviewed, at least 1.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "File path matching the anchored side (`old_path` for `left`, `new_path` for `right`).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "side": {
+          "$ref": "#/$defs/AnchorSide",
+          "description": "Diff side: `left` or `right`."
+        },
+        "start_line": {
+          "description": "One-based start line.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start_offset": {
+          "description": "One-based start character offset.",
+          "format": "uint32",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "iteration",
+        "compare_to",
+        "change_tracking_id",
+        "path",
+        "side",
+        "start_line",
+        "start_offset",
+        "end_line",
+        "end_offset"
+      ],
+      "type": "object"
+    },
     "content": {
       "description": "Root comment as literal Markdown, 1 to 10000 characters.",
       "maxLength": 10000,

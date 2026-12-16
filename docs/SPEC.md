@@ -174,6 +174,12 @@ FR-20: Pull request revision history
 - `PullRequestOperations::find_change` resolves one change by tracking ID within a resolved `PrScope`, following the change pages and returning `not_found` when the ID is absent. This backs anchored review in the next increment.
 - Acceptance: loopback fixtures cover commit and iteration mapping, upstream change paging with a last-page tracking-ID match, non-advancing cursor refusal, an invalid comparison, local paging with a bound cursor, malformed IDs and `find_change` hit/miss.
 
+FR-21: Revision-anchored inline review threads
+- Increment 10 of the pull request extension (plan task T10): `create_pull_request_thread` / `ado-cli create-pull-request-thread` accepts an optional 9-field `anchor` (`iteration`, `compare_to`, `change_tracking_id`, `path`, `side`, `start_line`, `start_offset`, `end_line`, `end_offset`; flattened as `--anchor-*` flags in CLI, requiring all or none).
+- Anchors require one-based ordered positions (`end_line > start_line` or same line with `end_offset >= start_offset`), an active pull request with iteration support (`supportsIterations != false`), matching latest iteration (`stale_anchor` otherwise), and matching change tracking ID, side availability (`left` unavailable on add, `right` unavailable on delete), and file path (`old_path` on `left`, `new_path` on `right`). Stale or invalid anchors never fall back to a general thread and never send a POST.
+- Wire context maps positions to `threadContext.filePath` and `leftFileStart`/`leftFileEnd` or `rightFileStart`/`rightFileEnd`, tracking ID to `pullRequestThreadContext.changeTrackingId`, and comparison to `iterationContext.firstComparingIteration`/`secondComparingIteration` (`iteration`/`iteration` when `compare_to == 0`). Thread reads preserve `thread_context` and `pull_request_thread_context` across moved pushes.
+- Acceptance: loopback fixtures cover left/right renamed-file anchors, common-base and explicit-comparison `iterationContext`, stale latest iteration refusal (`stale_anchor`, 0 POSTs), missing/zero offsets, add/delete unavailable sides, path mismatches, moved thread readback, unsupported iteration profiles, CLI all-or-none `--anchor-*` flags, and closed input schema enforcement.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries

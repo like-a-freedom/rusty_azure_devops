@@ -286,12 +286,17 @@ Read and start review threads on a pull request.
   is bound to the pull request, status and include-deleted choice.
 - `get-pull-request-thread` returns one thread with system events, timestamps
   and any code anchor. Unknown upstream statuses are preserved.
-- `create-pull-request-thread` starts a general thread with one text root
-  comment (`--content`, 1..10000 characters, literal Markdown). The thread has
-  no code anchor. Discussion writes require an active pull request; otherwise
-  the command refuses with `invalid_transition`. The POST is sent once; a lost
-  response is `write_outcome_unknown`, so read the threads before posting
-  again.
+- `create-pull-request-thread` starts a general or inline thread with one
+  text root comment (`--content`, 1..10000 characters, literal Markdown).
+  Omit `--anchor-*` for a general thread, or supply all nine flags
+  (`--anchor-iteration`, `--anchor-compare-to`, `--anchor-change-tracking-id`,
+  `--anchor-path`, `--anchor-side` `left`|`right`, `--anchor-start-line`,
+  `--anchor-start-offset`, `--anchor-end-line`, `--anchor-end-offset`) for an
+  inline comment on the latest iteration. Stale iterations are refused with
+  `stale_anchor`; missing sides or mismatched paths are refused with
+  `invalid_input`; inactive pull requests refuse with `invalid_transition`.
+  The POST is sent once; a lost response is `write_outcome_unknown`, so read
+  the threads before posting again.
 
 ### `ado-cli reply-pull-request-comment`, `update-pull-request-comment` and `delete-pull-request-comment`
 

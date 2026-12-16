@@ -8,13 +8,14 @@ mod dashboard;
 mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
-    DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
-    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
-    ListPullRequestIterationsParams, ListPullRequestThreadsParams, ListPullRequestsParams,
-    ListRepositoriesParams, PullRequestStatusFilter, ReactivatePullRequestParams,
-    ReplyPullRequestCommentParams, ThreadStatus, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams,
+    AbandonPullRequestParams, Anchor, AnchorSide, CreatePullRequestParams,
+    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestParams,
+    GetPullRequestThreadParams, ListBranchesParams, ListPullRequestChangesParams,
+    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestThreadsParams,
+    ListPullRequestsParams, ListRepositoriesParams, PrError, PrWriteOutcome,
+    PullRequestStatusFilter, ReactivatePullRequestParams, ReplyPullRequestCommentParams,
+    ThreadStatus, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -835,7 +836,7 @@ enum Command {
         thread_id: u32,
     },
 
-    /// Pull requests: start a general review thread with one text comment.
+    /// Pull requests: start a general or inline review thread with one text comment.
     CreatePullRequestThread {
         /// Project name or GUID.
         #[arg(long)]
@@ -852,6 +853,42 @@ enum Command {
         /// Root comment as literal Markdown.
         #[arg(long)]
         content: String,
+
+        /// Inline anchor: positive iteration ID reviewed (all nine --anchor-* flags required together).
+        #[arg(long)]
+        anchor_iteration: Option<u32>,
+
+        /// Inline anchor: earlier iteration compared against, or 0 for common base.
+        #[arg(long)]
+        anchor_compare_to: Option<u32>,
+
+        /// Inline anchor: positive change tracking ID from list-pull-request-changes.
+        #[arg(long)]
+        anchor_change_tracking_id: Option<u32>,
+
+        /// Inline anchor: file path matching the chosen side.
+        #[arg(long)]
+        anchor_path: Option<String>,
+
+        /// Inline anchor: diff side (`left` or `right`).
+        #[arg(long, value_enum)]
+        anchor_side: Option<CliAnchorSide>,
+
+        /// Inline anchor: one-based start line.
+        #[arg(long)]
+        anchor_start_line: Option<u32>,
+
+        /// Inline anchor: one-based start offset.
+        #[arg(long)]
+        anchor_start_offset: Option<u32>,
+
+        /// Inline anchor: one-based end line.
+        #[arg(long)]
+        anchor_end_line: Option<u32>,
+
+        /// Inline anchor: one-based end offset.
+        #[arg(long)]
+        anchor_end_offset: Option<u32>,
     },
 
     /// Pull requests: reply to a review comment.
@@ -1442,6 +1479,85 @@ impl From<CliThreadStatus> for ThreadStatus {
             CliThreadStatus::Pending => Self::Pending,
         }
     }
+}
+
+/// Inline anchor side flags.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CliAnchorSide {
+    Left,
+    Right,
+}
+
+impl From<CliAnchorSide> for AnchorSide {
+    fn from(side: CliAnchorSide) -> Self {
+        match side {
+            CliAnchorSide::Left => Self::Left,
+            CliAnchorSide::Right => Self::Right,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_anchor_from_flags(
+    iteration: Option<u32>,
+    compare_to: Option<u32>,
+    change_tracking_id: Option<u32>,
+    path: Option<String>,
+    side: Option<CliAnchorSide>,
+    start_line: Option<u32>,
+    start_offset: Option<u32>,
+    end_line: Option<u32>,
+    end_offset: Option<u32>,
+) -> Result<Option<Anchor>, PrError> {
+    let any_set = iteration.is_some()
+        || compare_to.is_some()
+        || change_tracking_id.is_some()
+        || path.is_some()
+        || side.is_some()
+        || start_line.is_some()
+        || start_offset.is_some()
+        || end_line.is_some()
+        || end_offset.is_some();
+    if !any_set {
+        return Ok(None);
+    }
+    let missing = [
+        iteration.is_none().then_some("--anchor-iteration"),
+        compare_to.is_none().then_some("--anchor-compare-to"),
+        change_tracking_id
+            .is_none()
+            .then_some("--anchor-change-tracking-id"),
+        path.is_none().then_some("--anchor-path"),
+        side.is_none().then_some("--anchor-side"),
+        start_line.is_none().then_some("--anchor-start-line"),
+        start_offset.is_none().then_some("--anchor-start-offset"),
+        end_line.is_none().then_some("--anchor-end-line"),
+        end_offset.is_none().then_some("--anchor-end-offset"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(PrError::invalid_input(
+            "anchor",
+            format!(
+                "all nine --anchor-* flags are required together; missing {}",
+                missing.join(", ")
+            ),
+        )
+        .with_write_outcome(PrWriteOutcome::NotApplied));
+    }
+    Ok(Some(Anchor {
+        iteration: iteration.unwrap_or_default(),
+        compare_to: compare_to.unwrap_or_default(),
+        change_tracking_id: change_tracking_id.unwrap_or_default(),
+        path: path.unwrap_or_default(),
+        side: side.map(AnchorSide::from).unwrap_or(AnchorSide::Right),
+        start_line: start_line.unwrap_or_default(),
+        start_offset: start_offset.unwrap_or_default(),
+        end_line: end_line.unwrap_or_default(),
+        end_offset: end_offset.unwrap_or_default(),
+    }))
 }
 
 fn is_pull_request_command(command: &Command) -> bool {
@@ -2207,19 +2323,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             repository,
             pull_request_id,
             content,
+            anchor_iteration,
+            anchor_compare_to,
+            anchor_change_tracking_id,
+            anchor_path,
+            anchor_side,
+            anchor_start_line,
+            anchor_start_offset,
+            anchor_end_line,
+            anchor_end_offset,
         } => {
-            pull_request::report_write(
-                pull_requests
-                    .create_pull_request_thread(CreatePullRequestThreadParams {
-                        project,
-                        repository,
-                        pull_request_id,
-                        content,
-                    })
-                    .await,
-                cli.json,
-                pull_request::thread_created,
-            );
+            let result = match build_anchor_from_flags(
+                anchor_iteration,
+                anchor_compare_to,
+                anchor_change_tracking_id,
+                anchor_path,
+                anchor_side,
+                anchor_start_line,
+                anchor_start_offset,
+                anchor_end_line,
+                anchor_end_offset,
+            ) {
+                Ok(anchor) => {
+                    pull_requests
+                        .create_pull_request_thread(CreatePullRequestThreadParams {
+                            project,
+                            repository,
+                            pull_request_id,
+                            content,
+                            anchor,
+                        })
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            pull_request::report_write(result, cli.json, pull_request::thread_created);
         }
         Command::ReplyPullRequestComment {
             project,

@@ -310,6 +310,16 @@
             "null"
           ]
         },
+        "pull_request_thread_context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadTrackingContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "status": {
           "description": "Upstream status; unknown values are preserved.",
           "type": [
@@ -402,6 +412,33 @@
         "line",
         "offset"
       ],
+      "type": "object"
+    },
+    "ThreadTrackingContext": {
+      "description": "Iteration and change-tracking metadata attached to an inline thread.",
+      "properties": {
+        "change_tracking_id": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "first_comparing_iteration": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "second_comparing_iteration": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     }
   },

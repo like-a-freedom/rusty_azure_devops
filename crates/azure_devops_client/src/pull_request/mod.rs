@@ -540,6 +540,35 @@ pub struct PullRequestComment {
     pub deleted_date: Option<String>,
 }
 
+/// Iteration and change-tracking metadata attached to an inline thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestThreadTrackingContext {
+    pub change_tracking_id: Option<i64>,
+    pub first_comparing_iteration: Option<i64>,
+    pub second_comparing_iteration: Option<i64>,
+}
+
+/// Which side of the diff an inline anchor targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewThreadAnchorSide {
+    Left,
+    Right,
+}
+
+/// Code anchor attached when creating an inline review thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewThreadAnchor {
+    pub iteration: u32,
+    pub compare_to: u32,
+    pub change_tracking_id: u32,
+    pub file_path: String,
+    pub side: NewThreadAnchorSide,
+    pub start_line: u32,
+    pub start_offset: u32,
+    pub end_line: u32,
+    pub end_offset: u32,
+}
+
 /// A review thread with its comments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequestThread {
@@ -547,6 +576,7 @@ pub struct PullRequestThread {
     pub status: Option<String>,
     pub comments: Vec<PullRequestComment>,
     pub thread_context: Option<PullRequestThreadContext>,
+    pub pull_request_thread_context: Option<PullRequestThreadTrackingContext>,
     pub published_date: Option<String>,
     pub last_updated_date: Option<String>,
     pub is_deleted: Option<bool>,
@@ -620,6 +650,19 @@ impl TryFrom<models::ThreadRecord> for PullRequestThread {
             status: record.status,
             comments,
             thread_context: record.thread_context.map(Into::into),
+            pull_request_thread_context: record.pull_request_thread_context.map(|tracking| {
+                PullRequestThreadTrackingContext {
+                    change_tracking_id: tracking.change_tracking_id,
+                    first_comparing_iteration: tracking
+                        .iteration_context
+                        .as_ref()
+                        .and_then(|iter| iter.first_comparing_iteration),
+                    second_comparing_iteration: tracking
+                        .iteration_context
+                        .as_ref()
+                        .and_then(|iter| iter.second_comparing_iteration),
+                }
+            }),
             published_date: record.published_date,
             last_updated_date: record.last_updated_date,
             is_deleted: record.is_deleted,
@@ -859,14 +902,15 @@ pub trait PullRequestClient: Send + Sync {
         deadline: PrRequestDeadline,
     ) -> Result<PullRequestThread, PrClientError>;
 
-    /// Start a general review thread with one text comment. The request is
-    /// dispatched at most once.
+    /// Start a review thread with one root text comment and an optional
+    /// inline code anchor. The request is dispatched at most once.
     async fn create_pull_request_thread(
         &self,
         project_id: &str,
         repository_id: &str,
         pull_request_id: i64,
         content: &str,
+        anchor: Option<&NewThreadAnchor>,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequestThread>, PrClientError>;
 
@@ -1576,6 +1620,7 @@ impl PullRequestClient for AzurePullRequestClient {
         repository_id: &str,
         pull_request_id: i64,
         content: &str,
+        anchor: Option<&NewThreadAnchor>,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequestThread>, PrClientError> {
         if content.trim().is_empty() {
@@ -1592,9 +1637,10 @@ impl PullRequestClient for AzurePullRequestClient {
             .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
         }
         let segments = threads_segments(project_id, repository_id, pull_request_id)?;
-        // A general thread has no threadContext; the root comment has
+        // A general thread has no threadContext; an inline thread carries
+        // threadContext and pullRequestThreadContext. The root comment has
         // parentCommentId 0 and is a text comment.
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "comments": [{
                 "parentCommentId": 0,
                 "content": content,
@@ -1602,6 +1648,11 @@ impl PullRequestClient for AzurePullRequestClient {
             }],
             "status": "active"
         });
+        if let Some(anchor) = anchor {
+            let (thread_context, pull_request_thread_context) = anchor_wire_payload(anchor)?;
+            body["threadContext"] = thread_context;
+            body["pullRequestThreadContext"] = pull_request_thread_context;
+        }
         let dispatch = self
             .dispatch(
                 "create_pull_request_thread",
@@ -1954,6 +2005,62 @@ fn threads_segments(
     let mut segments = pull_request_segments(project_id, repository_id, pull_request_id)?;
     segments.push("threads".to_string());
     Ok(segments)
+}
+
+fn anchor_wire_payload(
+    anchor: &NewThreadAnchor,
+) -> Result<(serde_json::Value, serde_json::Value), PrClientError> {
+    let reject = |message: &'static str| {
+        PrClientError::invalid_argument(message)
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied))
+    };
+    if anchor.iteration == 0
+        || anchor.compare_to >= anchor.iteration
+        || anchor.change_tracking_id == 0
+        || anchor.file_path.trim().is_empty()
+        || anchor.file_path.chars().any(char::is_control)
+        || anchor.start_line == 0
+        || anchor.start_offset == 0
+        || anchor.end_line == 0
+        || anchor.end_offset == 0
+        || anchor.end_line < anchor.start_line
+        || (anchor.end_line == anchor.start_line && anchor.end_offset < anchor.start_offset)
+    {
+        return Err(reject("inline thread anchor is invalid"));
+    }
+    let start = serde_json::json!({
+        "line": anchor.start_line,
+        "offset": anchor.start_offset,
+    });
+    let end = serde_json::json!({
+        "line": anchor.end_line,
+        "offset": anchor.end_offset,
+    });
+    let thread_context = match anchor.side {
+        NewThreadAnchorSide::Left => serde_json::json!({
+            "filePath": anchor.file_path,
+            "leftFileStart": start,
+            "leftFileEnd": end,
+        }),
+        NewThreadAnchorSide::Right => serde_json::json!({
+            "filePath": anchor.file_path,
+            "rightFileStart": start,
+            "rightFileEnd": end,
+        }),
+    };
+    let first_comparing_iteration = if anchor.compare_to == 0 {
+        anchor.iteration
+    } else {
+        anchor.compare_to
+    };
+    let pull_request_thread_context = serde_json::json!({
+        "changeTrackingId": anchor.change_tracking_id,
+        "iterationContext": {
+            "firstComparingIteration": first_comparing_iteration,
+            "secondComparingIteration": anchor.iteration,
+        }
+    });
+    Ok((thread_context, pull_request_thread_context))
 }
 
 fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {

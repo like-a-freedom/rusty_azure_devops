@@ -1608,6 +1608,52 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
             "content": ""
         })
     ));
+    let valid_anchor = json!({
+        "iteration": 2,
+        "compare_to": 0,
+        "change_tracking_id": 8,
+        "path": "/new.rs",
+        "side": "right",
+        "start_line": 5,
+        "start_offset": 1,
+        "end_line": 5,
+        "end_offset": 10
+    });
+    assert!(jsonschema::is_valid(
+        &create_thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "content": "Inline comment",
+            "anchor": valid_anchor
+        })
+    ));
+    let mut missing_offset = valid_anchor.clone();
+    missing_offset
+        .as_object_mut()
+        .unwrap()
+        .remove("start_offset");
+    assert!(!jsonschema::is_valid(
+        &create_thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "content": "Inline comment",
+            "anchor": missing_offset
+        })
+    ));
+    assert!(!jsonschema::is_valid(
+        &create_thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "content": "Inline comment",
+            "anchor": null
+        })
+    ));
 
     let reply = root_schema::<ReplyPullRequestCommentParams>();
     let props = properties(&reply);
@@ -1841,6 +1887,17 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "pull_request_id": 42
             }),
             vec!["/status", "/include_deleted", "/limit", "/cursor"],
+        ),
+        (
+            "create_pull_request_thread",
+            root_schema::<CreatePullRequestThreadParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "content": "General comment"
+            }),
+            vec!["/anchor"],
         ),
         (
             "delete_pull_request_comment",

@@ -216,6 +216,24 @@ pub struct CommentRecord {
     pub deleted_date: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct IterationContextRecord {
+    #[serde(default)]
+    pub first_comparing_iteration: Option<i64>,
+    #[serde(default)]
+    pub second_comparing_iteration: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestThreadContextRecord {
+    #[serde(default)]
+    pub change_tracking_id: Option<i64>,
+    #[serde(default)]
+    pub iteration_context: Option<IterationContextRecord>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadRecord {
@@ -228,7 +246,7 @@ pub struct ThreadRecord {
     #[serde(default)]
     pub thread_context: Option<ThreadContextRecord>,
     #[serde(default)]
-    pub pull_request_thread_context: Option<serde_json::Value>,
+    pub pull_request_thread_context: Option<PullRequestThreadContextRecord>,
     #[serde(default)]
     pub last_updated_date: Option<String>,
     #[serde(default)]

@@ -7,16 +7,18 @@
 use azure_devops_client::pull_request as port;
 use azure_devops_client::pull_request::{PrClientErrorKind, PrMutation};
 
+use super::changes::find_change_with_deadline;
 use super::comments::{load_thread, require_active_pull_request};
 use super::queries::detail;
-use super::{PullRequestOperations, paginate, resolve_project, resolve_repository};
+use super::{PrScope, PullRequestOperations, paginate, resolve_project, resolve_repository};
 
 use crate::domain::pull_request::{
-    CreatePullRequestThreadParams, CursorBinding, GetPullRequestThreadParams,
-    ListPullRequestThreadsParams, Page, PrError, PrReason, PrWriteOutcome, PullRequestIdentity,
-    ReviewComment, Thread, ThreadContext, ThreadPosition, ThreadStatus,
-    UpdatePullRequestThreadParams, Write, decode_cursor, page_limit, validated_comment_content,
-    validated_pull_request_id, validated_selector, validated_thread_id,
+    Anchor, AnchorSide, Change, CreatePullRequestThreadParams, CursorBinding,
+    GetPullRequestThreadParams, ListPullRequestThreadsParams, Page, PrError, PrReason,
+    PrWriteOutcome, PullRequestIdentity, ReviewComment, Thread, ThreadContext, ThreadPosition,
+    ThreadStatus, ThreadTrackingContext, UpdatePullRequestThreadParams, Write, decode_cursor,
+    page_limit, validated_anchor, validated_comment_content, validated_pull_request_id,
+    validated_selector, validated_thread_id,
 };
 
 impl PullRequestOperations {
@@ -144,6 +146,9 @@ impl PullRequestOperations {
             let pull_request_id =
                 validated_pull_request_id(params.pull_request_id).map_err(not_applied)?;
             let content = validated_comment_content(&params.content).map_err(not_applied)?;
+            if let Some(anchor) = &params.anchor {
+                validated_anchor(anchor).map_err(not_applied)?;
+            }
 
             let client = self.client().map_err(not_applied)?;
             let project = resolve_project(client, &project_selector, deadline.clone())
@@ -156,7 +161,7 @@ impl PullRequestOperations {
             let project_id = resolved.project.id.clone();
             let repository_id = resolved.repository.id.clone();
 
-            let pull_request = client
+            let raw_pull_request = client
                 .get_pull_request(
                     &project_id,
                     &repository_id,
@@ -166,8 +171,9 @@ impl PullRequestOperations {
                 .await
                 .map_err(PrError::from)
                 .map_err(not_applied)?;
+            let supports_iterations = raw_pull_request.supports_iterations;
             let pull_request =
-                detail(pull_request, &project_id, &repository_id).map_err(not_applied)?;
+                detail(raw_pull_request, &project_id, &repository_id).map_err(not_applied)?;
             if pull_request.status.as_deref() != Some("active") {
                 return Err(not_applied(PrError::new(
                     PrReason::InvalidTransition,
@@ -175,12 +181,32 @@ impl PullRequestOperations {
                 )));
             }
 
+            let port_anchor = match &params.anchor {
+                Some(anchor) => Some(
+                    resolve_inline_anchor(
+                        client,
+                        &PrScope {
+                            project_id: project_id.clone(),
+                            repository_id: repository_id.clone(),
+                            pull_request_id,
+                        },
+                        supports_iterations,
+                        anchor,
+                        deadline.clone(),
+                    )
+                    .await
+                    .map_err(not_applied)?,
+                ),
+                None => None,
+            };
+
             let written = client
                 .create_pull_request_thread(
                     &project_id,
                     &repository_id,
                     pull_request_id,
                     &content,
+                    port_anchor.as_ref(),
                     deadline,
                 )
                 .await;
@@ -342,10 +368,166 @@ pub(super) fn thread_from_port(thread: port::PullRequestThread) -> Result<Thread
             .map(comment_from_port)
             .collect::<Result<Vec<_>, _>>()?,
         thread_context: thread.thread_context.map(context_from_port),
+        pull_request_thread_context: thread.pull_request_thread_context.map(|tracking| {
+            ThreadTrackingContext {
+                change_tracking_id: tracking.change_tracking_id,
+                first_comparing_iteration: tracking.first_comparing_iteration,
+                second_comparing_iteration: tracking.second_comparing_iteration,
+            }
+        }),
         published_date: thread.published_date,
         last_updated_date: thread.last_updated_date,
         is_deleted: thread.is_deleted,
     })
+}
+
+async fn resolve_inline_anchor(
+    client: &std::sync::Arc<dyn port::PullRequestClient>,
+    scope: &PrScope,
+    supports_iterations: Option<bool>,
+    anchor: &Anchor,
+    deadline: port::PrRequestDeadline,
+) -> Result<port::NewThreadAnchor, PrError> {
+    if supports_iterations == Some(false) {
+        return Err(PrError::new(
+            PrReason::UnsupportedOperation,
+            "this pull request does not support inline iteration anchors",
+        ));
+    }
+    let iterations = match client
+        .list_pull_request_iterations(
+            &scope.project_id,
+            &scope.repository_id,
+            scope.pull_request_id,
+            deadline.clone(),
+        )
+        .await
+    {
+        Ok(iterations) => iterations,
+        Err(error) if error.kind() == PrClientErrorKind::NotFound => {
+            return Err(PrError::new(
+                PrReason::UnsupportedOperation,
+                "iterations are unavailable for this pull request",
+            ));
+        }
+        Err(error) => return Err(PrError::from(error)),
+    };
+    let mut iteration_ids = Vec::with_capacity(iterations.len());
+    for iteration in iterations {
+        iteration_ids.push(positive_u32(iteration.id, "iteration_id")?);
+    }
+    let Some(&latest_iteration) = iteration_ids.iter().max() else {
+        return Err(PrError::new(
+            PrReason::StaleAnchor,
+            "the pull request has no iterations yet",
+        ));
+    };
+    if anchor.iteration != latest_iteration {
+        return Err(PrError::new(
+            PrReason::StaleAnchor,
+            format!(
+                "anchor iteration {} is stale; latest iteration is {latest_iteration}",
+                anchor.iteration
+            ),
+        ));
+    }
+    if anchor.compare_to > 0 && !iteration_ids.contains(&anchor.compare_to) {
+        return Err(PrError::invalid_input(
+            "anchor.compare_to",
+            format!(
+                "iteration {} does not exist on this pull request",
+                anchor.compare_to
+            ),
+        ));
+    }
+
+    let change = find_change_with_deadline(
+        client,
+        scope,
+        anchor.iteration,
+        anchor.compare_to,
+        anchor.change_tracking_id,
+        deadline,
+    )
+    .await?;
+    verify_anchor_against_change(anchor, &change)?;
+
+    Ok(port::NewThreadAnchor {
+        iteration: anchor.iteration,
+        compare_to: anchor.compare_to,
+        change_tracking_id: anchor.change_tracking_id,
+        file_path: anchor.path.clone(),
+        side: match anchor.side {
+            AnchorSide::Left => port::NewThreadAnchorSide::Left,
+            AnchorSide::Right => port::NewThreadAnchorSide::Right,
+        },
+        start_line: anchor.start_line,
+        start_offset: anchor.start_offset,
+        end_line: anchor.end_line,
+        end_offset: anchor.end_offset,
+    })
+}
+
+fn verify_anchor_against_change(anchor: &Anchor, change: &Change) -> Result<(), PrError> {
+    if change.is_folder {
+        return Err(PrError::invalid_input(
+            "anchor.change_tracking_id",
+            "cannot attach an inline anchor to a folder",
+        ));
+    }
+    let has_flag = |flag: &str| {
+        change
+            .change_type
+            .as_deref()
+            .is_some_and(|kind| kind.split(',').any(|part| part.trim() == flag))
+    };
+    let is_add = has_flag("add");
+    let is_delete = has_flag("delete");
+    let expected_path = match anchor.side {
+        AnchorSide::Left => {
+            if is_add {
+                return Err(PrError::invalid_input(
+                    "anchor.side",
+                    "left side is unavailable for an added file",
+                ));
+            }
+            change
+                .old_path
+                .as_deref()
+                .or(change.new_path.as_deref())
+                .ok_or_else(|| {
+                    PrError::invalid_input(
+                        "anchor.side",
+                        "left side path is unavailable for this change",
+                    )
+                })?
+        }
+        AnchorSide::Right => {
+            if is_delete {
+                return Err(PrError::invalid_input(
+                    "anchor.side",
+                    "right side is unavailable for a deleted file",
+                ));
+            }
+            change.new_path.as_deref().ok_or_else(|| {
+                PrError::invalid_input(
+                    "anchor.side",
+                    "right side path is unavailable for this change",
+                )
+            })?
+        }
+    };
+    if anchor.path != expected_path {
+        return Err(PrError::invalid_input(
+            "anchor.path",
+            format!(
+                "does not match the {} path ({expected_path}) of change {}",
+                anchor.side.as_str(),
+                anchor.change_tracking_id
+            ),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn comment_from_port(

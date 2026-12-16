@@ -199,34 +199,60 @@ impl PullRequestOperations {
         tracking_id: u32,
     ) -> Result<Change, PrError> {
         self.with_operation("find_change", |deadline| async move {
-            let iteration = validated_iteration(iteration)?;
-            let compare_to = validated_compare_to(compare_to, iteration)?;
-            let tracking_id = validated_tracking_id(tracking_id)?;
             let client = self.client()?;
-            let raw = client
-                .list_pull_request_changes(
-                    &scope.project_id,
-                    &scope.repository_id,
-                    scope.pull_request_id,
-                    iteration,
-                    compare_to,
-                    deadline,
-                )
+            find_change_with_deadline(client, scope, iteration, compare_to, tracking_id, deadline)
                 .await
-                .map_err(PrError::from)?;
-            for entry in raw {
-                let change = change_from_port(entry)?;
-                if change.change_tracking_id == tracking_id {
-                    return Ok(change);
-                }
-            }
-            Err(PrError::new(
-                PrReason::NotFound,
-                format!("change tracking id {tracking_id} is not in iteration {iteration}"),
-            ))
         })
         .await
     }
+}
+
+pub(super) async fn find_change_with_deadline(
+    client: &std::sync::Arc<dyn port::PullRequestClient>,
+    scope: &PrScope,
+    iteration: u32,
+    compare_to: u32,
+    tracking_id: u32,
+    deadline: port::PrRequestDeadline,
+) -> Result<Change, PrError> {
+    let iteration = validated_iteration(iteration)?;
+    let compare_to = validated_compare_to(compare_to, iteration)?;
+    let tracking_id = validated_tracking_id(tracking_id)?;
+    let raw = match client
+        .list_pull_request_changes(
+            &scope.project_id,
+            &scope.repository_id,
+            scope.pull_request_id,
+            iteration,
+            compare_to,
+            deadline.clone(),
+        )
+        .await
+    {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == port::PrClientErrorKind::NotFound => {
+            ensure_iterations_supported(
+                client,
+                &scope.project_id,
+                &scope.repository_id,
+                scope.pull_request_id,
+                deadline,
+            )
+            .await?;
+            return Err(PrError::from(error));
+        }
+        Err(error) => return Err(PrError::from(error)),
+    };
+    for entry in raw {
+        let change = change_from_port(entry)?;
+        if change.change_tracking_id == tracking_id {
+            return Ok(change);
+        }
+    }
+    Err(PrError::new(
+        PrReason::NotFound,
+        format!("change tracking id {tracking_id} is not in iteration {iteration}"),
+    ))
 }
 
 async fn resolve_scope(

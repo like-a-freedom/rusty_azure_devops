@@ -62,7 +62,7 @@ Two binaries ship from `rusty_azure_devops`:
 | `reactivate_pull_request` | `ado-cli reactivate-pull-request` | Return an abandoned pull request to active with the same ID |
 | `list_pull_request_threads` | `ado-cli list-pull-request-threads` | List review threads, hiding deleted content and filtering by status |
 | `get_pull_request_thread` | `ado-cli get-pull-request-thread` | Read one thread with its comments, system events and code anchor |
-| `create_pull_request_thread` | `ado-cli create-pull-request-thread` | Start a general review thread on an active pull request |
+| `create_pull_request_thread` | `ado-cli create-pull-request-thread` | Start a general or revision-anchored inline review thread on an active pull request |
 | `reply_pull_request_comment` | `ado-cli reply-pull-request-comment` | Reply to a live text comment in a review thread |
 | `update_pull_request_comment` | `ado-cli update-pull-request-comment` | Edit one of your live text review comments |
 | `delete_pull_request_comment` | `ado-cli delete-pull-request-comment` | Delete one of your review comments after confirmation |

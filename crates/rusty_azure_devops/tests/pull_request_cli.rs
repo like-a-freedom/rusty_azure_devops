@@ -228,6 +228,15 @@ fn pull_request_commands_are_discoverable_in_help() {
         "--repository",
         "--pull-request-id",
         "--content",
+        "--anchor-iteration",
+        "--anchor-compare-to",
+        "--anchor-change-tracking-id",
+        "--anchor-path",
+        "--anchor-side",
+        "--anchor-start-line",
+        "--anchor-start-offset",
+        "--anchor-end-line",
+        "--anchor-end-offset",
         "--json",
     ] {
         assert!(
@@ -1515,6 +1524,179 @@ async fn revision_commands_share_the_envelope() {
     let human = run(&server, &changes_args);
     assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
     for expected in ["#8", "rename", "/src/old.cs -> /src/new.cs"] {
+        assert!(
+            human.stdout.contains(expected),
+            "{expected}: {}",
+            human.stdout
+        );
+    }
+}
+
+#[tokio::test]
+async fn inline_thread_anchor_flags_require_all_nine_and_post_exact_context() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 2,
+            "value": [{"id": 1}, {"id": 2}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations/2/changes"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [{
+                "changeTrackingId": 8,
+                "changeType": "rename",
+                "item": {"path": "/src/new.rs", "objectId": OBJECT_ID},
+                "originalPath": "/src/old.rs"
+            }],
+            "nextSkip": 0,
+            "nextTop": 0
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 77,
+            "status": "active",
+            "isDeleted": false,
+            "threadContext": {
+                "filePath": "/src/new.rs",
+                "rightFileStart": {"line": 4, "offset": 2},
+                "rightFileEnd": {"line": 4, "offset": 9}
+            },
+            "pullRequestThreadContext": {
+                "changeTrackingId": 8,
+                "iterationContext": {
+                    "firstComparingIteration": 2,
+                    "secondComparingIteration": 2
+                }
+            },
+            "comments": [comment_body(1, 0, "Inline note")]
+        })))
+        .mount(&server)
+        .await;
+
+    // Missing --anchor-start-offset is refused locally without hitting the server.
+    let partial = run(
+        &server,
+        &[
+            "create-pull-request-thread",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--content",
+            "Inline note",
+            "--anchor-iteration",
+            "2",
+            "--anchor-compare-to",
+            "0",
+            "--anchor-change-tracking-id",
+            "8",
+            "--anchor-path",
+            "/src/new.rs",
+            "--anchor-side",
+            "right",
+            "--anchor-start-line",
+            "4",
+            "--anchor-end-line",
+            "4",
+            "--anchor-end-offset",
+            "9",
+            "--json",
+        ],
+    );
+    assert_eq!(partial.status, Some(1));
+    assert!(partial.stdout.is_empty(), "stdout: {}", partial.stdout);
+    let partial_err = json(&partial.stderr);
+    assert_eq!(partial_err["ok"], false);
+    assert_eq!(partial_err["reason"], "invalid_input");
+    assert_eq!(partial_err["write_outcome"], "not_applied");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
+
+    let full_args = [
+        "create-pull-request-thread",
+        "--project",
+        "Delivery",
+        "--repository",
+        "Web App",
+        "--pull-request-id",
+        "42",
+        "--content",
+        "Inline note",
+        "--anchor-iteration",
+        "2",
+        "--anchor-compare-to",
+        "0",
+        "--anchor-change-tracking-id",
+        "8",
+        "--anchor-path",
+        "/src/new.rs",
+        "--anchor-side",
+        "right",
+        "--anchor-start-line",
+        "4",
+        "--anchor-start-offset",
+        "2",
+        "--anchor-end-line",
+        "4",
+        "--anchor-end-offset",
+        "9",
+    ];
+    let created = run(&server, &[&full_args[..], &["--json"]].concat());
+    assert_eq!(created.status, Some(0), "stderr: {}", created.stderr);
+    let envelope = json(&created.stdout);
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["write_outcome"], "applied");
+    assert_eq!(envelope["data"]["id"], 77);
+    assert_eq!(
+        envelope["data"]["thread_context"]["file_path"],
+        "/src/new.rs"
+    );
+    assert_eq!(
+        envelope["data"]["pull_request_thread_context"]["change_tracking_id"],
+        8
+    );
+
+    let human = run(&server, &full_args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    for expected in [
+        "Write outcome: applied",
+        "#77",
+        "file: /src/new.rs",
+        "right: 4:2..4:9",
+    ] {
         assert!(
             human.stdout.contains(expected),
             "{expected}: {}",

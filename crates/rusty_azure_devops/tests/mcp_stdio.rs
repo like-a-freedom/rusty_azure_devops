@@ -1091,6 +1091,28 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
                 descriptor["annotations"]["idempotentHint"], false,
                 "a new thread is not idempotent"
             );
+            assert!(
+                !jsonschema::is_valid(
+                    &descriptor["inputSchema"],
+                    &json!({
+                        "project": "Delivery",
+                        "repository": "web",
+                        "pull_request_id": 42,
+                        "content": "Inline",
+                        "anchor": {
+                            "iteration": 1,
+                            "compare_to": 0,
+                            "change_tracking_id": 1,
+                            "path": "/a.rs",
+                            "side": "right",
+                            "start_line": 1,
+                            "end_line": 1,
+                            "end_offset": 2
+                        }
+                    })
+                ),
+                "create_pull_request_thread inputSchema must reject missing anchor.start_offset"
+            );
         }
         if name == "update_pull_request_comment" || name == "update_pull_request_thread" {
             assert_eq!(

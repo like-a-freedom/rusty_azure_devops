@@ -1,8 +1,9 @@
 //! T06 review thread use cases against a loopback REST backend.
 
 use rusty_azure_devops::domain::pull_request::{
-    CreatePullRequestThreadParams, GetPullRequestThreadParams, ListPullRequestThreadsParams,
-    PrReason, PrWriteOutcome, ThreadStatus, UpdatePullRequestThreadParams,
+    Anchor, AnchorSide, CreatePullRequestThreadParams, GetPullRequestThreadParams,
+    ListPullRequestThreadsParams, PrReason, PrWriteOutcome, ThreadStatus,
+    UpdatePullRequestThreadParams,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
@@ -135,6 +136,7 @@ async fn thread_root() {
             repository: "web".to_string(),
             pull_request_id: 42,
             content: "Please add a test".to_string(),
+            anchor: None,
         })
         .await
         .expect("started a thread");
@@ -400,6 +402,7 @@ async fn create_requires_an_active_pull_request() {
             repository: "web".to_string(),
             pull_request_id: 42,
             content: "Please add a test".to_string(),
+            anchor: None,
         })
         .await
         .unwrap_err();
@@ -439,6 +442,7 @@ async fn lost_thread_post_is_dispatched_once() {
             repository: "web".to_string(),
             pull_request_id: 42,
             content: "Please add a test".to_string(),
+            anchor: None,
         })
         .await
         .unwrap_err();
@@ -484,6 +488,7 @@ async fn invalid_thread_inputs_never_reach_the_backend() {
                 repository: "web".to_string(),
                 pull_request_id: 42,
                 content: "   ".to_string(),
+                anchor: None,
             })
             .await
             .unwrap_err(),
@@ -493,6 +498,7 @@ async fn invalid_thread_inputs_never_reach_the_backend() {
                 repository: "web".to_string(),
                 pull_request_id: 42,
                 content: "é".repeat(10_001),
+                anchor: None,
             })
             .await
             .unwrap_err(),
@@ -778,4 +784,429 @@ async fn lost_thread_transition_is_dispatched_once() {
         Some("unknown")
     );
     assert_eq!(patch_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn renamed_anchor() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 2,
+            "value": [{"id": 1}, {"id": 2}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations/2/changes"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [{
+                "changeTrackingId": 8,
+                "changeType": "rename",
+                "item": {"path": "/new.rs", "objectId": "2222222222222222222222222222222222222222"},
+                "originalPath": "/old.rs",
+                "originalObjectId": "1111111111111111111111111111111111111111"
+            }],
+            "nextSkip": 0,
+            "nextTop": 0
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread(
+            70,
+            "active",
+            false,
+            vec![comment(1, 0, "Inline note", "text", false)],
+        )))
+        .mount(&server)
+        .await;
+
+    let ops = operations(&server, "7.1");
+    let left_thread = ops
+        .create_pull_request_thread(CreatePullRequestThreadParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            content: "Old name note".to_string(),
+            anchor: Some(Anchor {
+                iteration: 2,
+                compare_to: 0,
+                change_tracking_id: 8,
+                path: "/old.rs".to_string(),
+                side: AnchorSide::Left,
+                start_line: 3,
+                start_offset: 1,
+                end_line: 3,
+                end_offset: 10,
+            }),
+        })
+        .await
+        .expect("left anchor on renamed file");
+    assert_eq!(left_thread.data.id, 70);
+
+    let right_thread = ops
+        .create_pull_request_thread(CreatePullRequestThreadParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            content: "New name note".to_string(),
+            anchor: Some(Anchor {
+                iteration: 2,
+                compare_to: 1,
+                change_tracking_id: 8,
+                path: "/new.rs".to_string(),
+                side: AnchorSide::Right,
+                start_line: 5,
+                start_offset: 2,
+                end_line: 6,
+                end_offset: 4,
+            }),
+        })
+        .await
+        .expect("right anchor on renamed file");
+    assert_eq!(right_thread.data.id, 70);
+
+    let posts: Vec<Value> = thread_requests(&server)
+        .await
+        .into_iter()
+        .filter(|request| request.method == wiremock::http::Method::POST)
+        .map(|request| serde_json::from_slice(&request.body).expect("post json"))
+        .collect();
+    assert_eq!(posts.len(), 2);
+    let left = &posts[0]["threadContext"];
+    let right = &posts[1]["threadContext"];
+    assert_eq!(left["filePath"], "/old.rs");
+    assert_eq!(left["leftFileStart"], json!({"line": 3, "offset": 1}));
+    assert_eq!(left["leftFileEnd"], json!({"line": 3, "offset": 10}));
+    assert!(left.get("rightFileStart").is_none());
+    assert_eq!(right["filePath"], "/new.rs");
+    assert_eq!(right["rightFileStart"], json!({"line": 5, "offset": 2}));
+    assert_eq!(right["rightFileEnd"], json!({"line": 6, "offset": 4}));
+    assert!(right.get("leftFileStart").is_none());
+    assert_eq!(
+        posts[0]["pullRequestThreadContext"],
+        json!({
+            "changeTrackingId": 8,
+            "iterationContext": {"firstComparingIteration": 2, "secondComparingIteration": 2}
+        })
+    );
+    assert_eq!(
+        posts[1]["pullRequestThreadContext"],
+        json!({
+            "changeTrackingId": 8,
+            "iterationContext": {"firstComparingIteration": 1, "secondComparingIteration": 2}
+        })
+    );
+
+    // A stale iteration must be refused before any POST is sent.
+    let stale_err = ops
+        .create_pull_request_thread(CreatePullRequestThreadParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            content: "Stale".to_string(),
+            anchor: Some(Anchor {
+                iteration: 1,
+                compare_to: 0,
+                change_tracking_id: 8,
+                path: "/new.rs".to_string(),
+                side: AnchorSide::Right,
+                start_line: 1,
+                start_offset: 1,
+                end_line: 1,
+                end_offset: 2,
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stale_err.reason, PrReason::StaleAnchor);
+    assert_eq!(stale_err.write_outcome, Some(PrWriteOutcome::NotApplied));
+    let stale_posts = thread_requests(&server)
+        .await
+        .into_iter()
+        .filter(|request| request.method == wiremock::http::Method::POST)
+        .count()
+        - 2;
+    assert_eq!(stale_posts, 0);
+}
+
+#[tokio::test]
+async fn anchor_rejects_missing_offset_and_unordered_positions_locally() {
+    let server = MockServer::start().await;
+    let ops = operations(&server, "7.1");
+    let base = Anchor {
+        iteration: 1,
+        compare_to: 0,
+        change_tracking_id: 1,
+        path: "/a.rs".to_string(),
+        side: AnchorSide::Right,
+        start_line: 4,
+        start_offset: 3,
+        end_line: 4,
+        end_offset: 8,
+    };
+    let bad_anchors = [
+        Anchor {
+            start_offset: 0,
+            ..base.clone()
+        },
+        Anchor {
+            end_offset: 0,
+            ..base.clone()
+        },
+        Anchor {
+            start_line: 0,
+            ..base.clone()
+        },
+        Anchor {
+            end_line: 3,
+            ..base.clone()
+        },
+        Anchor {
+            end_offset: 2,
+            ..base.clone()
+        },
+        Anchor {
+            compare_to: 1,
+            ..base
+        },
+    ];
+    for anchor in bad_anchors {
+        let error = ops
+            .create_pull_request_thread(CreatePullRequestThreadParams {
+                project: "Delivery".to_string(),
+                repository: "web".to_string(),
+                pull_request_id: 42,
+                content: "Check range".to_string(),
+                anchor: Some(anchor),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason, PrReason::InvalidInput);
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+    }
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn add_delete_and_path_mismatch_reject_unavailable_side_before_post() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{"id": 1}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations/1/changes"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [
+                {
+                    "changeTrackingId": 10,
+                    "changeType": "add",
+                    "item": {"path": "/added.rs", "objectId": "1111111111111111111111111111111111111111"}
+                },
+                {
+                    "changeTrackingId": 11,
+                    "changeType": "delete",
+                    "item": {"path": "/deleted.rs", "objectId": "2222222222222222222222222222222222222222"}
+                }
+            ],
+            "nextSkip": 0,
+            "nextTop": 0
+        })))
+        .mount(&server)
+        .await;
+
+    let ops = operations(&server, "7.1");
+    for anchor in [
+        // Left side is unavailable on add.
+        Anchor {
+            iteration: 1,
+            compare_to: 0,
+            change_tracking_id: 10,
+            path: "/added.rs".to_string(),
+            side: AnchorSide::Left,
+            start_line: 1,
+            start_offset: 1,
+            end_line: 1,
+            end_offset: 2,
+        },
+        // Right side is unavailable on delete.
+        Anchor {
+            iteration: 1,
+            compare_to: 0,
+            change_tracking_id: 11,
+            path: "/deleted.rs".to_string(),
+            side: AnchorSide::Right,
+            start_line: 1,
+            start_offset: 1,
+            end_line: 1,
+            end_offset: 2,
+        },
+        // Path does not match the change's path.
+        Anchor {
+            iteration: 1,
+            compare_to: 0,
+            change_tracking_id: 10,
+            path: "/other.rs".to_string(),
+            side: AnchorSide::Right,
+            start_line: 1,
+            start_offset: 1,
+            end_line: 1,
+            end_offset: 2,
+        },
+    ] {
+        let error = ops
+            .create_pull_request_thread(CreatePullRequestThreadParams {
+                project: "Delivery".to_string(),
+                repository: "web".to_string(),
+                pull_request_id: 42,
+                content: "Mismatch".to_string(),
+                anchor: Some(anchor),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason, PrReason::InvalidInput);
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+    }
+
+    let posts = thread_requests(&server)
+        .await
+        .into_iter()
+        .filter(|request| request.method == wiremock::http::Method::POST)
+        .count();
+    assert_eq!(posts, 0);
+}
+
+#[tokio::test]
+async fn moved_thread_readback_preserves_updated_context_after_push() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_thread(
+        &server,
+        70,
+        json!({
+            "id": 70,
+            "status": "active",
+            "isDeleted": false,
+            "threadContext": {
+                "filePath": "/moved.rs",
+                "rightFileStart": {"line": 12, "offset": 1},
+                "rightFileEnd": {"line": 12, "offset": 9}
+            },
+            "pullRequestThreadContext": {
+                "changeTrackingId": 8,
+                "iterationContext": {
+                    "firstComparingIteration": 1,
+                    "secondComparingIteration": 3
+                }
+            },
+            "comments": [comment(1, 0, "Inline note", "text", false)]
+        }),
+    )
+    .await;
+
+    let readback = operations(&server, "7.1")
+        .get_pull_request_thread(GetPullRequestThreadParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            thread_id: 70,
+        })
+        .await
+        .expect("moved thread readback");
+    let ctx = readback.thread_context.expect("thread context");
+    assert_eq!(ctx.file_path.as_deref(), Some("/moved.rs"));
+    assert_eq!(
+        ctx.right_file_start.map(|p| (p.line, p.offset)),
+        Some((12, 1))
+    );
+    let tracking = readback
+        .pull_request_thread_context
+        .expect("pull request thread context");
+    assert_eq!(tracking.change_tracking_id, Some(8));
+    assert_eq!(tracking.first_comparing_iteration, Some(1));
+    assert_eq!(tracking.second_comparing_iteration, Some(3));
+}
+
+#[tokio::test]
+async fn unsupported_iterations_profile_refuses_inline_anchor_without_post() {
+    let server = MockServer::start().await;
+    mount_project(&server, "6.0", "Delivery").await;
+    mount_repositories(&server, "6.0", repositories_page(vec![repo(REPO_A, "web")])).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "status": "active",
+            "supportsIterations": false,
+            "repository": {"id": REPO_A, "project": {"id": PROJECT, "name": "Delivery"}}
+        })))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "6.0")
+        .create_pull_request_thread(CreatePullRequestThreadParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            content: "Inline".to_string(),
+            anchor: Some(Anchor {
+                iteration: 1,
+                compare_to: 0,
+                change_tracking_id: 1,
+                path: "/a.rs".to_string(),
+                side: AnchorSide::Right,
+                start_line: 1,
+                start_offset: 1,
+                end_line: 1,
+                end_offset: 2,
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::UnsupportedOperation);
+    assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+    let posts = thread_requests(&server)
+        .await
+        .into_iter()
+        .filter(|request| request.method == wiremock::http::Method::POST)
+        .count();
+    assert_eq!(posts, 0);
 }

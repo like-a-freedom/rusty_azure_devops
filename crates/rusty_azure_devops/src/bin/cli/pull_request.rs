@@ -359,6 +359,18 @@ fn thread_detail(thread: &Thread) {
         && let Some(path) = &context.file_path
     {
         println!("  file: {}", escape_terminal_inline(path));
+        if let (Some(start), Some(end)) = (&context.left_file_start, &context.left_file_end) {
+            println!(
+                "  left: {}:{}..{}:{}",
+                start.line, start.offset, end.line, end.offset
+            );
+        }
+        if let (Some(start), Some(end)) = (&context.right_file_start, &context.right_file_end) {
+            println!(
+                "  right: {}:{}..{}:{}",
+                start.line, start.offset, end.line, end.offset
+            );
+        }
     }
     for comment in &thread.comments {
         let author = comment

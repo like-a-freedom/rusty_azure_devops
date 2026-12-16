@@ -939,7 +939,7 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "create_pull_request_thread",
-        description = "Start a general review thread on an active pull request with one text comment. The thread has no code anchor. The write is sent once; a lost response is an unknown outcome, so read the threads before posting again.",
+        description = "Start a review thread on an active pull request with one text comment. Omit anchor for a general thread, or supply all nine anchor fields (iteration, compare_to, change_tracking_id, path, side, start_line, start_offset, end_line, end_offset) to anchor to a reviewed revision; stale iterations or mismatched paths are refused before posting. The write is sent once; a lost response is an unknown outcome, so read the threads before posting again.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Thread>>(),
         annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
     )]
