@@ -5,8 +5,8 @@ dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
 comment moderation, revision history, inline anchors, revision diffs, reviewer
-assignments, Work Item links, voting and merge checks; later increments extend
-it with draft publishing, auto-complete and completion.
+assignments, Work Item links, voting, merge checks, draft publishing and
+auto-complete; the final increment extends it with completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -20,7 +20,8 @@ The commands below are the operations the `list_repositories`,
 `list_pull_request_reviewers`, `add_pull_request_reviewer`,
 `remove_pull_request_reviewer`, `vote_pull_request`,
 `list_pull_request_work_items`, `link_pull_request_work_item`,
-`unlink_pull_request_work_item` and `get_pull_request_checks` tools expose.
+`unlink_pull_request_work_item`, `get_pull_request_checks`,
+`set_pull_request_draft` and `set_pull_request_auto_complete` tools expose.
 
 ## Before anything else
 
@@ -310,6 +311,37 @@ ado-cli get-pull-request-checks --project 'Delivery' --repository 'Web App' \
   are excluded (`excluded_stale_statuses`), optional failed statuses stay
   visible without blocking, and forbidden or incomplete reads stay `unknown`
   with per-source errors preserved rather than treating empty as passing.
+
+## Draft publishing and auto-complete
+
+```bash
+ado-cli set-pull-request-draft --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --draft false --json
+ado-cli set-pull-request-auto-complete --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --enabled true --strategy squash \
+  --expected-source-commit '<40-HEX-SHA1>' --confirm --json
+ado-cli set-pull-request-auto-complete --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --enabled false --confirm --json
+```
+
+- Only active pull requests can change draft state (`invalid_transition`
+  otherwise). Converting an active pull request back to draft (`--draft true`)
+  is refused while `auto_complete_set_by` is set; disable auto-complete
+  explicitly first.
+- `set-pull-request-auto-complete` requires `--confirm` (exit 3 otherwise) in
+  both enable and disable modes. Enabling resolves the authenticated caller
+  from `connectionData`, requires a published (`is_draft: false`) active PR,
+  requires `--strategy` (`noFastForward`, `squash`, `rebase`, `rebaseMerge`) and
+  verifies `--expected-source-commit` against both the PR and live source branch.
+  Disabling forbids `--strategy` and `--expected-source-commit` and clears
+  `autoCompleteSetBy` using the profile's verified clear encoding.
+- Both enable and disable read back the pull request after patching to confirm
+  the effective `auto_complete_set_by` identity or its absence (`write_result_unavailable`
+  with `write_outcome: applied` if readback fails).
+- **Future pushes:** enabling auto-complete leaves it armed across future
+  pushes to the source branch and can merge the pull request automatically as
+  soon as all required policies pass. Disable auto-complete explicitly before
+  pushing experimental commits.
 
 ## Selecting branches
 

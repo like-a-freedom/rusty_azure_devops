@@ -14,9 +14,10 @@ use rusty_azure_devops::domain::pull_request::{
     GetPullRequestThreadParams, LinkPullRequestWorkItemParams, ListBranchesParams,
     ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
     ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
-    ListPullRequestsParams, ListRepositoriesParams, PrError, PrWriteOutcome,
+    ListPullRequestsParams, ListRepositoriesParams, MergeStrategy, PrError, PrWriteOutcome,
     PullRequestStatusFilter, PullRequestVote, ReactivatePullRequestParams,
-    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, ThreadStatus,
+    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
+    SetPullRequestAutoCompleteParams, SetPullRequestDraftParams, ThreadStatus,
     UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
     UpdatePullRequestThreadParams, VotePullRequestParams,
 };
@@ -1274,6 +1275,57 @@ enum Command {
         pull_request_id: u32,
     },
 
+    /// Pull requests: publish a draft pull request or convert back to draft.
+    SetPullRequestDraft {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// `false` publishes a draft PR; `true` converts an active PR back to draft.
+        #[arg(long, action = clap::ArgAction::Set)]
+        draft: bool,
+    },
+
+    /// Pull requests: enable or disable auto-complete for the authenticated user.
+    SetPullRequestAutoComplete {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// `true` enables auto-complete; `false` disables it.
+        #[arg(long, action = clap::ArgAction::Set)]
+        enabled: bool,
+
+        /// Merge strategy (required when enabling, forbidden when disabling).
+        #[arg(long, value_enum)]
+        strategy: Option<CliMergeStrategy>,
+
+        /// Expected 40-character hexadecimal SHA-1 commit ID of the source head
+        /// (required when enabling, forbidden when disabling).
+        #[arg(long)]
+        expected_source_commit: Option<String>,
+
+        /// Confirm configuring pull request auto-complete.
+        #[arg(long)]
+        confirm: bool,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1718,6 +1770,32 @@ impl From<CliVote> for PullRequestVote {
             CliVote::Reset => Self::Reset,
             CliVote::Wait => Self::Wait,
             CliVote::Reject => Self::Reject,
+        }
+    }
+}
+
+/// Merge strategy flags.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CliMergeStrategy {
+    #[value(
+        name = "noFastForward",
+        alias = "no-fast-forward",
+        alias = "no_fast_forward"
+    )]
+    NoFastForward,
+    Squash,
+    Rebase,
+    #[value(name = "rebaseMerge", alias = "rebase-merge", alias = "rebase_merge")]
+    RebaseMerge,
+}
+
+impl From<CliMergeStrategy> for MergeStrategy {
+    fn from(strategy: CliMergeStrategy) -> Self {
+        match strategy {
+            CliMergeStrategy::NoFastForward => Self::NoFastForward,
+            CliMergeStrategy::Squash => Self::Squash,
+            CliMergeStrategy::Rebase => Self::Rebase,
+            CliMergeStrategy::RebaseMerge => Self::RebaseMerge,
         }
     }
 }
@@ -2928,6 +3006,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::checks,
+            );
+        }
+        Command::SetPullRequestDraft {
+            project,
+            repository,
+            pull_request_id,
+            draft,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .set_pull_request_draft(SetPullRequestDraftParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        draft,
+                    })
+                    .await,
+                cli.json,
+                pull_request::updated,
+            );
+        }
+        Command::SetPullRequestAutoComplete {
+            project,
+            repository,
+            pull_request_id,
+            enabled,
+            strategy,
+            expected_source_commit,
+            confirm,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .set_pull_request_auto_complete(SetPullRequestAutoCompleteParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        enabled,
+                        strategy: strategy.map(Into::into),
+                        expected_source_commit,
+                        confirm: confirm.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::auto_complete_state,
             );
         }
     }

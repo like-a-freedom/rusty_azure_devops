@@ -1,22 +1,25 @@
-//! Lifecycle use cases: `abandon_pull_request` and `reactivate_pull_request`.
-//!
-//! Both move a pull request between `active` and `abandoned` with one status
-//! PATCH. The pull request is never deleted; its ID and history are kept.
+//! Lifecycle use cases: `abandon_pull_request`, `reactivate_pull_request`,
+//! `set_pull_request_draft` and `set_pull_request_auto_complete`.
 
 use std::sync::Arc;
 
 use azure_devops_client::pull_request::{
-    PrClientErrorKind, PrMutation, PrRequestDeadline, PullRequestClient, PullRequestPatch,
+    PrClientErrorKind, PrMutation, PrRequestDeadline, PullRequestAutoCompletePatch,
+    PullRequestClient, PullRequestCompletionOptionsPatch, PullRequestPatch,
 };
 
+use super::comments::authenticated_guid;
 use super::queries::detail;
 use super::{PullRequestOperations, resolve_project, resolve_repository};
 
 use crate::domain::pull_request::{
-    AbandonPullRequestParams, CommitId, PrError, PrReason, PrWriteOutcome, PullRequest,
-    ReactivatePullRequestParams, Write, observed_commit_id, validated_pull_request_id,
+    AbandonPullRequestParams, AutoCompleteState, CommitId, PrError, PrReason, PrWriteOutcome,
+    PullRequest, ReactivatePullRequestParams, SetPullRequestAutoCompleteParams,
+    SetPullRequestDraftParams, Write, observed_commit_id, validated_pull_request_id,
     validated_selector,
 };
+
+const FUTURE_PUSH_NOTE: &str = "Auto-complete stays armed and can merge future pushes to the source branch as soon as all policies pass.";
 
 impl PullRequestOperations {
     /// Abandon an active pull request. It is kept, never deleted.
@@ -98,6 +101,424 @@ impl PullRequestOperations {
                 deadline,
             )
             .await
+        })
+        .await
+    }
+
+    /// Publish a draft pull request (`draft=false`) or convert an active
+    /// published pull request back to draft (`draft=true`).
+    pub async fn set_pull_request_draft(
+        &self,
+        params: SetPullRequestDraftParams,
+    ) -> Result<Write<PullRequest>, PrError> {
+        self.with_operation("set_pull_request_draft", |deadline| async move {
+            let not_applied = |error: PrError| error.with_write_outcome(PrWriteOutcome::NotApplied);
+            let project_selector =
+                validated_selector(&params.project, "project").map_err(not_applied)?;
+            let repository_selector =
+                validated_selector(&params.repository, "repository").map_err(not_applied)?;
+            let pull_request_id =
+                validated_pull_request_id(params.pull_request_id).map_err(not_applied)?;
+
+            let client = self.client().map_err(not_applied)?;
+            if !client.capabilities().draft_toggle {
+                return Err(not_applied(PrError::new(
+                    PrReason::UnsupportedOperation,
+                    "this API profile has no verified draft toggle payload",
+                )));
+            }
+
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
+
+            let current = client
+                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
+                .await
+                .map_err(PrError::from)
+                .map_err(not_applied)?;
+            let current = detail(current, &project_id, &repository_id).map_err(not_applied)?;
+            if current.status.as_deref() != Some("active") {
+                return Err(not_applied(PrError::new(
+                    PrReason::InvalidTransition,
+                    "only an active pull request can change draft state",
+                )));
+            }
+            if params.draft && current.auto_complete_set_by.is_some() {
+                return Err(not_applied(
+                    PrError::new(
+                        PrReason::InvalidTransition,
+                        "cannot convert a pull request to draft while auto-complete is enabled",
+                    )
+                    .with_hint(
+                        "Disable auto-complete explicitly with set_pull_request_auto_complete before converting to draft.",
+                    ),
+                ));
+            }
+            if current.is_draft == Some(params.draft) {
+                return Ok(Write::unchanged(current));
+            }
+
+            let patch = PullRequestPatch {
+                is_draft: Some(params.draft),
+                ..PullRequestPatch::default()
+            };
+            let written = client
+                .update_pull_request(
+                    &project_id,
+                    &repository_id,
+                    pull_request_id,
+                    &patch,
+                    deadline,
+                )
+                .await;
+            match written {
+                Ok(PrMutation::Applied(updated)) => {
+                    let updated = detail(updated, &project_id, &repository_id)
+                        .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
+                    if updated.pull_request_id as i64 != pull_request_id {
+                        return Err(PrError::new(
+                            PrReason::UpstreamRejected,
+                            "Azure DevOps described a different pull request than the one updated",
+                        )
+                        .with_write_outcome(PrWriteOutcome::Applied));
+                    }
+                    match updated.is_draft {
+                        Some(draft) if draft == params.draft => Ok(Write::applied(updated)),
+                        Some(_) => Err(PrError::new(
+                            PrReason::UpstreamRejected,
+                            "the pull request draft state did not change as requested",
+                        )
+                        .with_write_outcome(PrWriteOutcome::Applied)),
+                        None => Err(PrError::new(
+                            PrReason::WriteResultUnavailable,
+                            "Azure DevOps accepted the draft change but did not report isDraft",
+                        )
+                        .with_hint("Read the pull request by ID to confirm its draft state.")
+                        .with_write_outcome(PrWriteOutcome::Applied)),
+                    }
+                }
+                Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
+                    PrReason::WriteResultUnavailable,
+                    "Azure DevOps accepted the draft change but did not describe the pull request",
+                )
+                .with_hint("Read the pull request by ID to confirm its draft state.")
+                .with_write_outcome(PrWriteOutcome::Applied)),
+                Err(error) if error.kind() == PrClientErrorKind::Conflict => Err(not_applied(
+                    PrError::new(
+                        PrReason::RevisionConflict,
+                        "Azure DevOps reports that the pull request changed since it was read",
+                    ),
+                )),
+                Err(error) => {
+                    let unknown = error.write_outcome()
+                        == Some(azure_devops_client::pull_request::PrWriteOutcome::Unknown);
+                    let mapped = PrError::from(error);
+                    Err(if unknown {
+                        mapped.with_hint(format!(
+                            "Do not repeat the draft change blindly. Read pull request #{pull_request_id} before acting again."
+                        ))
+                    } else {
+                        mapped
+                    })
+                }
+            }
+        })
+        .await
+    }
+
+    /// Enable or disable auto-complete for the authenticated user, and verify
+    /// the stored setting by reading back the pull request.
+    pub async fn set_pull_request_auto_complete(
+        &self,
+        params: SetPullRequestAutoCompleteParams,
+    ) -> Result<Write<AutoCompleteState>, PrError> {
+        self.with_operation("set_pull_request_auto_complete", |deadline| async move {
+            let not_applied = |error: PrError| error.with_write_outcome(PrWriteOutcome::NotApplied);
+            let project_selector =
+                validated_selector(&params.project, "project").map_err(not_applied)?;
+            let repository_selector =
+                validated_selector(&params.repository, "repository").map_err(not_applied)?;
+            let pull_request_id =
+                validated_pull_request_id(params.pull_request_id).map_err(not_applied)?;
+
+            let enable_inputs = if params.enabled {
+                let strategy = params.strategy.ok_or_else(|| {
+                    not_applied(PrError::invalid_input(
+                        "strategy",
+                        "is required when enabling auto-complete",
+                    ))
+                })?;
+                let raw_commit = params.expected_source_commit.as_deref().ok_or_else(|| {
+                    not_applied(PrError::invalid_input(
+                        "expected_source_commit",
+                        "is required when enabling auto-complete",
+                    ))
+                })?;
+                let expected_commit =
+                    CommitId::parse(raw_commit, "expected_source_commit").map_err(not_applied)?;
+                Some((strategy, expected_commit))
+            } else {
+                if params.strategy.is_some() {
+                    return Err(not_applied(PrError::invalid_input(
+                        "strategy",
+                        "must not be provided when disabling auto-complete",
+                    )));
+                }
+                if params.expected_source_commit.is_some() {
+                    return Err(not_applied(PrError::invalid_input(
+                        "expected_source_commit",
+                        "must not be provided when disabling auto-complete",
+                    )));
+                }
+                None
+            };
+
+            if params.confirm != Some(true) {
+                return Err(not_applied(PrError::new(
+                    PrReason::ConfirmationRequired,
+                    "configuring pull request auto-complete requires confirm=true",
+                )));
+            }
+
+            let client = self.client().map_err(not_applied)?;
+            let capabilities = client.capabilities();
+            if params.enabled && !capabilities.auto_complete_enable {
+                return Err(not_applied(PrError::new(
+                    PrReason::UnsupportedOperation,
+                    "this API profile has no verified auto-complete enable payload",
+                )));
+            }
+            if !params.enabled && capabilities.auto_complete_clear.is_none() {
+                return Err(not_applied(PrError::new(
+                    PrReason::UnsupportedOperation,
+                    "this API profile has no verified auto-complete clear encoding",
+                )));
+            }
+
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
+
+            let caller_id = if params.enabled {
+                Some(
+                    authenticated_guid(client, deadline.clone())
+                        .await
+                        .map_err(not_applied)?,
+                )
+            } else {
+                None
+            };
+
+            let current = client
+                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
+                .await
+                .map_err(PrError::from)
+                .map_err(not_applied)?;
+            let current = detail(current, &project_id, &repository_id).map_err(not_applied)?;
+            if current.status.as_deref() != Some("active") {
+                return Err(not_applied(PrError::new(
+                    PrReason::InvalidTransition,
+                    "auto-complete can only be configured on an active pull request",
+                )));
+            }
+
+            let patch = if let Some((strategy, expected_commit)) = enable_inputs {
+                match current.is_draft {
+                    Some(false) => {}
+                    Some(true) => {
+                        return Err(not_applied(
+                            PrError::new(
+                                PrReason::InvalidTransition,
+                                "cannot enable auto-complete on a draft pull request",
+                            )
+                            .with_hint(
+                                "Publish the pull request first with set_pull_request_draft --draft=false.",
+                            ),
+                        ));
+                    }
+                    None => {
+                        return Err(not_applied(PrError::new(
+                            PrReason::ScopeUnverified,
+                            "pull request did not report isDraft before enabling auto-complete",
+                        )));
+                    }
+                }
+                self.verify_head_with_deadline(
+                    &project_id,
+                    &current,
+                    &expected_commit,
+                    deadline.clone(),
+                )
+                .await
+                .map_err(not_applied)?;
+
+                let caller_id = caller_id
+                    .as_deref()
+                    .expect("caller_id is always resolved when enabling auto-complete");
+                PullRequestPatch {
+                    auto_complete: Some(Some(PullRequestAutoCompletePatch {
+                        set_by_id: caller_id.to_string(),
+                        completion_options: Some(PullRequestCompletionOptionsPatch {
+                            merge_strategy: strategy.as_str().to_string(),
+                            merge_commit_message: None,
+                            delete_source_branch: false,
+                            transition_work_items: false,
+                            bypass_policy: false,
+                        }),
+                    })),
+                    ..PullRequestPatch::default()
+                }
+            } else {
+                if current.auto_complete_set_by.is_none() {
+                    return Ok(Write::unchanged(AutoCompleteState {
+                        pull_request_id: current.pull_request_id,
+                        enabled: false,
+                        auto_complete_set_by: None,
+                        completion_options: current.completion_options.clone(),
+                        future_push_note: None,
+                        pull_request: current,
+                    }));
+                }
+                PullRequestPatch {
+                    auto_complete: Some(None),
+                    ..PullRequestPatch::default()
+                }
+            };
+
+            let written = client
+                .update_pull_request(
+                    &project_id,
+                    &repository_id,
+                    pull_request_id,
+                    &patch,
+                    deadline.clone(),
+                )
+                .await;
+            match written {
+                Ok(PrMutation::Applied(_)) | Ok(PrMutation::AppliedWithoutResult) => {}
+                Err(error) if error.kind() == PrClientErrorKind::Conflict => {
+                    return Err(not_applied(PrError::new(
+                        PrReason::RevisionConflict,
+                        "Azure DevOps reports that the pull request changed since it was read",
+                    )));
+                }
+                Err(error) => {
+                    let unknown = error.write_outcome()
+                        == Some(azure_devops_client::pull_request::PrWriteOutcome::Unknown);
+                    let mapped = PrError::from(error);
+                    return Err(if unknown {
+                        mapped.with_hint(format!(
+                            "Do not repeat blindly. Read pull request #{pull_request_id} to check autoCompleteSetBy before acting again."
+                        ))
+                    } else {
+                        mapped
+                    });
+                }
+            }
+
+            let readback_record = client
+                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline)
+                .await
+                .map_err(|error| {
+                    PrError::new(
+                        PrReason::WriteResultUnavailable,
+                        format!(
+                            "Azure DevOps accepted the auto-complete change, but reading back pull request #{pull_request_id} failed: {}",
+                            error.detail()
+                        ),
+                    )
+                    .with_hint("Read the pull request by ID to verify its effective auto-complete setting.")
+                    .with_write_outcome(PrWriteOutcome::Applied)
+                })?;
+            let readback = detail(readback_record, &project_id, &repository_id)
+                .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
+            if readback.pull_request_id as i64 != pull_request_id {
+                return Err(PrError::new(
+                    PrReason::UpstreamRejected,
+                    "Azure DevOps described a different pull request on auto-complete readback",
+                )
+                .with_write_outcome(PrWriteOutcome::Applied));
+            }
+
+            if params.enabled {
+                let caller_id = caller_id
+                    .as_deref()
+                    .expect("caller_id is always resolved when enabling auto-complete");
+                let strategy = params
+                    .strategy
+                    .expect("strategy is always present when enabling auto-complete");
+                let Some(ref set_by) = readback.auto_complete_set_by else {
+                    return Err(PrError::new(
+                        PrReason::UpstreamRejected,
+                        "Azure DevOps accepted the update, but auto-complete was not set on readback",
+                    )
+                    .with_hint("Read the pull request by ID to inspect autoCompleteSetBy.")
+                    .with_write_outcome(PrWriteOutcome::Applied));
+                };
+                if !set_by.id.eq_ignore_ascii_case(caller_id) {
+                    return Err(PrError::new(
+                        PrReason::UpstreamRejected,
+                        format!(
+                            "autoCompleteSetBy on readback is {}, expected caller {caller_id}",
+                            set_by.id
+                        ),
+                    )
+                    .with_write_outcome(PrWriteOutcome::Applied));
+                }
+                if let Some(observed_strategy) = readback
+                    .completion_options
+                    .as_ref()
+                    .and_then(|opts| opts.merge_strategy.as_deref())
+                    && !observed_strategy.eq_ignore_ascii_case(strategy.as_str())
+                {
+                    return Err(PrError::new(
+                        PrReason::UpstreamRejected,
+                        format!(
+                            "completionOptions.mergeStrategy on readback is {observed_strategy}, expected {}",
+                            strategy.as_str()
+                        ),
+                    )
+                    .with_write_outcome(PrWriteOutcome::Applied));
+                }
+
+                Ok(Write::applied(AutoCompleteState {
+                    pull_request_id: readback.pull_request_id,
+                    enabled: true,
+                    auto_complete_set_by: readback.auto_complete_set_by.clone(),
+                    completion_options: readback.completion_options.clone(),
+                    future_push_note: Some(FUTURE_PUSH_NOTE.to_string()),
+                    pull_request: readback,
+                }))
+            } else {
+                if readback.auto_complete_set_by.is_some() {
+                    return Err(PrError::new(
+                        PrReason::UpstreamRejected,
+                        "Azure DevOps accepted the update, but auto-complete is still enabled on readback",
+                    )
+                    .with_hint("Read the pull request by ID or clear auto-complete in the web interface.")
+                    .with_write_outcome(PrWriteOutcome::Applied));
+                }
+
+                Ok(Write::applied(AutoCompleteState {
+                    pull_request_id: readback.pull_request_id,
+                    enabled: false,
+                    auto_complete_set_by: None,
+                    completion_options: readback.completion_options.clone(),
+                    future_push_note: None,
+                    pull_request: readback,
+                }))
+            }
         })
         .await
     }

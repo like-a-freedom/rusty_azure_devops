@@ -6,6 +6,27 @@
 
 use url::Url;
 
+/// Documented encoding for clearing auto-complete on a pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AutoCompleteClearEncoding {
+    /// Set `autoCompleteSetBy.id` to `Guid.Empty` (`00000000-0000-0000-0000-000000000000`).
+    NilGuid,
+}
+
+/// Verified per-profile write capabilities for pull request lifecycle mutations.
+///
+/// Capabilities are never inferred from newer profiles; each API version records
+/// its own documented contract or sanitized exchange evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrProfileCapabilities {
+    /// Whether `PATCH {"isDraft": bool}` is verified for this profile.
+    pub draft_toggle: bool,
+    /// Whether `PATCH {"autoCompleteSetBy": {"id": caller}, "completionOptions": ...}` is verified.
+    pub auto_complete_enable: bool,
+    /// Documented encoding to clear `autoCompleteSetBy`, or `None` when unsupported.
+    pub auto_complete_clear: Option<AutoCompleteClearEncoding>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PrApiVersion {
     V6_0,
@@ -53,6 +74,23 @@ impl PrApiVersion {
             Self::V6_0 => "6.0-preview.1",
             Self::V7_0 => "7.0-preview.1",
             Self::V7_1 => "7.1-preview.1",
+        }
+    }
+
+    /// Verified lifecycle write capabilities for this API profile.
+    ///
+    /// Provenance: Microsoft Azure DevOps REST API `git/pull-requests/update`
+    /// (`6.0`, `7.0`, `7.1`): `isDraft` boolean toggle, `autoCompleteSetBy.id`
+    /// set to the caller GUID with `completionOptions`, and `autoCompleteSetBy.id`
+    /// set to `Guid.Empty` (`00000000-0000-0000-0000-000000000000`) to cancel
+    /// auto-complete.
+    pub const fn capabilities(self) -> PrProfileCapabilities {
+        match self {
+            Self::V6_0 | Self::V7_0 | Self::V7_1 => PrProfileCapabilities {
+                draft_toggle: true,
+                auto_complete_enable: true,
+                auto_complete_clear: Some(AutoCompleteClearEncoding::NilGuid),
+            },
         }
     }
 }

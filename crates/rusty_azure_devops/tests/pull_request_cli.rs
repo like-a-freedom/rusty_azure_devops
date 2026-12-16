@@ -2331,3 +2331,218 @@ async fn get_pull_request_checks_reports_readiness_and_preserves_errors() {
         "access_denied"
     );
 }
+
+#[tokio::test]
+async fn set_pull_request_draft_and_auto_complete_cli_parity() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use wiremock::{Request, Respond};
+
+    struct Seq {
+        responses: Vec<ResponseTemplate>,
+        cursor: AtomicUsize,
+    }
+
+    impl Respond for Seq {
+        fn respond(&self, _request: &Request) -> ResponseTemplate {
+            let idx = self.cursor.fetch_add(1, Ordering::SeqCst);
+            self.responses
+                .get(idx)
+                .or_else(|| self.responses.last())
+                .cloned()
+                .unwrap_or_else(|| ResponseTemplate::new(500))
+        }
+    }
+
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let caller = "30000000-0000-4000-8000-000000000001";
+
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .and(query_param("api-version", "6.0-preview.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": {
+                "id": caller,
+                "providerDisplayName": "Ada"
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "value": [
+                { "name": "refs/heads/feature/login", "objectId": OBJECT_ID }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let draft_pr = pull_request_body(42, REPO_A);
+    let mut published_pr = draft_pr.clone();
+    published_pr["isDraft"] = json!(false);
+    let mut armed_pr = published_pr.clone();
+    armed_pr["autoCompleteSetBy"] = json!({"id": caller, "displayName": "Ada"});
+    armed_pr["completionOptions"] = json!({
+        "mergeStrategy": "squash",
+        "deleteSourceBranch": false,
+        "transitionWorkItems": false,
+        "bypassPolicy": false
+    });
+    let mut disarmed_pr = published_pr.clone();
+    disarmed_pr["autoCompleteSetBy"] = json!(null);
+
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(Seq {
+            responses: vec![
+                ResponseTemplate::new(200).set_body_json(draft_pr.clone()),
+                ResponseTemplate::new(200).set_body_json(published_pr.clone()),
+                ResponseTemplate::new(200).set_body_json(armed_pr.clone()),
+                ResponseTemplate::new(200).set_body_json(armed_pr.clone()),
+                ResponseTemplate::new(200).set_body_json(disarmed_pr.clone()),
+            ],
+            cursor: AtomicUsize::new(0),
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(Seq {
+            responses: vec![
+                ResponseTemplate::new(200).set_body_json(published_pr),
+                ResponseTemplate::new(200).set_body_json(armed_pr),
+                ResponseTemplate::new(200).set_body_json(disarmed_pr),
+            ],
+            cursor: AtomicUsize::new(0),
+        })
+        .mount(&server)
+        .await;
+
+    // Missing --confirm exits 3 with confirmation_required.
+    let missing_confirm = run(
+        &server,
+        &[
+            "set-pull-request-auto-complete",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--enabled",
+            "true",
+            "--strategy",
+            "squash",
+            "--expected-source-commit",
+            OBJECT_ID,
+            "--json",
+        ],
+    );
+    assert_eq!(missing_confirm.status, Some(3));
+    assert_eq!(
+        json(&missing_confirm.stderr)["reason"],
+        "confirmation_required"
+    );
+
+    // Disable rejects --strategy with exit 1.
+    let bad_disable = run(
+        &server,
+        &[
+            "set-pull-request-auto-complete",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--enabled",
+            "false",
+            "--strategy",
+            "squash",
+            "--confirm",
+            "--json",
+        ],
+    );
+    assert_eq!(bad_disable.status, Some(1));
+    assert_eq!(json(&bad_disable.stderr)["reason"], "invalid_input");
+
+    // Publish draft.
+    let published = run(
+        &server,
+        &[
+            "set-pull-request-draft",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--draft",
+            "false",
+            "--json",
+        ],
+    );
+    assert_eq!(published.status, Some(0), "stderr: {}", published.stderr);
+    let published_json = json(&published.stdout);
+    assert_eq!(published_json["ok"], true);
+    assert_eq!(published_json["write_outcome"], "applied");
+    assert_eq!(published_json["data"]["is_draft"], false);
+
+    // Enable auto-complete (human output includes future-push warning).
+    let enabled = run(
+        &server,
+        &[
+            "set-pull-request-auto-complete",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--enabled",
+            "true",
+            "--strategy",
+            "squash",
+            "--expected-source-commit",
+            OBJECT_ID,
+            "--confirm",
+        ],
+    );
+    assert_eq!(enabled.status, Some(0), "stderr: {}", enabled.stderr);
+    assert!(enabled.stdout.contains("PR #42 auto-complete: enabled"));
+    assert!(enabled.stdout.contains("future pushes"));
+
+    // Disable auto-complete (--json).
+    let disabled = run(
+        &server,
+        &[
+            "set-pull-request-auto-complete",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--enabled",
+            "false",
+            "--confirm",
+            "--json",
+        ],
+    );
+    assert_eq!(disabled.status, Some(0), "stderr: {}", disabled.stderr);
+    let disabled_json = json(&disabled.stdout);
+    assert_eq!(disabled_json["ok"], true);
+    assert_eq!(disabled_json["data"]["enabled"], false);
+    assert!(disabled_json["data"].get("auto_complete_set_by").is_none());
+}

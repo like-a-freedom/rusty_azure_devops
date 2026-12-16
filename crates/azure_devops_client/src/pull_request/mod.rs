@@ -11,7 +11,7 @@ mod models;
 mod profile;
 
 pub use identity::IdentityId;
-pub use profile::PrApiVersion;
+pub use profile::{AutoCompleteClearEncoding, PrApiVersion, PrProfileCapabilities};
 
 use std::collections::HashSet;
 use std::fmt;
@@ -420,6 +420,14 @@ impl TryFrom<PullRequestRecord> for PullRequest {
                 .filter(|identity| !identity.id.trim().is_empty())
                 .map(PullRequestIdentity::from)
         };
+        let auto_complete_identity = |value: Option<models::IdentityRef>| {
+            value
+                .filter(|identity| {
+                    let trimmed = identity.id.trim();
+                    !trimmed.is_empty() && trimmed != "00000000-0000-0000-0000-000000000000"
+                })
+                .map(PullRequestIdentity::from)
+        };
         let (repository_id, repository_name, repository_web_url, project_id) =
             match record.repository {
                 Some(repository) => (
@@ -460,7 +468,7 @@ impl TryFrom<PullRequestRecord> for PullRequest {
             last_merge_target_commit: commit(record.last_merge_target_commit),
             last_merge_commit: commit(record.last_merge_commit),
             reviewers,
-            auto_complete_set_by: identity(record.auto_complete_set_by),
+            auto_complete_set_by: auto_complete_identity(record.auto_complete_set_by),
             completion_options: record.completion_options.map(|options| {
                 PullRequestCompletionOptions {
                     merge_strategy: options.merge_strategy,
@@ -774,6 +782,23 @@ pub struct NewPullRequest {
     pub is_draft: bool,
 }
 
+/// Completion options written when enabling auto-complete or completing a PR.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestCompletionOptionsPatch {
+    pub merge_strategy: String,
+    pub merge_commit_message: Option<String>,
+    pub delete_source_branch: bool,
+    pub transition_work_items: bool,
+    pub bypass_policy: bool,
+}
+
+/// Auto-complete configuration sent on `PATCH pullrequests/{id}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestAutoCompletePatch {
+    pub set_by_id: String,
+    pub completion_options: Option<PullRequestCompletionOptionsPatch>,
+}
+
 /// Fields to change on an existing pull request. Only `Some` fields are sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PullRequestPatch {
@@ -782,6 +807,10 @@ pub struct PullRequestPatch {
     pub target_ref_name: Option<String>,
     /// Lifecycle status such as `active` or `abandoned`.
     pub status: Option<String>,
+    /// Draft flag toggle (`false` publishes, `true` converts to draft).
+    pub is_draft: Option<bool>,
+    /// Auto-complete setting: `Some(Some(_))` enables, `Some(None)` clears.
+    pub auto_complete: Option<Option<PullRequestAutoCompletePatch>>,
 }
 
 impl PullRequestPatch {
@@ -790,6 +819,8 @@ impl PullRequestPatch {
             && self.description.is_none()
             && self.target_ref_name.is_none()
             && self.status.is_none()
+            && self.is_draft.is_none()
+            && self.auto_complete.is_none()
     }
 }
 
@@ -815,6 +846,9 @@ pub struct ThreadTarget<'a> {
 #[async_trait]
 pub trait PullRequestClient: Send + Sync {
     fn api_version(&self) -> PrApiVersion;
+    fn capabilities(&self) -> PrProfileCapabilities {
+        self.api_version().capabilities()
+    }
     fn collection_base(&self) -> &str;
     fn deadline(&self) -> PrRequestDeadline;
 
@@ -1148,6 +1182,8 @@ pub struct PullRequestClientConfig {
     pub api_version: Option<String>,
     pub max_body_bytes: usize,
     pub operation_budget: Duration,
+    /// Optional override for verified profile capabilities (testing).
+    pub capabilities_override: Option<PrProfileCapabilities>,
 }
 
 impl fmt::Debug for PullRequestClientConfig {
@@ -1175,6 +1211,7 @@ impl PullRequestClientConfig {
             api_version: None,
             max_body_bytes: http::MAX_BODY_BYTES,
             operation_budget: DEFAULT_OPERATION_BUDGET,
+            capabilities_override: None,
         }
     }
 }
@@ -1183,6 +1220,7 @@ impl PullRequestClientConfig {
 pub struct AzurePullRequestClient {
     http: PrHttp,
     api: PrApiVersion,
+    capabilities: PrProfileCapabilities,
     collection_base: String,
     operation_budget: Duration,
 }
@@ -1236,9 +1274,13 @@ impl AzurePullRequestClient {
             config.ca_cert.as_deref(),
             config.max_body_bytes,
         )?;
+        let capabilities = config
+            .capabilities_override
+            .unwrap_or_else(|| api.capabilities());
         Ok(Self {
             http,
             api,
+            capabilities,
             collection_base,
             operation_budget: config.operation_budget,
         })
@@ -1326,6 +1368,10 @@ struct WirePage<T> {
 impl PullRequestClient for AzurePullRequestClient {
     fn api_version(&self) -> PrApiVersion {
         self.api
+    }
+
+    fn capabilities(&self) -> PrProfileCapabilities {
+        self.capabilities
     }
 
     fn collection_base(&self) -> &str {
@@ -1680,6 +1726,78 @@ impl PullRequestClient for AzurePullRequestClient {
                 "status".to_string(),
                 serde_json::Value::String(status.clone()),
             );
+        }
+        if let Some(is_draft) = patch.is_draft {
+            if !self.capabilities.draft_toggle {
+                return Err(PrClientError::unsupported_operation(
+                    "this API profile does not support draft toggling",
+                )
+                .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+            }
+            body.insert("isDraft".to_string(), serde_json::Value::Bool(is_draft));
+        }
+        if let Some(auto_complete) = &patch.auto_complete {
+            match auto_complete {
+                Some(enable) => {
+                    if !self.capabilities.auto_complete_enable {
+                        return Err(PrClientError::unsupported_operation(
+                            "this API profile does not support enabling auto-complete",
+                        )
+                        .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+                    }
+                    let set_by_id = guid(&enable.set_by_id, "auto_complete_set_by")
+                        .map_err(|err| err.with_write_outcome(Some(PrWriteOutcome::NotApplied)))?;
+                    body.insert(
+                        "autoCompleteSetBy".to_string(),
+                        serde_json::json!({ "id": set_by_id }),
+                    );
+                    if let Some(options) = &enable.completion_options {
+                        let mut opts = serde_json::Map::new();
+                        opts.insert(
+                            "mergeStrategy".to_string(),
+                            serde_json::Value::String(options.merge_strategy.clone()),
+                        );
+                        if let Some(message) = &options.merge_commit_message {
+                            opts.insert(
+                                "mergeCommitMessage".to_string(),
+                                serde_json::Value::String(message.clone()),
+                            );
+                        }
+                        opts.insert(
+                            "deleteSourceBranch".to_string(),
+                            serde_json::Value::Bool(options.delete_source_branch),
+                        );
+                        opts.insert(
+                            "transitionWorkItems".to_string(),
+                            serde_json::Value::Bool(options.transition_work_items),
+                        );
+                        opts.insert(
+                            "bypassPolicy".to_string(),
+                            serde_json::Value::Bool(options.bypass_policy),
+                        );
+                        body.insert(
+                            "completionOptions".to_string(),
+                            serde_json::Value::Object(opts),
+                        );
+                    }
+                }
+                None => match self.capabilities.auto_complete_clear {
+                    Some(AutoCompleteClearEncoding::NilGuid) => {
+                        body.insert(
+                            "autoCompleteSetBy".to_string(),
+                            serde_json::json!({
+                                "id": "00000000-0000-0000-0000-000000000000"
+                            }),
+                        );
+                    }
+                    None => {
+                        return Err(PrClientError::unsupported_operation(
+                            "this API profile has no verified auto-complete clear encoding",
+                        )
+                        .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+                    }
+                },
+            }
         }
         let segments = vec![
             project_id,

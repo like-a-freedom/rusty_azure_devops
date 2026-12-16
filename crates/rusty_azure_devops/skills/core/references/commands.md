@@ -54,6 +54,8 @@ ado-cli list-pull-request-work-items --project P --repository R --pull-request-i
 ado-cli link-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77
 ado-cli unlink-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77 --confirm
 ado-cli get-pull-request-checks --project P --repository R --pull-request-id 42
+ado-cli set-pull-request-draft --project P --repository R --pull-request-id 42 --draft false
+ado-cli set-pull-request-auto-complete --project P --repository R --pull-request-id 42 --enabled true --strategy squash --expected-source-commit 0123456789abcdef0123456789abcdef01234567 --confirm
 ado-cli skills get core
 ado-cli help skills
 
@@ -426,6 +428,24 @@ current PR statuses, and CodeReview policy evaluations.
   keeps optional failures visible, preserves `target_url`/`details_url` and
   per-source errors, and never treats forbidden (`401`/`403`) or incomplete
   pages as empty.
+
+### `ado-cli set-pull-request-draft` and `set-pull-request-auto-complete`
+
+Publish or convert an active pull request's draft state, or arm/clear
+auto-complete for the authenticated caller.
+
+- `set-pull-request-draft` takes `--draft false` to publish or `--draft true`
+  to convert back to draft. Inactive pull requests fail with
+  `invalid_transition`, and converting to draft while auto-complete is enabled
+  is refused until auto-complete is disabled explicitly.
+- `set-pull-request-auto-complete` requires `--confirm` (exit 3 otherwise) in
+  both `--enabled true` and `--enabled false` modes. Enabling requires caller
+  identity, a published active pull request, `--strategy` (`noFastForward`,
+  `squash`, `rebase`, `rebaseMerge`), and `--expected-source-commit`; disabling
+  forbids `--strategy` and `--expected-source-commit`.
+- Both modes read back the pull request to verify `auto_complete_set_by` (and
+  absence on disable). When enabled, auto-complete can merge **future pushes**
+  to the source branch automatically once all policies pass.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

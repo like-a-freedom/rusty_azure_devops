@@ -83,6 +83,8 @@ const EXPECTED_TOOLS: &[&str] = &[
     "remove_pull_request_reviewer",
     "reply_pull_request_comment",
     "search_work_items",
+    "set_pull_request_auto_complete",
+    "set_pull_request_draft",
     "unlink_pull_request_work_item",
     "update_dashboard",
     "update_dashboard_widget",
@@ -1109,6 +1111,8 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("link_pull_request_work_item", false, false),
         ("unlink_pull_request_work_item", false, true),
         ("get_pull_request_checks", true, false),
+        ("set_pull_request_draft", false, false),
+        ("set_pull_request_auto_complete", false, true),
     ] {
         let descriptor = tools
             .iter()

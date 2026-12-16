@@ -3,9 +3,10 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    Branch, Change, Checks, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
-    PullRequestIdentity, PullRequestSummary, PullRequestToolResult, RelationState, Repository,
-    ReviewComment, Reviewer, ReviewerAck, Thread, VoteReceipt, WorkItemRef, Write,
+    AutoCompleteState, Branch, Change, Checks, CommentAck, Commit, FileDiff, Iteration, Page,
+    PrError, PullRequest, PullRequestIdentity, PullRequestSummary, PullRequestToolResult,
+    RelationState, Repository, ReviewComment, Reviewer, ReviewerAck, Thread, VoteReceipt,
+    WorkItemRef, Write,
 };
 use rusty_azure_devops::{escape_terminal, escape_terminal_inline};
 
@@ -563,5 +564,28 @@ fn thread_detail(thread: &Thread) {
         if let Some(content) = &comment.content {
             println!("    {}", escape_terminal_inline(content));
         }
+    }
+}
+
+pub(crate) fn auto_complete_state(written: &Write<AutoCompleteState>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    let state = &written.data;
+    println!(
+        "PR #{} auto-complete: {}",
+        state.pull_request_id,
+        if state.enabled { "enabled" } else { "disabled" }
+    );
+    if let Some(by) = &state.auto_complete_set_by {
+        println!("  set by: {}", who(by));
+    }
+    if let Some(strategy) = state
+        .completion_options
+        .as_ref()
+        .and_then(|opts| opts.merge_strategy.as_deref())
+    {
+        println!("  strategy: {}", escape_terminal_inline(strategy));
+    }
+    if let Some(note) = &state.future_push_note {
+        println!("  note: {}", escape_terminal_inline(note));
     }
 }

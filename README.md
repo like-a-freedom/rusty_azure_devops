@@ -79,6 +79,8 @@ Two binaries ship from `rusty_azure_devops`:
 | `link_pull_request_work_item` | `ado-cli link-pull-request-work-item` | Link a same-project WorkItem to a pull request with `/rev` protection |
 | `unlink_pull_request_work_item` | `ado-cli unlink-pull-request-work-item` | Remove an explicit pull request artifact link from a WorkItem after confirmation |
 | `get_pull_request_checks` | `ado-cli get-pull-request-checks` | Evaluate merge readiness, policies, statuses and live head stability |
+| `set_pull_request_draft` | `ado-cli set-pull-request-draft` | Publish a draft pull request or convert an active pull request back to draft |
+| `set_pull_request_auto_complete` | `ado-cli set-pull-request-auto-complete` | Enable or disable auto-complete for the authenticated user and verify on readback |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,

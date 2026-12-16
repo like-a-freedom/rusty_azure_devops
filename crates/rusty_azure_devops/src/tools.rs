@@ -17,8 +17,9 @@ use crate::domain::pull_request::{
     ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
     ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
     RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
-    UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams, VotePullRequestParams, Write,
+    SetPullRequestAutoCompleteParams, SetPullRequestDraftParams, UnlinkPullRequestWorkItemParams,
+    UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
+    VotePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -79,6 +80,8 @@ pub enum Tool {
     LinkPullRequestWorkItem,
     UnlinkPullRequestWorkItem,
     GetPullRequestChecks,
+    SetPullRequestDraft,
+    SetPullRequestAutoComplete,
 }
 
 impl Tool {
@@ -132,6 +135,8 @@ impl Tool {
         Tool::LinkPullRequestWorkItem,
         Tool::UnlinkPullRequestWorkItem,
         Tool::GetPullRequestChecks,
+        Tool::SetPullRequestDraft,
+        Tool::SetPullRequestAutoComplete,
     ];
 
     /// Tool names as a comma-separated string.
@@ -194,6 +199,8 @@ impl Tool {
             Tool::LinkPullRequestWorkItem => "link_pull_request_work_item",
             Tool::UnlinkPullRequestWorkItem => "unlink_pull_request_work_item",
             Tool::GetPullRequestChecks => "get_pull_request_checks",
+            Tool::SetPullRequestDraft => "set_pull_request_draft",
+            Tool::SetPullRequestAutoComplete => "set_pull_request_auto_complete",
         }
     }
 }
@@ -1268,6 +1275,42 @@ impl AdoMcpHandler {
         Ok(pull_request_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.get_pull_request_checks(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "set_pull_request_draft",
+        description = "Publish a draft pull request (draft=false) or convert an active pull request back to draft (draft=true). Refuses inactive pull requests and refuses converting to draft while auto-complete is enabled.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn set_pull_request_draft(
+        &self,
+        params: Parameters<PullRequestParameters<SetPullRequestDraftParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.set_pull_request_draft(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "set_pull_request_auto_complete",
+        description = "Enable or disable pull request auto-complete after explicit confirm=true and verify the stored setting by readback. Enabling requires caller identity, a published active PR, merge strategy and verified expected_source_commit; when enabled, auto-complete can merge future pushes automatically once policies pass.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::AutoCompleteState>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn set_pull_request_auto_complete(
+        &self,
+        params: Parameters<PullRequestParameters<SetPullRequestAutoCompleteParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.set_pull_request_auto_complete(params)
             })
             .await,
         ))

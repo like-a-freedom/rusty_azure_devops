@@ -254,7 +254,7 @@ impl PullRequestOperations {
                 title,
                 description,
                 target_ref_name: target,
-                status: None,
+                ..PullRequestPatch::default()
             };
             let written = client
                 .update_pull_request(

@@ -2,18 +2,19 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, AddPullRequestReviewerParams, Branch, Change, Checks, CommentAck,
-    Commit, CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
-    FileDiff, GetPullRequestChecksParams, GetPullRequestDiffParams, GetPullRequestParams,
-    GetPullRequestThreadParams, Iteration, LinkPullRequestWorkItemParams, ListBranchesParams,
-    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
-    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
-    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
-    PullRequestToolResult, ReactivatePullRequestParams, RelationState,
-    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, Repository, ReviewComment,
-    Reviewer, ReviewerAck, Thread, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams, VotePullRequestParams, VoteReceipt,
-    WorkItemRef,
+    AbandonPullRequestParams, AddPullRequestReviewerParams, AutoCompleteState, Branch, Change,
+    Checks, CommentAck, Commit, CreatePullRequestParams, CreatePullRequestThreadParams,
+    DeletePullRequestCommentParams, FileDiff, GetPullRequestChecksParams, GetPullRequestDiffParams,
+    GetPullRequestParams, GetPullRequestThreadParams, Iteration, LinkPullRequestWorkItemParams,
+    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
+    ListPullRequestWorkItemsParams, ListPullRequestsParams, ListRepositoriesParams, Page,
+    PullRequest, PullRequestSummary, PullRequestToolResult, ReactivatePullRequestParams,
+    RelationState, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, Repository,
+    ReviewComment, Reviewer, ReviewerAck, SetPullRequestAutoCompleteParams,
+    SetPullRequestDraftParams, Thread, UnlinkPullRequestWorkItemParams,
+    UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
+    VotePullRequestParams, VoteReceipt, WorkItemRef,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -231,6 +232,11 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
         "unlink_pull_request_work_item",
     ),
     ("get-pull-request-checks", "get_pull_request_checks"),
+    ("set-pull-request-draft", "set_pull_request_draft"),
+    (
+        "set-pull-request-auto-complete",
+        "set_pull_request_auto_complete",
+    ),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -1044,6 +1050,16 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<GetPullRequestChecksParams>(),
             tool_output_schema::<PullRequestToolResult<Checks>>(),
         ),
+        (
+            "set_pull_request_draft",
+            tool_input_schema::<SetPullRequestDraftParams>(),
+            tool_output_schema::<PullRequestToolResult<PullRequest>>(),
+        ),
+        (
+            "set_pull_request_auto_complete",
+            tool_input_schema::<SetPullRequestAutoCompleteParams>(),
+            tool_output_schema::<PullRequestToolResult<AutoCompleteState>>(),
+        ),
     ]
 }
 
@@ -1372,6 +1388,43 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "statuses": [],
                 "policy_evaluations": [],
                 "source_errors": []
+            }),
+        ),
+        (
+            "set_pull_request_draft",
+            json!({
+                "pull_request_id": 7,
+                "repository": {"id": repository_id, "name": "web"},
+                "title": "Change",
+                "status": "active",
+                "is_draft": false,
+                "reviewers": []
+            }),
+        ),
+        (
+            "set_pull_request_auto_complete",
+            json!({
+                "pull_request_id": 7,
+                "enabled": true,
+                "auto_complete_set_by": {
+                    "id": "20000000-0000-4000-8000-000000000001",
+                    "display_name": "Ada"
+                },
+                "completion_options": {
+                    "merge_strategy": "squash",
+                    "delete_source_branch": false,
+                    "transition_work_items": false,
+                    "bypass_policy": false
+                },
+                "future_push_note": "Auto-complete stays armed and can merge future pushes to the source branch as soon as all policies pass.",
+                "pull_request": {
+                    "pull_request_id": 7,
+                    "repository": {"id": repository_id, "name": "web"},
+                    "title": "Change",
+                    "status": "active",
+                    "is_draft": false,
+                    "reviewers": []
+                }
             }),
         ),
     ]
