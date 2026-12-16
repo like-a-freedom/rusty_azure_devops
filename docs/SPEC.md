@@ -16,7 +16,7 @@
 
 ## 2. Goals and scope
 
-Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools and two search/inspection tools, FR-12 and FR-13). Later increments add authoring, discussion, review, reviewers, Work Item links, and completion.
+Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools, two search/inspection tools and one create tool, FR-12, FR-13 and FR-14). Later increments add editing, lifecycle, discussion, review, reviewers, Work Item links, and completion.
 
 - Provide a convenient MCP interface and CLI for Azure DevOps Work Item, dashboard, and pull request operations.
 - Support external automations and agents through MCP stdio, and direct human/agent workflows through `ado-cli`.
@@ -128,6 +128,12 @@ FR-13: Pull request search and inspection
 - `get_pull_request` returns the full description, full SHA-1 source and target commits (when reported), merge status, reviewers with vote and required flag, closing metadata, auto-complete identity, completion options and fork source repository. Absent upstream values are omitted, never defaulted. A pull request reported for another repository or project than the addressed one is refused with `scope_unverified`.
 - Acceptance: loopback fixtures cover the default status, filter normalization and request parameters, paging and cursor scoping, preview and full description, wrong repository, missing versus forbidden, sparse and fork records and refusal of invalid input without a request.
 
+FR-14: Pull request creation
+- Increment 3 of the pull request extension (plan task T03): `create_pull_request` / `ado-cli create-pull-request`. It calls `PullRequestOperations` over the `PullRequestClient` port and returns `Write<PullRequest>` (`data`, `write_outcome`).
+- Input: project, repository, source and target branch (short or full `refs/heads/...`, normalized; equal refs are refused), title (1..400 characters, single line, no control characters), optional literal Markdown description (at most 4000 characters), and optional `draft` (default `false`). Source and target must differ, both branches must exist in the verified repository, and no active pull request may already connect the exact pair; both checks run before the write.
+- The create is one POST and is never retried. An active pull request found for the pair, or an upstream conflict, is refused with `duplicate_pull_request` and `write_outcome: not_applied`. A 5xx, timeout or lost response is `write_outcome_unknown` with `write_outcome: unknown` and a hint to search by branch pair instead of repeating the create. A 2xx response whose body cannot be read is `write_result_unavailable` with `write_outcome: applied`.
+- Acceptance: loopback fixtures cover the request body, duplicate-pair search before the POST, equal refs, blank or oversized title and description, missing branches, conflict mapping, lost response and accepted-without-body, with a single POST in every write case.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -188,7 +194,7 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 
 ## 7. MCP transport and tool contracts
 
-The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 25 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
+The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 26 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
 
 Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
 
@@ -211,7 +217,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional
@@ -270,7 +276,7 @@ output: `{ "ids": [1,2,3], "total": 3 }` (with details=true, the detailed record
 
 ## 10. Verification status
 
-Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, pull request repository/branch discovery, scoped cursors, bounded reads and write outcomes, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
+Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI subprocesses, and MCP stdio subprocesses. They cover request routing, API-version selection for 6.0/7.0/7.1, dashboard and widget CRUD contracts, pull request repository/branch discovery, pull request search and creation, scoped cursors, bounded reads and write outcomes, result classification, schemas, command parity, and shipped skills. The normal CI checks formatting, Clippy, workspace tests, and coverage on Linux.
 
 A Server 2020 session exercised dashboard and widget CRUD. The dashboard client also contains API-profile fixtures for 7.0 and 7.1, but fixtures and wire tests are not live-server acceptance. Server 2022/API 7.0 acceptance, Codex CLI host compatibility, and portal rendering are deferred. Query Tile settings therefore remain opaque; the implementation does not claim that a successful REST write renders as expected in the portal.
 
@@ -282,7 +288,7 @@ Windows CLI CI acceptance is deferred. Performance testing is not part of the pr
 
 - Azure DevOps Server installations can support different REST API profiles. The dashboard adapter accepts 6.0, 7.0, and 7.1; deployment compatibility depends on the actual server and permissions.
 - Dashboard APIs use preview endpoint versions. The local wire tests do not replace acceptance against each target server release.
-- Pull request endpoints require Code (Read) and, for later write increments, Code (Read & Write) scopes; Work Item or dashboard permissions do not grant repository access. On-prem servers may answer `401` when the scope or version is wrong. Pull request routes on Server are fixture-tested only; live E2E against a specific Server release has not been recorded.
+- Pull request endpoints require Code (Read) and, for pull request writes such as creation, Code (Read & Write) scopes; Work Item or dashboard permissions do not grant repository access. On-prem servers may answer `401` when the scope or version is wrong. Pull request routes on Server are fixture-tested only; live E2E against a specific Server release has not been recorded.
 - Dashboard and widget writes are not transactional as a group. A multi-widget dashboard setup can leave confirmed partial state; callers must reconcile by reading before continuing.
 - Widget settings are opaque. A successful API response does not prove that the Azure DevOps portal renders a widget or its configuration correctly.
 - Work Item attachments are not supported.

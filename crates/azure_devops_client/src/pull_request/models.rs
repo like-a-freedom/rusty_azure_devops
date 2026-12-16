@@ -167,15 +167,6 @@ pub struct PullRequestRecord {
     pub supports_iterations: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct CreatePrRequest {
-    pub title: String,
-    pub source_ref_name: String,
-    pub target_ref_name: String,
-    pub description: Option<String>,
-    pub is_draft: bool,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadPosition {

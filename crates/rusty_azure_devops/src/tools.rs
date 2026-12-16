@@ -9,8 +9,8 @@ use std::borrow::Cow;
 use std::future::Future;
 
 use crate::domain::pull_request::{
-    GetPullRequestParams, ListBranchesParams, ListPullRequestsParams, ListRepositoriesParams,
-    PrError, PullRequestToolResult,
+    CreatePullRequestParams, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
+    ListRepositoriesParams, PrError, PullRequestToolResult, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -48,6 +48,7 @@ pub enum Tool {
     ListBranches,
     ListPullRequests,
     GetPullRequest,
+    CreatePullRequest,
 }
 
 impl Tool {
@@ -78,6 +79,7 @@ impl Tool {
         Tool::ListBranches,
         Tool::ListPullRequests,
         Tool::GetPullRequest,
+        Tool::CreatePullRequest,
     ];
 
     /// Tool names as a comma-separated string.
@@ -117,6 +119,7 @@ impl Tool {
             Tool::ListBranches => "list_branches",
             Tool::ListPullRequests => "list_pull_requests",
             Tool::GetPullRequest => "get_pull_request",
+            Tool::CreatePullRequest => "create_pull_request",
         }
     }
 }
@@ -222,6 +225,19 @@ fn pull_request_result<T: Serialize + JsonSchema>(result: Result<T, PrError>) ->
     match result {
         Ok(data) => CallToolResult::structured(pull_request_envelope_json(
             PullRequestToolResult::success(data),
+        )),
+        Err(error) => CallToolResult::structured_error(pull_request_envelope_json(
+            PullRequestToolResult::<T>::failure(&error),
+        )),
+    }
+}
+
+fn pull_request_written_result<T: Serialize + JsonSchema>(
+    result: Result<Write<T>, PrError>,
+) -> CallToolResult {
+    match result {
+        Ok(written) => CallToolResult::structured(pull_request_envelope_json(
+            PullRequestToolResult::success_written(written),
         )),
         Err(error) => CallToolResult::structured_error(pull_request_envelope_json(
             PullRequestToolResult::<T>::failure(&error),
@@ -764,6 +780,24 @@ impl AdoMcpHandler {
         Ok(pull_request_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.get_pull_request(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "create_pull_request",
+        description = "Create a pull request between two existing branches of one repository. Source and target must already exist and no active pull request may connect the pair. The write is sent once; a lost response is reported as an unknown outcome, so search by branch pair instead of repeating the create.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn create_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<CreatePullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.create_pull_request(params)
             })
             .await,
         ))

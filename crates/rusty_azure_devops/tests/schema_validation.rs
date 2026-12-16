@@ -2,9 +2,9 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    Branch, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
-    ListRepositoriesParams, Page, PullRequest, PullRequestSummary, PullRequestToolResult,
-    Repository,
+    Branch, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
+    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
+    PullRequestToolResult, Repository,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -187,6 +187,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("list-branches", "list_branches"),
     ("list-pull-requests", "list_pull_requests"),
     ("get-pull-request", "get_pull_request"),
+    ("create-pull-request", "create_pull_request"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -885,6 +886,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<GetPullRequestParams>(),
             tool_output_schema::<PullRequestToolResult<PullRequest>>(),
         ),
+        (
+            "create_pull_request",
+            tool_input_schema::<CreatePullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<PullRequest>>(),
+        ),
     ]
 }
 
@@ -941,6 +947,16 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                     "vote": 10,
                     "is_required": true
                 }]
+            }),
+        ),
+        (
+            "create_pull_request",
+            json!({
+                "pull_request_id": 7,
+                "repository": {"id": repository_id},
+                "status": "active",
+                "source_commit_id": object_id,
+                "reviewers": []
             }),
         ),
     ]
@@ -1091,6 +1107,76 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
     ] {
         assert!(!jsonschema::is_valid(&branches, &invalid), "{invalid}");
     }
+
+    let create = root_schema::<CreatePullRequestParams>();
+    let props = properties(&create);
+    assert_eq!(props["source"]["minLength"], 1);
+    assert_eq!(props["source"]["maxLength"], 256);
+    assert_eq!(props["target"]["minLength"], 1);
+    assert_eq!(props["target"]["maxLength"], 256);
+    assert_eq!(props["title"]["minLength"], 1);
+    assert_eq!(props["title"]["maxLength"], 400);
+    assert_eq!(props["description"]["maxLength"], 4000);
+    assert_eq!(
+        create["required"],
+        json!(["project", "repository", "source", "target", "title"])
+    );
+    for valid in [
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "source": "feature/x",
+            "target": "main",
+            "title": "Change",
+            "description": "Markdown\n",
+            "draft": true
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "source": "refs/heads/feature/x",
+            "target": "refs/heads/main",
+            "title": "x".repeat(400),
+            "description": "é".repeat(4000)
+        }),
+    ] {
+        assert!(jsonschema::is_valid(&create, &valid), "{valid}");
+    }
+    for invalid in [
+        json!({"project": "Delivery", "repository": "web", "source": "a", "target": "b"}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "source": "a",
+            "target": "b",
+            "title": ""
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "source": "a",
+            "target": "b",
+            "title": "x".repeat(401)
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "source": "a",
+            "target": "b",
+            "title": "ok",
+            "description": "x".repeat(4001)
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "source": "a",
+            "target": "b",
+            "title": "ok",
+            "unknown": true
+        }),
+    ] {
+        assert!(!jsonschema::is_valid(&create, &invalid), "{invalid}");
+    }
 }
 
 #[test]
@@ -1122,6 +1208,18 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "/limit",
                 "/cursor",
             ],
+        ),
+        (
+            "create_pull_request",
+            root_schema::<CreatePullRequestParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "source": "feature/x",
+                "target": "main",
+                "title": "Change"
+            }),
+            vec!["/description", "/draft"],
         ),
     ];
 

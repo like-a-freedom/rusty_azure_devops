@@ -320,8 +320,7 @@
           "const": true
         },
         "reason": false,
-        "retry_after_seconds": false,
-        "write_outcome": false
+        "retry_after_seconds": false
       },
       "required": [
         "data"
@@ -366,7 +365,7 @@
     },
     "write_outcome": {
       "$ref": "#/$defs/PrWriteOutcome",
-      "description": "Present for mutations only."
+      "description": "Present for mutations, on success and on refusal."
     }
   },
   "required": [

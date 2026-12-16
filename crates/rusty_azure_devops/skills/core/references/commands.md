@@ -31,6 +31,7 @@ ado-cli list-repositories --project P --limit 50
 ado-cli list-branches --project P --repository R --prefix release/
 ado-cli list-pull-requests --project P --repository R --status all --limit 50
 ado-cli get-pull-request --project P --repository R --pull-request-id 42
+ado-cli create-pull-request --project P --repository R --source feature/x --target main --title T --description D
 ado-cli skills get core
 ado-cli help skills
 
@@ -212,7 +213,27 @@ Read-only search and inspection of pull requests.
 - A pull request that belongs to another repository or project than the one
   addressed is refused with `scope_unverified`.
 
-Both discovery commands and both pull request read commands use the shared envelope. Their reason tokens include
+### `ado-cli create-pull-request`
+
+Create one pull request between two existing branches of one repository.
+
+- `--project`, `--repository`, `--source`, `--target` and `--title` are
+  required. Source and target take a short (`feature/x`) or full
+  (`refs/heads/feature/x`) name, are normalized to `refs/heads/...`, and must
+  differ. Both branches must exist in the verified repository.
+- `--title` is 1..400 characters on a single line. `--description` is literal
+  Markdown of at most 4000 characters. `--draft` creates the pull request as a
+  draft (default: published).
+- The command refuses with `duplicate_pull_request` before writing when an
+  active pull request already connects the exact branch pair.
+- The write is a single POST and is never retried. Success prints
+  `write_outcome: applied` beside the new pull request. A lost response is
+  `write_outcome_unknown` with `write_outcome: unknown`; search by branch pair
+  instead of repeating the create. A 2xx response with an unreadable body is
+  `write_result_unavailable` with `write_outcome: applied`; read the pull
+  request by the returned ID to confirm.
+
+All discovery, read and create commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,
 `not_found`, `scope_unverified`, `unsupported_api_version`,
 `unsupported_operation`, `upstream_rejected`, `upstream_unavailable`,
@@ -221,8 +242,10 @@ Both discovery commands and both pull request read commands use the shared envel
 `stale_source`, `stale_anchor`, `identity_unavailable`,
 `ambiguous_relation`, `policy_blocked`, `checks_incomplete`,
 `merge_conflict`, `write_outcome_unknown`, `write_result_unavailable` and
-`confirmation_required`. A discovery read returns only the applicable read
-tokens; the pull request reference lists the recovery step for each.
+`confirmation_required`. A read returns only the applicable read tokens; a
+create adds `duplicate_pull_request`, `write_outcome_unknown` and
+`write_result_unavailable`. The pull request reference lists the recovery step
+for each.
 
 ### Dashboard commands
 

@@ -2,12 +2,14 @@
 
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
-permissions. This reference currently covers repository and branch discovery
-and pull request search and inspection; later increments extend it with
-authoring, discussion, review, reviewers, Work Item links and completion.
+permissions. This reference covers repository and branch discovery, pull
+request search, inspection and creation; later increments extend it with
+editing, lifecycle, discussion, review, reviewers, Work Item links and
+completion.
 
 The commands below are the operations the `list_repositories`,
-`list_branches`, `list_pull_requests` and `get_pull_request` tools expose.
+`list_branches`, `list_pull_requests`, `get_pull_request` and
+`create_pull_request` tools expose.
 
 ## Before anything else
 
@@ -53,6 +55,33 @@ ado-cli get-pull-request --project 'Delivery' --repository 'Web App' \
 - A missing pull request is `not_found`. A pull request the PAT cannot see
   may be reported the same way, so check the PAT scope before concluding it
   does not exist.
+
+## Creating a pull request
+
+```bash
+ado-cli create-pull-request --project 'Delivery' --repository 'Web App' \
+  --source feature/login --target main --title 'Add login' \
+  --description 'Adds the login page' --json
+```
+
+- Source and target are branch names (short or full `refs/heads/...`),
+  normalized and required to differ. Both branches must exist in the verified
+  repository; a missing branch is `not_found` before any write.
+- `--title` is 1..400 characters on one line; `--description` is literal
+  Markdown up to 4000 characters; `--draft` creates a draft (default:
+  published).
+- Before writing, the command searches active pull requests for the exact
+  branch pair. An existing one is refused with `duplicate_pull_request` and
+  `write_outcome: not_applied`; no POST is sent.
+- The create is one POST and is never retried. On success the envelope carries
+  `write_outcome: applied` and the full new pull request.
+- A 5xx, timeout or lost response is `write_outcome_unknown` with
+  `write_outcome: unknown`. Do **not** repeat the create: run
+  `list-pull-requests --project ... --status all --source <source> --target <target>`
+  and use the pull request that matches, if any. A stale duplicate is removed
+  later with the lifecycle commands, not re-created.
+- A 2xx response whose body cannot be read is `write_result_unavailable` with
+  `write_outcome: applied`. Read the pull request by ID to confirm its state.
 
 ## Selecting branches
 
@@ -127,10 +156,15 @@ are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
 | `upstream_unavailable` | Azure DevOps was unreachable or failed; retry the read when service returns |
 | `throttled` | Wait for `retry_after_seconds` when present, then read again |
 | `response_too_large` | Narrow the request; the decoded response exceeded the 8 MiB limit |
+| `duplicate_pull_request` | An active pull request already connects the branch pair; read it instead of creating another |
+| `write_outcome_unknown` | The write may have been applied; read the target scope and reconcile before writing again |
+| `write_result_unavailable` | The write was applied but not described; read the object by ID to confirm its state |
 
 ## Recovery
 
 - A rejected cursor means re-read from page one and reconcile by GUID rather
   than assuming the page is empty.
 - A failed read changes nothing; there is no partial state to undo.
+- An unknown create outcome is reconciled by searching the branch pair, never
+  by repeating the create.
 - Never delete or rewrite branch data as part of discovery recovery.

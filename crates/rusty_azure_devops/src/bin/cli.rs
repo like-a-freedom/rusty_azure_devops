@@ -8,8 +8,8 @@ mod dashboard;
 mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
-    GetPullRequestParams, ListBranchesParams, ListPullRequestsParams, ListRepositoriesParams,
-    PullRequestStatusFilter,
+    CreatePullRequestParams, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
+    ListRepositoriesParams, PullRequestStatusFilter,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -688,6 +688,37 @@ enum Command {
         pull_request_id: u32,
     },
 
+    /// Pull requests: create a pull request between two existing branches.
+    CreatePullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Existing source branch, short or full (refs/heads/...).
+        #[arg(long)]
+        source: String,
+
+        /// Existing target branch, short or full (refs/heads/...).
+        #[arg(long)]
+        target: String,
+
+        /// Pull request title.
+        #[arg(long)]
+        title: String,
+
+        /// Description as literal Markdown.
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Create the pull request as a draft.
+        #[arg(long)]
+        draft: bool,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1080,6 +1111,7 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::ListBranches { .. }
             | Command::ListPullRequests { .. }
             | Command::GetPullRequest { .. }
+            | Command::CreatePullRequest { .. }
     )
 }
 
@@ -1687,6 +1719,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::pull_request_detail,
+            );
+        }
+        Command::CreatePullRequest {
+            project,
+            repository,
+            source,
+            target,
+            title,
+            description,
+            draft,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .create_pull_request(CreatePullRequestParams {
+                        project,
+                        repository,
+                        source,
+                        target,
+                        title,
+                        description,
+                        draft: draft.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::created,
             );
         }
     }

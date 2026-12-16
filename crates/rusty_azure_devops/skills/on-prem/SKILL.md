@@ -13,4 +13,4 @@ For API versions, comment fallback, certificates, and dashboard permissions,
 run `ado-cli skills get on-prem --ref references/limitations.md`.
 Pull requests use the same collection URL and have their own REST profile and
 permissions; that reference lists the version mapping, fixture limits and the
-Code scope the repository routes need.
+Code scope the repository routes and pull request writes need.

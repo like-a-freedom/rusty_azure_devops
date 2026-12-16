@@ -33,7 +33,7 @@ The project or team area in which a Dashboard is addressed. A team scope carries
 _Avoid_: owner (scope does not grant or transfer permissions)
 
 **Tool**:
-One of the 25 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and four Pull Request operations (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
+One of the 26 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and five Pull Request operations (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
 _Avoid_: command (the CLI name), tool name, handler method
 
 **Relation**:
@@ -73,8 +73,12 @@ The narrow port for Azure Repos pull request REST operations (`PullRequestClient
 _Avoid_: pull request service, dashboard client
 
 **PullRequestOperations**:
-The shared use-case layer for pull request discovery, search and inspection (and later increments). It validates selectors, prefixes, limits and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, and emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
+The shared use-case layer for pull request discovery, search, inspection and creation (and later increments). It validates selectors, prefixes, limits, titles, descriptions and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, checks branches and the active branch pair before a create, and emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
 _Avoid_: pull request handler, Git service
+
+**PullRequest Write**:
+A confirmed pull request mutation (`Write<T>`): the stored `data` plus `write_outcome` (`not_applied` | `unknown` | `applied`). `not_applied` means the request was refused before or by the server, `unknown` means the response was lost after the request was sent, and `applied` means Azure DevOps acknowledged the change. An `unknown` outcome is reconciled by reading the target scope, never by repeating the write.
+_Avoid_: retry, patch result
 
 **Page**:
 One bounded slice of a pull request list (`{items, next_cursor}`) with a versioned opaque cursor bound to the operation, API profile, normalized scope, filter and offset. `next_cursor` is explicitly `null` on the last page; a cursor presented under another scope is refused with `invalid_input` before any request is sent.

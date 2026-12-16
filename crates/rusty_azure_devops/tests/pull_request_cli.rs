@@ -126,6 +126,7 @@ fn pull_request_commands_are_discoverable_in_help() {
         "list-branches",
         "list-pull-requests",
         "get-pull-request",
+        "create-pull-request",
     ] {
         let line = help
             .lines()
@@ -134,6 +135,29 @@ fn pull_request_commands_are_discoverable_in_help() {
         assert!(
             line.contains("Pull requests:"),
             "{command} must announce its group: {line}"
+        );
+    }
+
+    let create_help = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["create-pull-request", "--help"])
+        .env("HOME", isolated_home())
+        .output()
+        .expect("run create-pull-request --help");
+    assert_eq!(create_help.status.code(), Some(0));
+    let create_help = String::from_utf8_lossy(&create_help.stdout);
+    for flag in [
+        "--project",
+        "--repository",
+        "--source",
+        "--target",
+        "--title",
+        "--description",
+        "--draft",
+        "--json",
+    ] {
+        assert!(
+            create_help.contains(flag),
+            "the help must document {flag}: {create_help}"
         );
     }
 
@@ -705,4 +729,121 @@ async fn pull_request_refusals_use_stderr_and_clap_errors_exit_two() {
         ],
     );
     assert_eq!(usage.status, Some(2));
+}
+
+#[tokio::test]
+async fn create_pull_request_reports_the_write_outcome_and_detail() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    for (ref_short, last) in [("feature/login", 'a'), ("main", 'b')] {
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+            )))
+            .and(query_param("api-version", "6.0"))
+            .and(query_param("filter", format!("heads/{ref_short}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 1,
+                "value": [branch(&format!("refs/heads/{ref_short}"), last)]
+            })))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 0,
+            "value": []
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "pullRequestId": 42,
+            "title": "Add login",
+            "description": "Adds login",
+            "status": "active",
+            "isDraft": true,
+            "sourceRefName": "refs/heads/feature/login",
+            "targetRefName": "refs/heads/main",
+            "createdBy": {
+                "id": "20000000-0000-4000-8000-000000000001",
+                "displayName": "Ada"
+            },
+            "repository": {
+                "id": REPO_A,
+                "name": "Web App",
+                "webUrl": "https://example.invalid/web",
+                "project": {"id": PROJECT, "name": "Delivery"}
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    let args = [
+        "create-pull-request",
+        "--project",
+        "Delivery",
+        "--repository",
+        "Web App",
+        "--source",
+        "feature/login",
+        "--target",
+        "main",
+        "--title",
+        "Add login",
+        "--description",
+        "Adds login",
+        "--draft",
+    ];
+    let json_run = run(&server, &[&args[..], &["--json"]].concat());
+    assert_eq!(json_run.status, Some(0), "stderr: {}", json_run.stderr);
+    assert!(json_run.stderr.is_empty(), "stderr: {}", json_run.stderr);
+    let envelope = json(&json_run.stdout);
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["write_outcome"], "applied");
+    assert_eq!(envelope["data"]["pull_request_id"], 42);
+    assert_eq!(envelope["data"]["is_draft"], true);
+
+    let human = run(&server, &args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    for expected in ["Write outcome: applied", "#42", "[draft]", "Add login"] {
+        assert!(
+            human.stdout.contains(expected),
+            "{expected}: {}",
+            human.stdout
+        );
+    }
+
+    let refusal = run(
+        &server,
+        &[
+            "create-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--source",
+            "main",
+            "--target",
+            "main",
+            "--title",
+            "Add login",
+            "--json",
+        ],
+    );
+    assert_eq!(refusal.status, Some(1));
+    assert!(refusal.stdout.is_empty(), "stdout: {}", refusal.stdout);
+    let envelope = json(&refusal.stderr);
+    assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["reason"], "invalid_input");
+    assert_eq!(envelope["write_outcome"], "not_applied");
 }

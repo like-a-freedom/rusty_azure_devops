@@ -4,7 +4,7 @@
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
     Branch, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
-    PullRequestToolResult, Repository,
+    PullRequestToolResult, Repository, Write,
 };
 use rusty_azure_devops::escape_terminal_inline;
 
@@ -29,6 +29,29 @@ pub(crate) fn report<T: serde::Serialize>(
                 print_envelope(data);
             } else {
                 human(&data);
+            }
+        }
+        Err(error) => CommandError::from(error).report(json),
+    }
+}
+
+/// Report a mutation: JSON goes out as the written envelope, text as a digest
+/// beside the write outcome.
+pub(crate) fn report_write<T: serde::Serialize>(
+    result: Result<Write<T>, PrError>,
+    json: bool,
+    human: impl FnOnce(&Write<T>),
+) {
+    match result {
+        Ok(written) => {
+            if json {
+                let envelope = PullRequestToolResult::success_written(written);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&envelope).unwrap_or_else(|_| "{}".to_string())
+                );
+            } else {
+                human(&written);
             }
         }
         Err(error) => CommandError::from(error).report(json),
@@ -169,4 +192,9 @@ pub(crate) fn pull_request_detail(pull_request: &PullRequest) {
         println!();
         println!("{}", escape_terminal_inline(description));
     }
+}
+
+pub(crate) fn created(written: &Write<PullRequest>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    pull_request_detail(&written.data);
 }

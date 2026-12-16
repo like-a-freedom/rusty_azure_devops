@@ -1,6 +1,6 @@
 ---
 name: core
-description: "Use ado-cli to work with Azure DevOps work items, saved queries, dashboards, widgets, and Git repositories, branches and pull request search and inspection."
+description: "Use ado-cli to work with Azure DevOps work items, saved queries, dashboards, widgets, and Git repositories, branches, pull request search, inspection and creation."
 ---
 
 # Azure DevOps CLI
@@ -16,6 +16,7 @@ description: "Use ado-cli to work with Azure DevOps work items, saved queries, d
 | Run a saved query | `ado-cli get-query-results --help` |
 | Find dashboards | `ado-cli list-dashboards --project <PROJECT> --json` |
 | Find Git repositories or branches | `ado-cli list-repositories --project <PROJECT> --json` |
+| Create a pull request | `ado-cli create-pull-request --project <PROJECT> --repository <REPOSITORY> --source <BRANCH> --target <BRANCH> --title <TITLE>` |
 
 Load only the reference you need with `ado-cli skills get core --ref references/<file>.md`.
 
@@ -23,7 +24,7 @@ Load only the reference you need with `ado-cli skills get core --ref references/
 |---|---|
 | `commands.md` | Command map, JSON results, exit codes, or authentication |
 | `dashboards.md` | Dashboard scope, widget settings, writes, or recovery |
-| `pull-requests.md` | Repository and branch discovery, pull request search and inspection, profiles, paging, or cursor recovery |
+| `pull-requests.md` | Repository and branch discovery, pull request search, inspection and creation, write recovery, profiles, paging, or cursor recovery |
 | `fields.md` | Field names or description round-trips |
 | `wiql.md` | WIQL syntax and examples |
 

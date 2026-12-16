@@ -56,6 +56,7 @@ Two binaries ship from `rusty_azure_devops`:
 | `list_branches` | `ado-cli list-branches` | List branches under `refs/heads/` in one repository, filtered by prefix |
 | `list_pull_requests` | `ado-cli list-pull-requests` | Search pull requests (active by default) by repository, status, creator, reviewer, source and target |
 | `get_pull_request` | `ado-cli get-pull-request` | Read one pull request with full description, commits, merge status and reviewers |
+| `create_pull_request` | `ado-cli create-pull-request` | Create a pull request between two existing branches, once, with a reported write outcome |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,
@@ -68,8 +69,10 @@ Server 2020 profile, missing dashboard permissions returned `401` with an empty
 body while Work Item reads still succeeded; other server profiles may report
 authorization failures differently.
 
-Pull request discovery and inspection tools share the same result envelope as the
-dashboard tools. They are scoped to one project and repository, resolve names
+Pull request discovery, inspection and creation tools share the same result envelope as the
+dashboard tools. Creation checks both branches and the active branch pair before one
+POST; a lost response is reported as `write_outcome: unknown`, so search by branch
+pair instead of repeating the create. They are scoped to one project and repository, resolve names
 to canonical GUIDs before scoped requests, return full branch refs and 40-char
 object IDs, and bind each paging cursor to the operation, API profile, scope
 and filter. `list-branches --prefix release/` selects branch names by prefix;

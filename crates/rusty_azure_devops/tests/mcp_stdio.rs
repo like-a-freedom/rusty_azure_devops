@@ -46,6 +46,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "add_comment",
     "add_dashboard_widget",
     "create_dashboard",
+    "create_pull_request",
     "create_work_item",
     "delete_dashboard",
     "delete_dashboard_widget",
@@ -983,6 +984,32 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
     assert!(structured["hint"].is_string());
     let refusal_envelope = structured.clone();
 
+    // A create that cannot succeed locally is a structured refusal, not a
+    // protocol error, and must carry its write outcome.
+    let create_refusal = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "create_pull_request",
+                "arguments": {
+                    "project": "Delivery",
+                    "repository": "web",
+                    "source": "main",
+                    "target": "refs/heads/main",
+                    "title": "Change"
+                }
+            }),
+        )
+        .await;
+    let result = assert_ok(&create_refusal, "create refusal is a tool result");
+    assert_eq!(result["isError"], true, "a refusal sets isError: {result}");
+    let structured = result["structuredContent"].clone();
+    assert_eq!(structured["ok"], false);
+    assert_eq!(structured["reason"], "invalid_input");
+    assert_eq!(structured["write_outcome"], "not_applied");
+    assert!(structured["detail"].is_string());
+    assert!(structured["hint"].is_string());
+
     let list = harness.request("tools/list", json!({})).await;
     let tools = assert_ok(&list, "tools/list")["tools"]
         .as_array()
@@ -990,18 +1017,28 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         .expect("tools array");
     let schemas_directory =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
-    for name in [
-        "list_repositories",
-        "list_branches",
-        "list_pull_requests",
-        "get_pull_request",
+    for (name, expected_read_only) in [
+        ("list_repositories", true),
+        ("list_branches", true),
+        ("list_pull_requests", true),
+        ("get_pull_request", true),
+        ("create_pull_request", false),
     ] {
         let descriptor = tools
             .iter()
             .find(|tool| tool["name"] == name)
             .unwrap_or_else(|| panic!("{name} missing from tools/list"));
-        assert_eq!(descriptor["annotations"]["readOnlyHint"], true);
+        assert_eq!(
+            descriptor["annotations"]["readOnlyHint"], expected_read_only,
+            "{name}: readOnlyHint"
+        );
         assert_eq!(descriptor["annotations"]["destructiveHint"], false);
+        if name == "create_pull_request" {
+            assert_eq!(
+                descriptor["annotations"]["idempotentHint"], false,
+                "a create is not idempotent"
+            );
+        }
         for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {
             let path = schemas_directory.join(format!("{name}{suffix}.schema.json"));
             let published: Value = serde_json::from_slice(

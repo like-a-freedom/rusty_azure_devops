@@ -513,6 +513,16 @@ pub struct PullRequestSearch {
     pub top: u32,
 }
 
+/// A new pull request. Both refs are full `refs/heads/...` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewPullRequest {
+    pub title: String,
+    pub source_ref_name: String,
+    pub target_ref_name: String,
+    pub description: Option<String>,
+    pub is_draft: bool,
+}
+
 /// Public port for the Git pull request surface.
 #[async_trait]
 pub trait PullRequestClient: Send + Sync {
@@ -557,6 +567,17 @@ pub trait PullRequestClient: Send + Sync {
         pull_request_id: i64,
         deadline: PrRequestDeadline,
     ) -> Result<PullRequest, PrClientError>;
+
+    /// Create a pull request. The request is dispatched at most once; an
+    /// acknowledged write whose body cannot be read is
+    /// [`PrMutation::AppliedWithoutResult`].
+    async fn create_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        new: &NewPullRequest,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequest>, PrClientError>;
 }
 
 /// Narrow port for revision-guarded WorkItem artifact links.
@@ -989,6 +1010,58 @@ impl PullRequestClient for AzurePullRequestClient {
             ));
         }
         Ok(pull_request)
+    }
+
+    async fn create_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        new: &NewPullRequest,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequest>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        let repository_id = guid(repository_id, "repository_id")?;
+        let source = ref_name(&new.source_ref_name)?;
+        let target = ref_name(&new.target_ref_name)?;
+        if new.title.trim().is_empty() {
+            return Err(PrClientError::invalid_argument("title must not be blank")
+                .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        let mut body = serde_json::json!({
+            "sourceRefName": source,
+            "targetRefName": target,
+            "title": new.title,
+            "isDraft": new.is_draft,
+        });
+        if let Some(description) = &new.description {
+            body["description"] = serde_json::Value::String(description.clone());
+        }
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "pullrequests".to_string(),
+        ];
+        let dispatch = self
+            .dispatch(
+                "create_pull_request",
+                Method::POST,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(body);
+        let written: PrMutation<PullRequestRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(record) if record.pull_request_id > 0 => {
+                match PullRequest::try_from(record) {
+                    Ok(pull_request) => PrMutation::Applied(pull_request),
+                    Err(_) => PrMutation::AppliedWithoutResult,
+                }
+            }
+            _ => PrMutation::AppliedWithoutResult,
+        })
     }
 }
 

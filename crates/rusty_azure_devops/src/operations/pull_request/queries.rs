@@ -271,7 +271,7 @@ fn summarize(
     })
 }
 
-fn detail(
+pub(super) fn detail(
     pull_request: port::PullRequest,
     project_id: &str,
     repository_id: &str,

@@ -6,9 +6,11 @@
 //!
 //! The published behavior is documented in `docs/pull-requests-design.md`.
 
+pub mod authoring;
 pub mod queries;
 pub mod repositories;
 
+pub use authoring::*;
 pub use queries::*;
 pub use repositories::*;
 
@@ -228,6 +230,31 @@ impl From<ClientWriteOutcome> for PrWriteOutcome {
     }
 }
 
+/// A confirmed mutation: the stored data and what is known about the write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Write<T> {
+    pub data: T,
+    pub write_outcome: PrWriteOutcome,
+}
+
+impl<T> Write<T> {
+    /// A write Azure DevOps acknowledged.
+    pub fn applied(data: T) -> Self {
+        Self {
+            data,
+            write_outcome: PrWriteOutcome::Applied,
+        }
+    }
+
+    /// A request that was valid but changed nothing.
+    pub fn unchanged(data: T) -> Self {
+        Self {
+            data,
+            write_outcome: PrWriteOutcome::NotApplied,
+        }
+    }
+}
+
 /// A classified pull request failure with a stable token, a readable detail, a
 /// next step and, for writes, what is known about the outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -337,7 +364,7 @@ pub struct PullRequestToolResult<T> {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     hint: Option<String>,
-    /// Present for mutations only.
+    /// Present for mutations, on success and on refusal.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "PrWriteOutcome")]
     write_outcome: Option<PrWriteOutcome>,
@@ -358,7 +385,6 @@ fn distinguish_result_outcomes(schema: &mut Schema) {
                     "reason": false,
                     "detail": false,
                     "hint": false,
-                    "write_outcome": false,
                     "retry_after_seconds": false
                 }
             },
@@ -380,6 +406,19 @@ impl<T> PullRequestToolResult<T> {
             detail: None,
             hint: None,
             write_outcome: None,
+            retry_after_seconds: None,
+        }
+    }
+
+    /// A successful mutation, with its write outcome beside the data.
+    pub fn success_written(write: Write<T>) -> Self {
+        Self {
+            ok: true,
+            data: Some(write.data),
+            reason: None,
+            detail: None,
+            hint: None,
+            write_outcome: Some(write.write_outcome),
             retry_after_seconds: None,
         }
     }

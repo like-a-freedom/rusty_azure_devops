@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "description": "Description as literal Markdown, at most 4000 characters.",
+      "maxLength": 4000,
+      "type": "string"
+    },
+    "draft": {
+      "description": "Create the pull request as a draft. `false` by default.",
+      "type": "boolean"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "repository": {
+      "description": "Repository name or GUID. Source and target live in this repository.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "source": {
+      "description": "Existing source branch, short or full (`refs/heads/...`).",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "target": {
+      "description": "Existing target branch, short or full (`refs/heads/...`).",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "title": {
+      "description": "Title, 1 to 400 characters.",
+      "maxLength": 400,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "source",
+    "target",
+    "title"
+  ],
+  "type": "object"
+}

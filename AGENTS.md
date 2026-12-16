@@ -22,7 +22,7 @@ See `CONTEXT.md` for canonical terms. Key ones:
 
 - **WorkItem** — tracked unit of work in Azure DevOps (not "ticket", "issue", or "task")
 - **AzureError** — error type used by `AzureDevOpsClient` (`Http(HttpError)` | `Config` | `NotImplemented`); Dashboard operations use `DashboardClientError` / `DashboardError` with stable dashboard reason tokens
-- **Tool** — one of 21 MCP operations: the ten WorkItem/project/query/comment tools and eleven dashboard tools (`list_teams`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `list_dashboard_widget_types`, `get_dashboard_widget`, `add_dashboard_widget`, `update_dashboard_widget`, `delete_dashboard_widget`); the `Tool` enum is the single source of truth for MCP tools
+- **Tool** — one of 26 MCP operations: the ten WorkItem/project/query/comment tools, eleven dashboard tools (`list_teams`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `list_dashboard_widget_types`, `get_dashboard_widget`, `add_dashboard_widget`, `update_dashboard_widget`, `delete_dashboard_widget`) and five pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`); the `Tool` enum is the single source of truth for MCP tools
 - **Relation** — typed link between two Work Items (not "link")
 - **Comment** — entry in a Work Item's discussion thread
 - **Patch Document** — JSON Patch array `{op, path, value}` sent to Azure DevOps

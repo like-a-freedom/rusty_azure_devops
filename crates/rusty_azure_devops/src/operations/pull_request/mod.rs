@@ -4,6 +4,7 @@
 //! paging over the pull request REST port. It never sees a token, raw JSON
 //! arguments or a `clap` parse result.
 
+mod authoring;
 mod queries;
 mod repositories;
 
