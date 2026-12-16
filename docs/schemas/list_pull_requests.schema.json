@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "creator_id": {
+      "description": "Author identity GUID.",
+      "maxLength": 36,
+      "minLength": 36,
+      "type": "string"
+    },
+    "cursor": {
+      "description": "Opaque continuation cursor from a previous page.",
+      "maxLength": 2048,
+      "minLength": 1,
+      "type": "string"
+    },
+    "limit": {
+      "description": "Page size, 50 by default, at most 100.",
+      "format": "uint32",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "repository": {
+      "description": "Restrict the search to one repository (name or GUID).",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "reviewer_id": {
+      "description": "Reviewer identity GUID.",
+      "maxLength": 36,
+      "minLength": 36,
+      "type": "string"
+    },
+    "source": {
+      "description": "Source branch, short (`feature/x`) or full (`refs/heads/feature/x`).",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "status": {
+      "description": "`active` by default. `all` includes abandoned and completed.",
+      "enum": [
+        "active",
+        "abandoned",
+        "completed",
+        "all"
+      ],
+      "type": "string"
+    },
+    "target": {
+      "description": "Target branch, short (`main`) or full (`refs/heads/main`).",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "project"
+  ],
+  "type": "object"
+}

@@ -29,6 +29,8 @@ ado-cli update-dashboard-widget D W --project-id UUID --scope project --if-revis
 ado-cli delete-dashboard-widget D W --project-id UUID --scope project --if-revision 3 --confirm-name NAME
 ado-cli list-repositories --project P --limit 50
 ado-cli list-branches --project P --repository R --prefix release/
+ado-cli list-pull-requests --project P --repository R --status all --limit 50
+ado-cli get-pull-request --project P --repository R --pull-request-id 42
 ado-cli skills get core
 ado-cli help skills
 
@@ -188,7 +190,29 @@ under `refs/heads/` in one repository.
   `refs/heads/...` names. Refs outside `refs/heads/` or outside the prefix
   are excluded.
 
-Both commands use the shared envelope. Their reason tokens include
+### `ado-cli list-pull-requests` and `ado-cli get-pull-request`
+
+Read-only search and inspection of pull requests.
+
+- `list-pull-requests` needs `--project`. `--repository` narrows the search
+  to one repository (name or GUID); without it the whole project is searched.
+- `--status` is `active` (default), `abandoned`, `completed` or `all`.
+- `--creator-id` and `--reviewer-id` take identity GUIDs. `--source` and
+  `--target` take a short (`feature/x`) or full (`refs/heads/feature/x`)
+  branch name. Tags and other namespaces are refused with `invalid_input`.
+- `--limit` is 1..100 (default 50). `--cursor` is the opaque `next_cursor`
+  of the previous page. A cursor is bound to the project, repository and
+  every filter, so changing a filter needs a new first page.
+- List items carry a description preview of at most 400 characters and
+  `description_truncated`. Read the pull request for the full text.
+- `get-pull-request` needs `--project`, `--repository` and
+  `--pull-request-id`. It returns the full description, source and target
+  commit IDs, merge status, reviewers with votes, auto-complete and
+  completion settings when present. Absent upstream values stay absent.
+- A pull request that belongs to another repository or project than the one
+  addressed is refused with `scope_unverified`.
+
+Both discovery commands and both pull request read commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,
 `not_found`, `scope_unverified`, `unsupported_api_version`,
 `unsupported_operation`, `upstream_rejected`, `upstream_unavailable`,

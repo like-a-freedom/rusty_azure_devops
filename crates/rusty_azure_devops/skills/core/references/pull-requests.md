@@ -2,12 +2,12 @@
 
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
-permissions. This reference currently covers repository and branch discovery;
-later increments extend it with authoring, discussion, review, reviewers,
-Work Item links and completion.
+permissions. This reference currently covers repository and branch discovery
+and pull request search and inspection; later increments extend it with
+authoring, discussion, review, reviewers, Work Item links and completion.
 
-The commands below are the operations the `list_repositories` and
-`list_branches` tools expose.
+The commands below are the operations the `list_repositories`,
+`list_branches`, `list_pull_requests` and `get_pull_request` tools expose.
 
 ## Before anything else
 
@@ -25,6 +25,34 @@ verified project. Names resolve to canonical GUIDs before branch reads, and a
 supplied project GUID that does not match the returned project is refused with
 `scope_unverified`. Never infer a repository from the local working tree;
 discovery is remote and read-only.
+
+## Finding and reading a pull request
+
+```bash
+ado-cli list-pull-requests --project 'Delivery' --repository 'Web App' --json
+ado-cli list-pull-requests --project 'Delivery' --status all \
+  --source feature/login --target main --json
+ado-cli get-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+```
+
+- Search is active-only unless `--status` says otherwise. Use `--status all`
+  to include abandoned and completed pull requests.
+- Short branch names are normalized to `refs/heads/...`. Tags, `refs/pull/`
+  and invalid Git ref names are refused before any request.
+- Summaries carry the repository GUID, so a project-wide search tells you
+  which `--repository` to pass to `get-pull-request`.
+- A summary description is a preview. `description_truncated: true` means
+  the full text needs `get-pull-request`.
+- Cursors are bound to every filter. Change a filter and start from page one.
+  Search pages are read live, so a pull request created between two pages can
+  shift results. Reconcile by pull request ID.
+- Forks: `fork_source_repository_id` is reported when Azure DevOps returns it.
+  Later write operations refuse pull requests whose source repository is not
+  verified.
+- A missing pull request is `not_found`. A pull request the PAT cannot see
+  may be reported the same way, so check the PAT scope before concluding it
+  does not exist.
 
 ## Selecting branches
 
@@ -46,8 +74,9 @@ ado-cli list-branches --project 'Delivery' --repository 'Web App' \
 ## Paging and cursors
 
 Lists return at most `limit` items (1..100, default 50) plus `next_cursor`.
-Both discovery operations read upstream pages exhaustively, then slice
-locally, so a short page never proves that a branch or repository is absent.
+Repository and branch discovery read upstream pages exhaustively, then slice
+locally. Pull request search asks Azure DevOps for one `$skip`/`$top` window
+per page. In both cases a short page never proves that an item is absent.
 
 `next_cursor` is opaque and versioned. It is bound to the operation, API
 version, resolved project (and repository), filter/prefix and offset. Treat

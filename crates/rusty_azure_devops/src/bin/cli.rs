@@ -7,7 +7,10 @@ mod dashboard;
 #[path = "cli/pull_request.rs"]
 mod pull_request;
 
-use rusty_azure_devops::domain::pull_request::{ListBranchesParams, ListRepositoriesParams};
+use rusty_azure_devops::domain::pull_request::{
+    GetPullRequestParams, ListBranchesParams, ListPullRequestsParams, ListRepositoriesParams,
+    PullRequestStatusFilter,
+};
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
     create_modules, domain::*, escape_terminal_inline, format_add_comment_result, format_comments,
@@ -631,6 +634,60 @@ enum Command {
         cursor: Option<String>,
     },
 
+    /// Pull requests: search pull requests in a project or repository.
+    ListPullRequests {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Restrict the search to one repository (name or GUID).
+        #[arg(long)]
+        repository: Option<String>,
+
+        /// Status filter: active (default), abandoned, completed or all.
+        #[arg(long, value_enum)]
+        status: Option<CliPullRequestStatus>,
+
+        /// Author identity GUID.
+        #[arg(long)]
+        creator_id: Option<String>,
+
+        /// Reviewer identity GUID.
+        #[arg(long)]
+        reviewer_id: Option<String>,
+
+        /// Source branch, short or full (refs/heads/...).
+        #[arg(long)]
+        source: Option<String>,
+
+        /// Target branch, short or full (refs/heads/...).
+        #[arg(long)]
+        target: Option<String>,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: read one pull request by ID.
+    GetPullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -996,10 +1053,33 @@ fn is_dashboard_command(command: &Command) -> bool {
     )
 }
 
+/// Status filter values for `list-pull-requests`.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum CliPullRequestStatus {
+    Active,
+    Abandoned,
+    Completed,
+    All,
+}
+
+impl From<CliPullRequestStatus> for PullRequestStatusFilter {
+    fn from(status: CliPullRequestStatus) -> Self {
+        match status {
+            CliPullRequestStatus::Active => Self::Active,
+            CliPullRequestStatus::Abandoned => Self::Abandoned,
+            CliPullRequestStatus::Completed => Self::Completed,
+            CliPullRequestStatus::All => Self::All,
+        }
+    }
+}
+
 fn is_pull_request_command(command: &Command) -> bool {
     matches!(
         command,
-        Command::ListRepositories { .. } | Command::ListBranches { .. }
+        Command::ListRepositories { .. }
+            | Command::ListBranches { .. }
+            | Command::ListPullRequests { .. }
+            | Command::GetPullRequest { .. }
     )
 }
 
@@ -1561,6 +1641,52 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::branches,
+            );
+        }
+        Command::ListPullRequests {
+            project,
+            repository,
+            status,
+            creator_id,
+            reviewer_id,
+            source,
+            target,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_requests(ListPullRequestsParams {
+                        project,
+                        repository,
+                        status: status.map(PullRequestStatusFilter::from),
+                        creator_id,
+                        reviewer_id,
+                        source,
+                        target,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::pull_request_summaries,
+            );
+        }
+        Command::GetPullRequest {
+            project,
+            repository,
+            pull_request_id,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .get_pull_request(GetPullRequestParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                    })
+                    .await,
+                cli.json,
+                pull_request::pull_request_detail,
             );
         }
     }

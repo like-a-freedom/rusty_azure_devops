@@ -9,7 +9,8 @@ use std::borrow::Cow;
 use std::future::Future;
 
 use crate::domain::pull_request::{
-    ListBranchesParams, ListRepositoriesParams, PrError, PullRequestToolResult,
+    GetPullRequestParams, ListBranchesParams, ListPullRequestsParams, ListRepositoriesParams,
+    PrError, PullRequestToolResult,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -45,6 +46,8 @@ pub enum Tool {
     DeleteDashboardWidget,
     ListRepositories,
     ListBranches,
+    ListPullRequests,
+    GetPullRequest,
 }
 
 impl Tool {
@@ -73,6 +76,8 @@ impl Tool {
         Tool::DeleteDashboardWidget,
         Tool::ListRepositories,
         Tool::ListBranches,
+        Tool::ListPullRequests,
+        Tool::GetPullRequest,
     ];
 
     /// Tool names as a comma-separated string.
@@ -110,6 +115,8 @@ impl Tool {
             Tool::DeleteDashboardWidget => "delete_dashboard_widget",
             Tool::ListRepositories => "list_repositories",
             Tool::ListBranches => "list_branches",
+            Tool::ListPullRequests => "list_pull_requests",
+            Tool::GetPullRequest => "get_pull_request",
         }
     }
 }
@@ -721,6 +728,42 @@ impl AdoMcpHandler {
         Ok(pull_request_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.list_branches(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_requests",
+        description = "Search pull requests in a project, optionally in one repository. Defaults to active pull requests. Filter by status, creator, reviewer, source and target branch. Descriptions are 400-character previews; use get_pull_request for the full text.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::PullRequestSummary>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_requests(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_requests(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "get_pull_request",
+        description = "Read one pull request by ID with its full description, source and target commits, merge status, reviewers and completion settings.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn get_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<GetPullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.get_pull_request(params)
             })
             .await,
         ))

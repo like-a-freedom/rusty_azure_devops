@@ -90,9 +90,7 @@ pub struct CommitRef {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct AutoCompleteRecord {
-    #[serde(default)]
-    pub set_by: Option<IdentityRef>,
+pub struct CompletionOptionsRecord {
     #[serde(default)]
     pub merge_strategy: Option<String>,
     #[serde(default)]
@@ -101,6 +99,15 @@ pub struct AutoCompleteRecord {
     pub delete_source_branch: Option<bool>,
     #[serde(default)]
     pub transition_work_items: Option<bool>,
+    #[serde(default)]
+    pub bypass_policy: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkSourceRecord {
+    #[serde(default)]
+    pub repository: Option<RepositoryRef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -145,30 +152,19 @@ pub struct PullRequestRecord {
     #[serde(default)]
     pub merge_id: Option<String>,
     #[serde(default)]
-    pub reviewers: Vec<IdentityRef>,
+    pub reviewers: Vec<ReviewerRecord>,
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default)]
-    pub auto_complete: Option<AutoCompleteRecord>,
+    pub auto_complete_set_by: Option<IdentityRef>,
+    #[serde(default)]
+    pub completion_options: Option<CompletionOptionsRecord>,
+    #[serde(default)]
+    pub fork_source: Option<ForkSourceRecord>,
     #[serde(default)]
     pub merge_options: Option<serde_json::Value>,
     #[serde(default)]
     pub supports_iterations: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
-pub struct PrListPage {
-    pub value: Vec<PullRequestRecord>,
-    pub count: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct PrSearchQuery {
-    pub status: String,
-    pub creator_id: Option<String>,
-    pub reviewer_id: Option<String>,
-    pub source_ref_name: Option<String>,
-    pub target_ref_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

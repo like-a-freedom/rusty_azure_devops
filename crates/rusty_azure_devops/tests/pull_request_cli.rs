@@ -121,7 +121,12 @@ fn pull_request_commands_are_discoverable_in_help() {
         .output()
         .expect("run --help");
     let help = String::from_utf8_lossy(&output.stdout);
-    for command in ["list-repositories", "list-branches"] {
+    for command in [
+        "list-repositories",
+        "list-branches",
+        "list-pull-requests",
+        "get-pull-request",
+    ] {
         let line = help
             .lines()
             .find(|line| line.trim_start().starts_with(&format!("{command} ")))
@@ -530,4 +535,174 @@ async fn pull_request_bootstrap_configuration_errors_use_the_json_envelope() {
     assert_eq!(envelope["ok"], false);
     assert_eq!(envelope["reason"], "configuration_error");
     assert!(envelope["hint"].is_string());
+}
+
+fn pull_request_body(id: u32, repository: &str) -> Value {
+    json!({
+        "pullRequestId": id,
+        "title": format!("Change {id}"),
+        "status": "active",
+        "isDraft": true,
+        "description": "Adds login",
+        "sourceRefName": "refs/heads/feature/login",
+        "targetRefName": "refs/heads/main",
+        "createdBy": {
+            "id": "20000000-0000-4000-8000-000000000001",
+            "displayName": "Ada"
+        },
+        "lastMergeSourceCommit": {"commitId": OBJECT_ID},
+        "repository": {
+            "id": repository,
+            "name": "Web App",
+            "webUrl": "https://example.invalid/web",
+            "project": {"id": PROJECT, "name": "Delivery"}
+        },
+        "reviewers": [{
+            "id": "20000000-0000-4000-8000-000000000002",
+            "displayName": "Grace",
+            "vote": 10,
+            "isRequired": true
+        }]
+    })
+}
+
+#[tokio::test]
+async fn list_and_get_pull_requests_share_the_envelope_with_human_output() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/git/pullrequests")))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("searchCriteria.status", "all"))
+        .and(query_param(
+            "searchCriteria.sourceRefName",
+            "refs/heads/feature/login",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [pull_request_body(42, REPO_A)]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+
+    let list_args = [
+        "list-pull-requests",
+        "--project",
+        "Delivery",
+        "--status",
+        "all",
+        "--source",
+        "feature/login",
+    ];
+    let listed = run(&server, &[&list_args[..], &["--json"]].concat());
+    assert_eq!(listed.status, Some(0), "stderr: {}", listed.stderr);
+    assert!(listed.stderr.is_empty(), "stderr: {}", listed.stderr);
+    let envelope = json(&listed.stdout);
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["data"]["items"][0]["pull_request_id"], 42);
+    assert_eq!(envelope["data"]["items"][0]["repository"]["id"], REPO_A);
+    assert_eq!(envelope["data"]["items"][0]["is_draft"], true);
+    assert_eq!(envelope["data"]["next_cursor"], Value::Null);
+
+    let human = run(&server, &list_args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    for expected in ["#42", "[draft]", "Change 42", "feature/login", "by Ada"] {
+        assert!(
+            human.stdout.contains(expected),
+            "{expected}: {}",
+            human.stdout
+        );
+    }
+
+    let detail_args = [
+        "get-pull-request",
+        "--project",
+        "Delivery",
+        "--repository",
+        "Web App",
+        "--pull-request-id",
+        "42",
+    ];
+    let detail = run(&server, &[&detail_args[..], &["--json"]].concat());
+    assert_eq!(detail.status, Some(0), "stderr: {}", detail.stderr);
+    let envelope = json(&detail.stdout);
+    assert_eq!(envelope["data"]["description"], "Adds login");
+    assert_eq!(envelope["data"]["source_commit_id"], OBJECT_ID);
+    assert_eq!(envelope["data"]["reviewers"][0]["vote"], 10);
+
+    let human = run(&server, &detail_args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    for expected in ["reviewer: Grace vote 10 (required)", "Adds login"] {
+        assert!(
+            human.stdout.contains(expected),
+            "{expected}: {}",
+            human.stdout
+        );
+    }
+}
+
+#[tokio::test]
+async fn pull_request_refusals_use_stderr_and_clap_errors_exit_two() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/404"
+        )))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let missing = run(
+        &server,
+        &[
+            "get-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "404",
+            "--json",
+        ],
+    );
+    assert_eq!(missing.status, Some(1));
+    assert!(missing.stdout.is_empty(), "stdout: {}", missing.stdout);
+    assert_eq!(json(&missing.stderr)["reason"], "not_found");
+
+    let invalid = run(
+        &server,
+        &[
+            "list-pull-requests",
+            "--project",
+            "Delivery",
+            "--target",
+            "refs/tags/v1",
+            "--json",
+        ],
+    );
+    assert_eq!(invalid.status, Some(1));
+    assert_eq!(json(&invalid.stderr)["reason"], "invalid_input");
+
+    let usage = run(
+        &server,
+        &[
+            "list-pull-requests",
+            "--project",
+            "Delivery",
+            "--status",
+            "bogus",
+        ],
+    );
+    assert_eq!(usage.status, Some(2));
 }

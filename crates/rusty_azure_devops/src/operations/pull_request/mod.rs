@@ -4,6 +4,7 @@
 //! paging over the pull request REST port. It never sees a token, raw JSON
 //! arguments or a `clap` parse result.
 
+mod queries;
 mod repositories;
 
 use std::future::Future;
@@ -253,4 +254,24 @@ pub(crate) fn paginate<T>(
         items: messages,
         next_cursor,
     })
+}
+
+/// Slice a window that was fetched with one lookahead item.
+///
+/// `items` starts at `offset` and holds at most `limit + 1` entries. A
+/// leftover entry proves a next page exists.
+pub(crate) fn paginate_window<T>(
+    mut items: Vec<T>,
+    offset: usize,
+    limit: usize,
+    binding: &CursorBinding<'_>,
+) -> Result<Page<T>, PrError> {
+    let has_more = items.len() > limit;
+    items.truncate(limit);
+    let next_cursor = if has_more {
+        Some(encode_cursor(binding, offset.saturating_add(limit)))
+    } else {
+        None
+    };
+    Ok(Page { items, next_cursor })
 }

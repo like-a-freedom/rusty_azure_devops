@@ -3,7 +3,8 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    Branch, Page, PrError, PullRequestToolResult, Repository,
+    Branch, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
+    PullRequestToolResult, Repository,
 };
 use rusty_azure_devops::escape_terminal_inline;
 
@@ -74,4 +75,98 @@ pub(crate) fn branches(page: &Page<Branch>) {
         );
     }
     print_page(page);
+}
+
+fn who(identity: &PullRequestIdentity) -> String {
+    escape_terminal_inline(
+        identity
+            .display_name
+            .as_deref()
+            .or(identity.unique_name.as_deref())
+            .unwrap_or(&identity.id),
+    )
+}
+
+pub(crate) fn pull_request_summaries(page: &Page<PullRequestSummary>) {
+    if page.items.is_empty() {
+        println!("No pull requests on this page.");
+    }
+    for item in &page.items {
+        let draft = if item.is_draft == Some(true) {
+            " [draft]"
+        } else {
+            ""
+        };
+        println!(
+            "#{}  {}{}  {}",
+            item.pull_request_id,
+            escape_terminal_inline(item.status.as_deref().unwrap_or("unknown")),
+            draft,
+            escape_terminal_inline(item.title.as_deref().unwrap_or("(no title)"))
+        );
+        println!(
+            "  {} -> {}",
+            escape_terminal_inline(item.source_ref_name.as_deref().unwrap_or("?")),
+            escape_terminal_inline(item.target_ref_name.as_deref().unwrap_or("?"))
+        );
+        if let Some(author) = &item.created_by {
+            println!("  by {}", who(author));
+        }
+        if let Some(url) = &item.web_url {
+            println!("  web: {}", escape_terminal_inline(url));
+        }
+    }
+    print_page(page);
+}
+
+pub(crate) fn pull_request_detail(pull_request: &PullRequest) {
+    let draft = if pull_request.is_draft == Some(true) {
+        " [draft]"
+    } else {
+        ""
+    };
+    println!(
+        "#{}  {}{}  {}",
+        pull_request.pull_request_id,
+        escape_terminal_inline(pull_request.status.as_deref().unwrap_or("unknown")),
+        draft,
+        escape_terminal_inline(pull_request.title.as_deref().unwrap_or("(no title)"))
+    );
+    println!(
+        "  {} -> {}",
+        escape_terminal_inline(pull_request.source_ref_name.as_deref().unwrap_or("?")),
+        escape_terminal_inline(pull_request.target_ref_name.as_deref().unwrap_or("?"))
+    );
+    if let Some(commit) = &pull_request.source_commit_id {
+        println!("  source commit: {}", escape_terminal_inline(commit));
+    }
+    if let Some(commit) = &pull_request.target_commit_id {
+        println!("  target commit: {}", escape_terminal_inline(commit));
+    }
+    if let Some(status) = &pull_request.merge_status {
+        println!("  merge status: {}", escape_terminal_inline(status));
+    }
+    if let Some(author) = &pull_request.created_by {
+        println!("  author: {}", who(author));
+    }
+    for reviewer in &pull_request.reviewers {
+        let required = if reviewer.is_required == Some(true) {
+            " (required)"
+        } else {
+            ""
+        };
+        println!(
+            "  reviewer: {} vote {}{}",
+            who(&reviewer.identity),
+            reviewer.vote,
+            required
+        );
+    }
+    if let Some(url) = &pull_request.web_url {
+        println!("  web: {}", escape_terminal_inline(url));
+    }
+    if let Some(description) = &pull_request.description {
+        println!();
+        println!("{}", escape_terminal_inline(description));
+    }
 }

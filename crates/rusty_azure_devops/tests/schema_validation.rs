@@ -2,7 +2,9 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    Branch, ListBranchesParams, ListRepositoriesParams, Page, PullRequestToolResult, Repository,
+    Branch, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
+    ListRepositoriesParams, Page, PullRequest, PullRequestSummary, PullRequestToolResult,
+    Repository,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -183,6 +185,8 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("delete-dashboard-widget", "delete_dashboard_widget"),
     ("list-repositories", "list_repositories"),
     ("list-branches", "list_branches"),
+    ("list-pull-requests", "list_pull_requests"),
+    ("get-pull-request", "get_pull_request"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -871,6 +875,16 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<ListBranchesParams>(),
             tool_output_schema::<PullRequestToolResult<Page<Branch>>>(),
         ),
+        (
+            "list_pull_requests",
+            tool_input_schema::<ListPullRequestsParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<PullRequestSummary>>>(),
+        ),
+        (
+            "get_pull_request",
+            tool_input_schema::<GetPullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<PullRequest>>(),
+        ),
     ]
 }
 
@@ -898,6 +912,35 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                     "object_id": object_id
                 }],
                 "next_cursor": "v1:example"
+            }),
+        ),
+        (
+            "list_pull_requests",
+            json!({
+                "items": [{
+                    "pull_request_id": 7,
+                    "repository": {"id": repository_id, "name": "web"},
+                    "title": "Change",
+                    "status": "active",
+                    "is_draft": false,
+                    "description_preview": "Short",
+                    "description_truncated": false
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "get_pull_request",
+            json!({
+                "pull_request_id": 7,
+                "repository": {"id": repository_id},
+                "status": "active",
+                "source_commit_id": object_id,
+                "reviewers": [{
+                    "identity": {"id": "20000000-0000-4000-8000-000000000002"},
+                    "vote": 10,
+                    "is_required": true
+                }]
             }),
         ),
     ]
@@ -1064,6 +1107,21 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
             root_schema::<ListBranchesParams>(),
             json!({"project": "Delivery", "repository": "web"}),
             vec!["/prefix", "/limit", "/cursor"],
+        ),
+        (
+            "list_pull_requests",
+            root_schema::<ListPullRequestsParams>(),
+            json!({"project": "Delivery"}),
+            vec![
+                "/repository",
+                "/status",
+                "/creator_id",
+                "/reviewer_id",
+                "/source",
+                "/target",
+                "/limit",
+                "/cursor",
+            ],
         ),
     ];
 

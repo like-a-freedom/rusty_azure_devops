@@ -319,11 +319,53 @@ pub struct PullRequestBranch {
     pub object_id: String,
 }
 
-/// A pull request record as exposed by the client port.
-#[derive(Clone, Debug, PartialEq)]
+/// An identity attached to a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestIdentity {
+    pub id: String,
+    pub display_name: Option<String>,
+    pub unique_name: Option<String>,
+}
+
+impl From<models::IdentityRef> for PullRequestIdentity {
+    fn from(identity: models::IdentityRef) -> Self {
+        Self {
+            id: identity.id,
+            display_name: identity.display_name,
+            unique_name: identity.unique_name,
+        }
+    }
+}
+
+/// A reviewer entry as embedded in a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestReviewer {
+    pub identity: PullRequestIdentity,
+    pub vote: i64,
+    pub is_required: Option<bool>,
+    pub is_container: Option<bool>,
+    pub has_declined: Option<bool>,
+}
+
+/// Completion options recorded on a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestCompletionOptions {
+    pub merge_strategy: Option<String>,
+    pub delete_source_branch: Option<bool>,
+    pub transition_work_items: Option<bool>,
+    pub bypass_policy: Option<bool>,
+}
+
+/// A pull request as exposed by the client port. Absent upstream values stay
+/// `None`; nothing is defaulted.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequest {
     pub id: i64,
     pub repository_id: Option<String>,
+    pub repository_name: Option<String>,
+    /// Portal URL of the repository, used to derive the pull request web URL.
+    pub repository_web_url: Option<String>,
+    pub project_id: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
     pub status: Option<String>,
@@ -331,51 +373,144 @@ pub struct PullRequest {
     pub source_ref_name: Option<String>,
     pub target_ref_name: Option<String>,
     pub merge_status: Option<String>,
-    pub created_by: Option<models::IdentityRef>,
+    pub created_by: Option<PullRequestIdentity>,
     pub creation_date: Option<String>,
     pub closed_date: Option<String>,
-    pub merged_date: Option<String>,
+    pub closed_by: Option<PullRequestIdentity>,
     pub last_merge_source_commit: Option<String>,
     pub last_merge_target_commit: Option<String>,
     pub last_merge_commit: Option<String>,
-    pub merge_id: Option<String>,
+    pub reviewers: Vec<PullRequestReviewer>,
+    pub auto_complete_set_by: Option<PullRequestIdentity>,
+    pub completion_options: Option<PullRequestCompletionOptions>,
+    /// The source repository when the pull request comes from a fork.
+    pub fork_source_repository_id: Option<String>,
     pub url: Option<String>,
-    pub raw: PullRequestRecord,
 }
 
-impl From<PullRequestRecord> for PullRequest {
-    fn from(record: PullRequestRecord) -> Self {
-        Self {
+impl TryFrom<PullRequestRecord> for PullRequest {
+    type Error = PrClientError;
+
+    fn try_from(record: PullRequestRecord) -> Result<Self, Self::Error> {
+        if record.pull_request_id <= 0 {
+            return Err(PrClientError::new(
+                PrClientErrorKind::UnexpectedResponse,
+                "a pull request carries no positive ID",
+            ));
+        }
+        let commit = |value: Option<models::CommitRef>| {
+            value
+                .map(|commit| commit.commit_id)
+                .filter(|id| !id.trim().is_empty())
+        };
+        let identity = |value: Option<models::IdentityRef>| {
+            value
+                .filter(|identity| !identity.id.trim().is_empty())
+                .map(PullRequestIdentity::from)
+        };
+        let (repository_id, repository_name, repository_web_url, project_id) =
+            match record.repository {
+                Some(repository) => (
+                    Some(repository.id).filter(|id| !id.trim().is_empty()),
+                    repository.name.filter(|name| !name.trim().is_empty()),
+                    repository.web_url.filter(|url| !url.trim().is_empty()),
+                    repository
+                        .project
+                        .map(|project| project.id)
+                        .filter(|id| !id.trim().is_empty()),
+                ),
+                None => (None, None, None, None),
+            };
+        let reviewers = record
+            .reviewers
+            .into_iter()
+            .filter(|reviewer| !reviewer.id.trim().is_empty())
+            .map(|reviewer| PullRequestReviewer {
+                identity: PullRequestIdentity {
+                    id: reviewer.id,
+                    display_name: reviewer.display_name,
+                    unique_name: reviewer.unique_name,
+                },
+                vote: reviewer.vote,
+                is_required: reviewer.is_required,
+                is_container: reviewer.is_container,
+                has_declined: reviewer.has_declined,
+            })
+            .collect();
+        Ok(Self {
             id: record.pull_request_id,
-            repository_id: record.repository.as_ref().map(|repo| repo.id.clone()),
-            title: record.title.clone(),
-            description: record.description.clone(),
-            status: record.status.clone(),
+            repository_id,
+            repository_name,
+            repository_web_url,
+            project_id,
+            title: record.title,
+            description: record.description,
+            status: record.status,
             is_draft: record.is_draft,
-            source_ref_name: record.source_ref_name.clone(),
-            target_ref_name: record.target_ref_name.clone(),
-            merge_status: record.merge_status.clone(),
-            created_by: record.created_by.clone(),
-            creation_date: record.creation_date.clone(),
-            closed_date: record.closed_date.clone(),
-            merged_date: record.merged_date.clone(),
-            last_merge_source_commit: record
-                .last_merge_source_commit
-                .as_ref()
-                .map(|commit| commit.commit_id.clone()),
-            last_merge_target_commit: record
-                .last_merge_target_commit
-                .as_ref()
-                .map(|commit| commit.commit_id.clone()),
-            last_merge_commit: record
-                .last_merge_commit
-                .as_ref()
-                .map(|commit| commit.commit_id.clone()),
-            merge_id: record.merge_id.clone(),
-            url: record.url.clone(),
-            raw: record,
+            source_ref_name: record.source_ref_name,
+            target_ref_name: record.target_ref_name,
+            merge_status: record.merge_status,
+            created_by: identity(record.created_by),
+            creation_date: record.creation_date,
+            closed_date: record.closed_date,
+            closed_by: identity(record.closed_by),
+            last_merge_source_commit: commit(record.last_merge_source_commit),
+            last_merge_target_commit: commit(record.last_merge_target_commit),
+            last_merge_commit: commit(record.last_merge_commit),
+            reviewers,
+            auto_complete_set_by: identity(record.auto_complete_set_by),
+            completion_options: record.completion_options.map(|options| {
+                PullRequestCompletionOptions {
+                    merge_strategy: options.merge_strategy,
+                    delete_source_branch: options.delete_source_branch,
+                    transition_work_items: options.transition_work_items,
+                    bypass_policy: options.bypass_policy,
+                }
+            }),
+            fork_source_repository_id: record
+                .fork_source
+                .and_then(|fork| fork.repository)
+                .map(|repository| repository.id)
+                .filter(|id| !id.trim().is_empty()),
+            url: record.url,
+        })
+    }
+}
+
+/// Status filter of a pull request search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullRequestSearchStatus {
+    Active,
+    Abandoned,
+    Completed,
+    All,
+}
+
+impl PullRequestSearchStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Abandoned => "abandoned",
+            Self::Completed => "completed",
+            Self::All => "all",
         }
     }
+}
+
+/// One page request of a pull request search. `top` is the number of items
+/// to fetch, so a caller can ask for one extra item to detect a next page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestSearch {
+    /// Restrict the search to one repository (GUID). `None` searches the
+    /// whole project.
+    pub repository_id: Option<String>,
+    pub status: PullRequestSearchStatus,
+    pub creator_id: Option<String>,
+    pub reviewer_id: Option<String>,
+    pub source_ref_name: Option<String>,
+    pub target_ref_name: Option<String>,
+    pub skip: u32,
+    pub top: u32,
 }
 
 /// Public port for the Git pull request surface.
@@ -404,6 +539,24 @@ pub trait PullRequestClient: Send + Sync {
         prefix: Option<&str>,
         deadline: PrRequestDeadline,
     ) -> Result<Vec<PullRequestBranch>, PrClientError>;
+
+    /// Search pull requests in a project or one repository, one `skip`/`top`
+    /// page at a time.
+    async fn list_pull_requests(
+        &self,
+        project_id: &str,
+        search: &PullRequestSearch,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequest>, PrClientError>;
+
+    /// Read one pull request through its repository route.
+    async fn get_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PullRequest, PrClientError>;
 }
 
 /// Narrow port for revision-guarded WorkItem artifact links.
@@ -736,14 +889,125 @@ impl PullRequestClient for AzurePullRequestClient {
         }
         Ok(branches)
     }
+
+    async fn list_pull_requests(
+        &self,
+        project_id: &str,
+        search: &PullRequestSearch,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequest>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        if search.top == 0 || search.top > MAX_SEARCH_TOP {
+            return Err(PrClientError::invalid_argument(format!(
+                "top must be between 1 and {MAX_SEARCH_TOP}"
+            )));
+        }
+        let mut segments = vec![project_id, "_apis".to_string(), "git".to_string()];
+        match &search.repository_id {
+            Some(repository_id) => {
+                segments.push("repositories".to_string());
+                segments.push(guid(repository_id, "repository_id")?);
+                segments.push("pullrequests".to_string());
+            }
+            None => segments.push("pullrequests".to_string()),
+        }
+        let mut query = vec![
+            (
+                "searchCriteria.status".to_string(),
+                search.status.as_str().to_string(),
+            ),
+            ("$skip".to_string(), search.skip.to_string()),
+            ("$top".to_string(), search.top.to_string()),
+        ];
+        if let Some(creator_id) = &search.creator_id {
+            query.push((
+                "searchCriteria.creatorId".to_string(),
+                guid(creator_id, "creator_id")?,
+            ));
+        }
+        if let Some(reviewer_id) = &search.reviewer_id {
+            query.push((
+                "searchCriteria.reviewerId".to_string(),
+                guid(reviewer_id, "reviewer_id")?,
+            ));
+        }
+        for (name, value) in [
+            ("searchCriteria.sourceRefName", &search.source_ref_name),
+            ("searchCriteria.targetRefName", &search.target_ref_name),
+        ] {
+            if let Some(value) = value {
+                query.push((name.to_string(), ref_name(value)?));
+            }
+        }
+        let dispatch = self
+            .dispatch(
+                "list_pull_requests",
+                Method::GET,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_query(query);
+        let page: WirePage<PullRequestRecord> = self.http.read(&dispatch, deadline).await?;
+        page.value.into_iter().map(PullRequest::try_from).collect()
+    }
+
+    async fn get_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PullRequest, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        let repository_id = guid(repository_id, "repository_id")?;
+        if pull_request_id <= 0 {
+            return Err(PrClientError::invalid_argument(
+                "pull_request_id must be positive",
+            ));
+        }
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "pullrequests".to_string(),
+            pull_request_id.to_string(),
+        ];
+        let dispatch = self.dispatch(
+            "get_pull_request",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let record: PullRequestRecord = self.http.read(&dispatch, deadline).await?;
+        let pull_request = PullRequest::try_from(record)?;
+        if pull_request.id != pull_request_id {
+            return Err(PrClientError::new(
+                PrClientErrorKind::UnexpectedResponse,
+                "get_pull_request: the response describes another pull request",
+            ));
+        }
+        Ok(pull_request)
+    }
 }
 
 impl PullRequestLinks for AzurePullRequestClient {}
 
-#[derive(serde::Deserialize)]
-struct _UnusedPullRequestRecordCheck {
-    #[serde(default)]
-    _record: Option<PullRequestRecord>,
+/// Largest `$top` the adapter sends: one page of 100 plus a lookahead item.
+const MAX_SEARCH_TOP: u32 = 101;
+
+fn ref_name(value: &str) -> Result<String, PrClientError> {
+    let trimmed = value.trim();
+    if !trimmed.starts_with("refs/heads/")
+        || trimmed.len() <= "refs/heads/".len()
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(PrClientError::invalid_argument(
+            "a ref filter must be a full refs/heads/ name",
+        ));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn collection_base(

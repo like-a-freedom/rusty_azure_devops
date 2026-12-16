@@ -6,8 +6,10 @@
 //!
 //! The published behavior is documented in `docs/pull-requests-design.md`.
 
+pub mod queries;
 pub mod repositories;
 
+pub use queries::*;
 pub use repositories::*;
 
 use std::fmt;

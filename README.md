@@ -54,6 +54,8 @@ Two binaries ship from `rusty_azure_devops`:
 | `delete_dashboard_widget` | `ado-cli delete-dashboard-widget` | Remove one widget, keep the dashboard |
 | `list_repositories` | `ado-cli list-repositories` | List Git repositories in a project, with scoped opaque cursors |
 | `list_branches` | `ado-cli list-branches` | List branches under `refs/heads/` in one repository, filtered by prefix |
+| `list_pull_requests` | `ado-cli list-pull-requests` | Search pull requests (active by default) by repository, status, creator, reviewer, source and target |
+| `get_pull_request` | `ado-cli get-pull-request` | Read one pull request with full description, commits, merge status and reviewers |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,
@@ -66,7 +68,7 @@ Server 2020 profile, missing dashboard permissions returned `401` with an empty
 body while Work Item reads still succeeded; other server profiles may report
 authorization failures differently.
 
-Pull request discovery tools share the same result envelope as the
+Pull request discovery and inspection tools share the same result envelope as the
 dashboard tools. They are scoped to one project and repository, resolve names
 to canonical GUIDs before scoped requests, return full branch refs and 40-char
 object IDs, and bind each paging cursor to the operation, API profile, scope
@@ -329,6 +331,8 @@ ado-cli delete-dashboard <DASHBOARD_ID> --project-id <PROJECT_UUID> --scope proj
 # Pull request discovery
 ado-cli list-repositories --project Demo --limit 50 --json
 ado-cli list-branches --project Demo --repository "Web App" --prefix release/ --json
+ado-cli list-pull-requests --project Demo --repository "Web App" --status all --json
+ado-cli get-pull-request --project Demo --repository "Web App" --pull-request-id 42 --json
 
 # Agent skills
 ado-cli skills list

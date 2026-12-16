@@ -16,7 +16,7 @@
 
 ## 2. Goals and scope
 
-Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools, FR-12). Later increments add authoring, discussion, review, reviewers, Work Item links, and completion.
+Pull request extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). It is being delivered in increments; the published inventory contains only implemented operations (currently two discovery tools and two search/inspection tools, FR-12 and FR-13). Later increments add authoring, discussion, review, reviewers, Work Item links, and completion.
 
 - Provide a convenient MCP interface and CLI for Azure DevOps Work Item, dashboard, and pull request operations.
 - Support external automations and agents through MCP stdio, and direct human/agent workflows through `ado-cli`.
@@ -121,6 +121,13 @@ FR-12: Pull request discovery
 - Success and refusal use the shared envelope (`{"ok":true,"data":...}` / `{"ok":false,"reason","detail","hint","write_outcome"?,"retry_after_seconds"?}`); MCP refusals set `isError:true`, CLI failures exit 1 with empty stdout, usage errors exit 2.
 - Acceptance: automated loopback fixtures cover scope binding, prefix filtering, limits, API versions, bounded reads, oversized responses, redirects, custom CA, auth/throttling classification and no secret leakage. Live-server acceptance across Server releases is not yet claimed. The complete 30-operation contract lives in `docs/pull-requests-design.md`; agent guidance ships as `ado-cli skills get core --ref references/pull-requests.md`.
 
+FR-13: Pull request search and inspection
+- Increment 2 of the pull request extension (plan task T02): `list_pull_requests` / `ado-cli list-pull-requests` and `get_pull_request` / `ado-cli get-pull-request`.
+- `list_pull_requests` takes a project, optional repository, `status` (`active` default, `abandoned`, `completed`, `all`), `creator_id`, `reviewer_id` (identity GUIDs), `source` and `target` (short or full `refs/heads/...` names; foreign namespaces and invalid ref names are refused locally), `limit` and `cursor`. It reads one `$skip`/`$top` window per page, requesting one extra item to detect a next page. The cursor is bound to the scope and every filter.
+- Summaries carry the pull request ID, repository GUID and name, title, status, draft flag, creator, creation time, refs, a description preview of at most 400 characters with `description_truncated`, and a web URL derived from the repository URL when reported.
+- `get_pull_request` returns the full description, full SHA-1 source and target commits (when reported), merge status, reviewers with vote and required flag, closing metadata, auto-complete identity, completion options and fork source repository. Absent upstream values are omitted, never defaulted. A pull request reported for another repository or project than the addressed one is refused with `scope_unverified`.
+- Acceptance: loopback fixtures cover the default status, filter normalization and request parameters, paging and cursor scoping, preview and full description, wrong repository, missing versus forbidden, sparse and fork records and refusal of invalid input without a request.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -181,7 +188,7 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 
 ## 7. MCP transport and tool contracts
 
-The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 23 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
+The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 25 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
 
 Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
 
@@ -204,7 +211,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional

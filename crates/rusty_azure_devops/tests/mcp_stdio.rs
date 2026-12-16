@@ -51,6 +51,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "delete_dashboard_widget",
     "get_dashboard",
     "get_dashboard_widget",
+    "get_pull_request",
     "get_query_results",
     "get_status",
     "get_work_item",
@@ -59,6 +60,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_dashboard_widget_types",
     "list_dashboards",
     "list_projects",
+    "list_pull_requests",
     "list_repositories",
     "list_teams",
     "manage_work_item_link",
@@ -988,7 +990,12 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         .expect("tools array");
     let schemas_directory =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
-    for name in ["list_repositories", "list_branches"] {
+    for name in [
+        "list_repositories",
+        "list_branches",
+        "list_pull_requests",
+        "get_pull_request",
+    ] {
         let descriptor = tools
             .iter()
             .find(|tool| tool["name"] == name)

@@ -33,7 +33,7 @@ The project or team area in which a Dashboard is addressed. A team scope carries
 _Avoid_: owner (scope does not grant or transfer permissions)
 
 **Tool**:
-One of the 23 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and two Pull Request discovery operations (`list_repositories`, `list_branches`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
+One of the 25 operations the MCP server exposes to AI agents: ten WorkItem/project/query/comment operations, eleven Dashboard/Widget operations, and four Pull Request operations (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`). The pull request surface is being delivered in increments; the published inventory lists only operations that exist. The single source of truth is the `Tool` enum in `tools.rs`; schema and parity tests verify the MCP surface and the CLI mapping. The CLI does not have to mirror MCP params 1:1, and CLI-only commands are explicitly listed.
 _Avoid_: command (the CLI name), tool name, handler method
 
 **Relation**:
@@ -73,7 +73,7 @@ The narrow port for Azure Repos pull request REST operations (`PullRequestClient
 _Avoid_: pull request service, dashboard client
 
 **PullRequestOperations**:
-The shared use-case layer for pull request discovery (and later increments). It validates selectors, prefixes, limits and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, and emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
+The shared use-case layer for pull request discovery, search and inspection (and later increments). It validates selectors, prefixes, limits and opaque cursors, resolves project and repository names to canonical GUIDs before scoped requests, and emits `PullRequestToolResult<T>`. The CLI and MCP adapters call the same methods.
 _Avoid_: pull request handler, Git service
 
 **Page**:
