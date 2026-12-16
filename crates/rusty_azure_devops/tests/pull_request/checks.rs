@@ -418,3 +418,42 @@ async fn unauthenticated_changed_head_incomplete_pages_and_queued_broken() {
         .unwrap();
     assert_eq!(pending.state, "pending");
 }
+
+#[tokio::test]
+async fn on_prem_6_0_uses_preview_statuses_endpoint() {
+    let server = MockServer::start().await;
+    mount_project(&server, "6.0", "Delivery").await;
+    mount_repositories(&server, "6.0", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pr_with_merge_status(&server, "6.0", "succeeded", false, "active").await;
+    mount_refs(&server, "6.0").await;
+    mount_statuses(
+        &server,
+        "6.0-preview.1",
+        json!([
+            {
+                "id": 10,
+                "state": "succeeded",
+                "context": { "name": "ci", "genre": "build" }
+            }
+        ]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/policy/evaluations")))
+        .and(query_param("api-version", "6.0-preview.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+        .mount(&server)
+        .await;
+
+    let checks = operations(&server, "6.0")
+        .get_pull_request_checks(GetPullRequestChecksParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+        })
+        .await
+        .expect("6.0 checks");
+    assert_eq!(checks.state, "no_known_blockers");
+    assert!(checks.statuses_error.is_none());
+    assert_eq!(checks.statuses.len(), 1);
+}

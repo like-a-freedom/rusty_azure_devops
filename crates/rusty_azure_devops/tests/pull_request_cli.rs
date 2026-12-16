@@ -2587,7 +2587,7 @@ async fn complete_pull_request_cli_parity() {
         .and(path(format!(
             "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"
         )))
-        .and(query_param("api-version", "6.0"))
+        .and(query_param("api-version", "6.0-preview.1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
         .mount(&server)
         .await;

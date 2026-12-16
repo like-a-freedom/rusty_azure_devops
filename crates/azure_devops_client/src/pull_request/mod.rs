@@ -2505,7 +2505,7 @@ impl PullRequestClient for AzurePullRequestClient {
             "list_pull_request_statuses",
             Method::GET,
             segments,
-            self.api.major_minor(),
+            self.api.pull_request_statuses(),
         );
         let records: Vec<models::StatusRecord> = self
             .fetch_pages(dispatch, &deadline, "list_pull_request_statuses")
@@ -2824,6 +2824,9 @@ fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
     let item = entry.item;
     let item_path = item.as_ref().and_then(|item| item.path.clone());
     let item_object = item.as_ref().and_then(|item| item.object_id.clone());
+    let item_original_object = item
+        .as_ref()
+        .and_then(|item| item.original_object_id.clone());
     let git_object_type = item
         .as_ref()
         .and_then(|item| item.git_object_type.as_deref())
@@ -2844,9 +2847,10 @@ fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
     let new_object_id = if is_delete { None } else { item_object.clone() };
     let old_object_id = entry
         .original_object_id
+        .or(item_original_object)
         .or(if is_delete { item_object } else { None });
     PullRequestChange {
-        change_tracking_id: entry.change_tracking_id,
+        change_tracking_id: entry.change_tracking_id.or(entry.change_id).unwrap_or(0),
         change_type,
         old_path,
         new_path,

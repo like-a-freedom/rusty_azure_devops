@@ -480,3 +480,40 @@ async fn absent_iteration_support_reports_unsupported_operation() {
         .unwrap_err();
     assert_eq!(changes_err.reason, PrReason::UnsupportedOperation);
 }
+
+#[tokio::test]
+async fn server_change_entries_with_both_ids_and_nested_original_object_id() {
+    let server = MockServer::start().await;
+    mount_project(&server, "6.0", "Delivery").await;
+    mount_repositories(&server, "6.0", repositories_page(vec![repo(REPO_A, "web")])).await;
+    Mock::given(method("GET"))
+        .and(path(changes_route()))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [{
+                "changeTrackingId": 1,
+                "changeId": 1,
+                "item": {
+                    "objectId": NEW,
+                    "originalObjectId": OLD,
+                    "path": "/build_general_RCM.ps1"
+                },
+                "changeType": "edit"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let page = operations(&server, "6.0")
+        .list_pull_request_changes(changes_params())
+        .await
+        .expect("on-prem changeEntries should deserialize cleanly");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].change_tracking_id, 1);
+    assert_eq!(
+        page.items[0].new_path.as_deref(),
+        Some("/build_general_RCM.ps1")
+    );
+    assert_eq!(page.items[0].new_object_id.as_deref(), Some(NEW));
+    assert_eq!(page.items[0].old_object_id.as_deref(), Some(OLD));
+}

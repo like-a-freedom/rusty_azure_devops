@@ -68,6 +68,15 @@ impl PrApiVersion {
         }
     }
 
+    /// Pull request statuses were preview on 6.0 and graduated in 7.0.
+    pub fn pull_request_statuses(self) -> &'static str {
+        match self {
+            Self::V6_0 => "6.0-preview.1",
+            Self::V7_0 => "7.0",
+            Self::V7_1 => "7.1",
+        }
+    }
+
     /// connectionData is served by the preview route on every profile.
     pub fn connection_data(self) -> &'static str {
         match self {
@@ -129,6 +138,9 @@ mod tests {
         assert_eq!(PrApiVersion::V7_1.major_minor(), "7.1");
         assert_eq!(PrApiVersion::V7_1.policy_evaluations(), "7.1-preview.1");
         assert_eq!(PrApiVersion::V6_0.connection_data(), "6.0-preview.1");
+        assert_eq!(PrApiVersion::V6_0.pull_request_statuses(), "6.0-preview.1");
+        assert_eq!(PrApiVersion::V7_0.pull_request_statuses(), "7.0");
+        assert_eq!(PrApiVersion::V7_1.pull_request_statuses(), "7.1");
     }
 
     #[test]

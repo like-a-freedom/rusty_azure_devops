@@ -310,6 +310,8 @@ pub struct GitItemRecord {
     #[serde(default)]
     pub object_id: Option<String>,
     #[serde(default)]
+    pub original_object_id: Option<String>,
+    #[serde(default)]
     pub git_object_type: Option<String>,
     #[serde(default)]
     pub is_folder: Option<bool>,
@@ -319,8 +321,10 @@ pub struct GitItemRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeEntryRecord {
-    #[serde(default, alias = "changeId")]
-    pub change_tracking_id: i64,
+    #[serde(default)]
+    pub change_tracking_id: Option<i64>,
+    #[serde(default)]
+    pub change_id: Option<i64>,
     #[serde(default)]
     pub change_type: Option<String>,
     #[serde(default)]

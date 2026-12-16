@@ -969,7 +969,7 @@ async fn complete_all_strategies_disable_unsafe_flags_and_reconcile_without_poll
             .and(path(format!(
                 "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"
             )))
-            .and(query_param("api-version", "6.0"))
+            .and(query_param("api-version", "6.0-preview.1"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
             .mount(&server)
             .await;
