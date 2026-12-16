@@ -595,10 +595,20 @@ impl TryFrom<models::ThreadRecord> for PullRequestThread {
                 "a review thread carries no positive ID",
             ));
         }
+        let thread_deleted = record.is_deleted == Some(true);
+        let mut comments: Vec<PullRequestComment> =
+            record.comments.into_iter().map(Into::into).collect();
+        if thread_deleted {
+            // A deleted thread never exposes content, even when included on
+            // request through include_deleted.
+            for comment in &mut comments {
+                comment.content = None;
+            }
+        }
         Ok(Self {
             id: record.id,
             status: record.status,
-            comments: record.comments.into_iter().map(Into::into).collect(),
+            comments,
             thread_context: record.thread_context.map(Into::into),
             published_date: record.published_date,
             last_updated_date: record.last_updated_date,

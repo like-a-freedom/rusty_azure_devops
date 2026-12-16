@@ -183,7 +183,12 @@ async fn list_hides_deleted_threads_and_content() {
                 false,
                 vec![comment(2, 0, "Resolved", "text", false)],
             ),
-            thread(3, "active", true, vec![comment(3, 0, "Gone", "text", true)]),
+            thread(
+                3,
+                "active",
+                true,
+                vec![comment(3, 0, "Gone", "text", false)],
+            ),
             thread(
                 4,
                 "active",
@@ -235,6 +240,18 @@ async fn list_hides_deleted_threads_and_content() {
         .await
         .expect("with deleted");
     assert_eq!(with_deleted.items.len(), 4);
+    let deleted_thread = with_deleted
+        .items
+        .iter()
+        .find(|thread| thread.id == 3)
+        .expect("the deleted thread is included on request");
+    assert!(
+        deleted_thread
+            .comments
+            .iter()
+            .all(|comment| comment.content.is_none()),
+        "include_deleted must not expose deleted content"
+    );
 }
 
 #[tokio::test]
