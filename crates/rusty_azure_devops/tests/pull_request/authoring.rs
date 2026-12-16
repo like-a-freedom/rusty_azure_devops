@@ -1,6 +1,8 @@
 //! T03 create use case against a loopback REST backend.
 
-use rusty_azure_devops::domain::pull_request::{CreatePullRequestParams, PrReason, PrWriteOutcome};
+use rusty_azure_devops::domain::pull_request::{
+    CreatePullRequestParams, PrReason, PrWriteOutcome, UpdatePullRequestParams,
+};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -103,6 +105,50 @@ async fn post_count(server: &MockServer) -> usize {
         .iter()
         .filter(|request| request.method == wiremock::http::Method::POST)
         .count()
+}
+
+async fn patch_count(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.method == wiremock::http::Method::PATCH)
+        .count()
+}
+
+fn update_params() -> UpdatePullRequestParams {
+    UpdatePullRequestParams {
+        project: "Delivery".to_string(),
+        repository: "web".to_string(),
+        pull_request_id: 42,
+        title: None,
+        description: None,
+        target: None,
+    }
+}
+
+async fn mount_current(server: &MockServer, version: &str, body: Value) {
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", version))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(server)
+        .await;
+}
+
+async fn mount_patch(server: &MockServer, version: &str, body: Value) {
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", version))
+        .and(wiremock::matchers::body_json(body))
+        .respond_with(ResponseTemplate::new(200).set_body_json(created(42)))
+        .mount(server)
+        .await;
 }
 
 #[tokio::test]
@@ -335,4 +381,229 @@ async fn create_posts_the_body_and_returns_the_detail() {
         Some("Adds the login page")
     );
     assert_eq!(post_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn sparse_patch() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    mount_patch(&server, "7.1", json!({"description": ""})).await;
+
+    let written = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            description: Some(String::new()),
+            ..update_params()
+        })
+        .await
+        .expect("cleared description");
+    assert_eq!(written.write_outcome, PrWriteOutcome::Applied);
+    let requests = server.received_requests().await.unwrap_or_default();
+    let patch = requests
+        .iter()
+        .find(|request| request.method == wiremock::http::Method::PATCH)
+        .expect("one patch");
+    let body: Value = serde_json::from_slice(&patch.body).expect("json body");
+    assert_eq!(body, json!({"description": ""}), "only supplied fields");
+    assert!(body.get("title").is_none());
+    assert!(body.get("targetRefName").is_none());
+    assert!(body.get("status").is_none());
+
+    // An update with no fields never reaches the backend.
+    let empty = operations(&server, "7.1")
+        .update_pull_request(update_params())
+        .await
+        .unwrap_err();
+    assert_eq!(empty.reason, PrReason::InvalidInput);
+    assert_eq!(
+        empty.write_outcome.map(PrWriteOutcome::as_str),
+        Some("not_applied")
+    );
+    assert_eq!(patch_count(&server).await, 1, "no empty patch");
+}
+
+#[tokio::test]
+async fn patch_only_supplied_fields() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    mount_patch(&server, "7.1", json!({"title": "Renamed"})).await;
+
+    let written = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            title: Some("Renamed".to_string()),
+            ..update_params()
+        })
+        .await
+        .expect("renamed");
+    assert_eq!(written.write_outcome, PrWriteOutcome::Applied);
+    let requests = server.received_requests().await.unwrap_or_default();
+    let patch = requests
+        .iter()
+        .find(|request| request.method == wiremock::http::Method::PATCH)
+        .expect("one patch");
+    let body: Value = serde_json::from_slice(&patch.body).expect("json body");
+    assert_eq!(body, json!({"title": "Renamed"}));
+}
+
+#[tokio::test]
+async fn retarget_is_verified_before_patching() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    mount_refs(
+        &server,
+        "7.1",
+        REPO_A,
+        "heads/release/2",
+        refs_page(vec![
+            json!({"name": "refs/heads/release/2", "objectId": TARGET_SHA}),
+        ]),
+    )
+    .await;
+    let operations = operations(&server, "7.1");
+
+    for (target, reason) in [
+        ("main", PrReason::InvalidInput),
+        ("feature/login", PrReason::InvalidInput),
+    ] {
+        let error = operations
+            .update_pull_request(UpdatePullRequestParams {
+                target: Some(target.to_string()),
+                ..update_params()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.reason, reason, "{target}");
+        assert_eq!(
+            error.write_outcome.map(PrWriteOutcome::as_str),
+            Some("not_applied")
+        );
+    }
+
+    let missing = operations
+        .update_pull_request(UpdatePullRequestParams {
+            target: Some("release/3".to_string()),
+            ..update_params()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(missing.reason, PrReason::NotFound);
+    assert_eq!(
+        patch_count(&server).await,
+        0,
+        "no patch before a verified retarget"
+    );
+
+    mount_patch(
+        &server,
+        "7.1",
+        json!({"targetRefName": "refs/heads/release/2"}),
+    )
+    .await;
+    let written = operations
+        .update_pull_request(UpdatePullRequestParams {
+            target: Some("release/2".to_string()),
+            ..update_params()
+        })
+        .await
+        .expect("retargeted");
+    assert_eq!(written.write_outcome, PrWriteOutcome::Applied);
+    assert_eq!(patch_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn non_active_pull_request_cannot_be_edited() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    let mut completed = created(42);
+    completed["status"] = json!("completed");
+    mount_current(&server, "7.1", completed).await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            title: Some("Renamed".to_string()),
+            ..update_params()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::InvalidTransition);
+    assert_eq!(patch_count(&server).await, 0);
+}
+
+#[tokio::test]
+async fn lost_update_is_dispatched_once() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_current(&server, "7.1", created(42)).await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request(UpdatePullRequestParams {
+            title: Some("Renamed".to_string()),
+            ..update_params()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::WriteOutcomeUnknown);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("unknown")
+    );
+    assert_eq!(
+        patch_count(&server).await,
+        1,
+        "an update is dispatched once"
+    );
+}
+
+#[tokio::test]
+async fn update_rejects_invalid_text_without_a_request() {
+    let server = MockServer::start().await;
+    let operations = operations(&server, "7.1");
+    for case in [
+        UpdatePullRequestParams {
+            title: Some("   ".to_string()),
+            ..update_params()
+        },
+        UpdatePullRequestParams {
+            title: Some("a\nb".to_string()),
+            ..update_params()
+        },
+        UpdatePullRequestParams {
+            description: Some("é".repeat(4001)),
+            ..update_params()
+        },
+        UpdatePullRequestParams {
+            pull_request_id: 0,
+            title: Some("Renamed".to_string()),
+            ..update_params()
+        },
+    ] {
+        let error = operations.update_pull_request(case).await.unwrap_err();
+        assert_eq!(error.reason, PrReason::InvalidInput);
+        assert_eq!(
+            error.write_outcome.map(PrWriteOutcome::as_str),
+            Some("not_applied")
+        );
+    }
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+    );
 }

@@ -9,7 +9,7 @@ mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
     CreatePullRequestParams, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
-    ListRepositoriesParams, PullRequestStatusFilter,
+    ListRepositoriesParams, PullRequestStatusFilter, UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -719,6 +719,33 @@ enum Command {
         draft: bool,
     },
 
+    /// Pull requests: edit the title, description or target of a pull request.
+    UpdatePullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// New title; omit to keep the current one.
+        #[arg(long)]
+        title: Option<String>,
+
+        /// New description as literal Markdown; empty clears it.
+        #[arg(long)]
+        description: Option<String>,
+
+        /// New target branch, short or full (refs/heads/...).
+        #[arg(long)]
+        target: Option<String>,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1112,6 +1139,7 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::ListPullRequests { .. }
             | Command::GetPullRequest { .. }
             | Command::CreatePullRequest { .. }
+            | Command::UpdatePullRequest { .. }
     )
 }
 
@@ -1744,6 +1772,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::created,
+            );
+        }
+        Command::UpdatePullRequest {
+            project,
+            repository,
+            pull_request_id,
+            title,
+            description,
+            target,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .update_pull_request(UpdatePullRequestParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        title,
+                        description,
+                        target,
+                    })
+                    .await,
+                cli.json,
+                pull_request::updated,
             );
         }
     }

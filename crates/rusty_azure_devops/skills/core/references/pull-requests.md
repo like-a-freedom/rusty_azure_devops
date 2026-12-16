@@ -3,13 +3,13 @@
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
-request search, inspection and creation; later increments extend it with
-editing, lifecycle, discussion, review, reviewers, Work Item links and
+request search, inspection, creation and metadata edits; later increments
+extend it with lifecycle, discussion, review, reviewers, Work Item links and
 completion.
 
 The commands below are the operations the `list_repositories`,
-`list_branches`, `list_pull_requests`, `get_pull_request` and
-`create_pull_request` tools expose.
+`list_branches`, `list_pull_requests`, `get_pull_request`,
+`create_pull_request` and `update_pull_request` tools expose.
 
 ## Before anything else
 
@@ -82,6 +82,25 @@ ado-cli create-pull-request --project 'Delivery' --repository 'Web App' \
   later with the lifecycle commands, not re-created.
 - A 2xx response whose body cannot be read is `write_result_unavailable` with
   `write_outcome: applied`. Read the pull request by ID to confirm its state.
+
+## Editing a pull request
+
+```bash
+ado-cli update-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --title 'Add login page' --json
+ado-cli update-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --description '' --target release/2 --json
+```
+
+- Supply at least one of `--title`, `--description` or `--target`. Only the
+  supplied fields are sent; an empty `--description ''` clears the text.
+- The source branch is immutable. `--target` is verified to exist and to
+  differ from both the source and the current target branch before the PATCH.
+- Only an active pull request can be edited; a completed or abandoned one is
+  refused with `invalid_transition`.
+- The PATCH is sent once. A lost response is `write_outcome_unknown` with
+  `write_outcome: unknown`; read the pull request and compare its fields before
+  editing again. A conflict is `revision_conflict`; read and retry consciously.
 
 ## Selecting branches
 
@@ -159,6 +178,8 @@ are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
 | `duplicate_pull_request` | An active pull request already connects the branch pair; read it instead of creating another |
 | `write_outcome_unknown` | The write may have been applied; read the target scope and reconcile before writing again |
 | `write_result_unavailable` | The write was applied but not described; read the object by ID to confirm its state |
+| `invalid_transition` | Only an active pull request can be edited; read its status first |
+| `revision_conflict` | The pull request changed since it was read; read it again and reapply the intended edit |
 
 ## Recovery
 

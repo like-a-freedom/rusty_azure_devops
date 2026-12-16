@@ -127,6 +127,7 @@ fn pull_request_commands_are_discoverable_in_help() {
         "list-pull-requests",
         "get-pull-request",
         "create-pull-request",
+        "update-pull-request",
     ] {
         let line = help
             .lines()
@@ -158,6 +159,28 @@ fn pull_request_commands_are_discoverable_in_help() {
         assert!(
             create_help.contains(flag),
             "the help must document {flag}: {create_help}"
+        );
+    }
+
+    let update_help = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["update-pull-request", "--help"])
+        .env("HOME", isolated_home())
+        .output()
+        .expect("run update-pull-request --help");
+    assert_eq!(update_help.status.code(), Some(0));
+    let update_help = String::from_utf8_lossy(&update_help.stdout);
+    for flag in [
+        "--project",
+        "--repository",
+        "--pull-request-id",
+        "--title",
+        "--description",
+        "--target",
+        "--json",
+    ] {
+        assert!(
+            update_help.contains(flag),
+            "the help must document {flag}: {update_help}"
         );
     }
 
@@ -844,6 +867,76 @@ async fn create_pull_request_reports_the_write_outcome_and_detail() {
     assert!(refusal.stdout.is_empty(), "stdout: {}", refusal.stdout);
     let envelope = json(&refusal.stderr);
     assert_eq!(envelope["ok"], false);
+    assert_eq!(envelope["reason"], "invalid_input");
+    assert_eq!(envelope["write_outcome"], "not_applied");
+}
+
+#[tokio::test]
+async fn update_pull_request_patches_only_supplied_fields() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(wiremock::matchers::body_json(json!({"description": ""})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+
+    let args = [
+        "update-pull-request",
+        "--project",
+        "Delivery",
+        "--repository",
+        "Web App",
+        "--pull-request-id",
+        "42",
+        "--description",
+        "",
+    ];
+    let json_run = run(&server, &[&args[..], &["--json"]].concat());
+    assert_eq!(json_run.status, Some(0), "stderr: {}", json_run.stderr);
+    assert!(json_run.stderr.is_empty(), "stderr: {}", json_run.stderr);
+    let envelope = json(&json_run.stdout);
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["write_outcome"], "applied");
+    assert_eq!(envelope["data"]["pull_request_id"], 42);
+
+    let human = run(&server, &args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    assert!(
+        human.stdout.contains("Write outcome: applied"),
+        "{}",
+        human.stdout
+    );
+
+    let empty = run(
+        &server,
+        &[
+            "update-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--json",
+        ],
+    );
+    assert_eq!(empty.status, Some(1));
+    assert!(empty.stdout.is_empty(), "stdout: {}", empty.stdout);
+    let envelope = json(&empty.stderr);
     assert_eq!(envelope["reason"], "invalid_input");
     assert_eq!(envelope["write_outcome"], "not_applied");
 }

@@ -32,6 +32,7 @@ ado-cli list-branches --project P --repository R --prefix release/
 ado-cli list-pull-requests --project P --repository R --status all --limit 50
 ado-cli get-pull-request --project P --repository R --pull-request-id 42
 ado-cli create-pull-request --project P --repository R --source feature/x --target main --title T --description D
+ado-cli update-pull-request --project P --repository R --pull-request-id 42 --title T
 ado-cli skills get core
 ado-cli help skills
 
@@ -233,7 +234,21 @@ Create one pull request between two existing branches of one repository.
   `write_result_unavailable` with `write_outcome: applied`; read the pull
   request by the returned ID to confirm.
 
-All discovery, read and create commands use the shared envelope. Their reason tokens include
+### `ado-cli update-pull-request`
+
+Edit the title, description or target branch of an active pull request.
+
+- `--project`, `--repository` and `--pull-request-id` select the pull request.
+  Supply at least one of `--title`, `--description` or `--target`; an empty
+  `--description ''` clears the text.
+- Only supplied fields are sent. The source branch is immutable. `--target`
+  must exist and differ from both the source and the current target branch.
+- The command reads the pull request first and refuses anything that is not
+  active with `invalid_transition`. The PATCH is sent once; a lost response is
+  `write_outcome_unknown` with `write_outcome: unknown`. Read the pull request
+  before editing again.
+
+All discovery, read, create and update commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,
 `not_found`, `scope_unverified`, `unsupported_api_version`,
 `unsupported_operation`, `upstream_rejected`, `upstream_unavailable`,
@@ -243,9 +258,10 @@ All discovery, read and create commands use the shared envelope. Their reason to
 `ambiguous_relation`, `policy_blocked`, `checks_incomplete`,
 `merge_conflict`, `write_outcome_unknown`, `write_result_unavailable` and
 `confirmation_required`. A read returns only the applicable read tokens; a
-create adds `duplicate_pull_request`, `write_outcome_unknown` and
-`write_result_unavailable`. The pull request reference lists the recovery step
-for each.
+create adds `duplicate_pull_request`, and both writes add
+`write_outcome_unknown` and `write_result_unavailable`; update also reports
+`invalid_transition` and `revision_conflict`. The pull request reference lists
+the recovery step for each.
 
 ### Dashboard commands
 

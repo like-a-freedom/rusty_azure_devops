@@ -38,6 +38,30 @@ pub struct CreatePullRequestParams {
     pub draft: Option<bool>,
 }
 
+/// Parameters of `update_pull_request`. Only supplied fields change.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatePullRequestParams {
+    /// Project name or GUID.
+    #[schemars(length(min = 1, max = 128))]
+    pub project: String,
+    /// Repository name or GUID.
+    #[schemars(length(min = 1, max = 128))]
+    pub repository: String,
+    /// Pull request ID.
+    pub pull_request_id: u32,
+    /// New title, 1 to 400 characters. Omit to keep the current title.
+    #[schemars(with = "NonNullableSchema<String>", length(min = 1, max = 400))]
+    pub title: Option<String>,
+    /// New description as literal Markdown, at most 4000 characters. An empty
+    /// string clears it; omit to keep the current description.
+    #[schemars(with = "NonNullableSchema<String>", length(max = 4000))]
+    pub description: Option<String>,
+    /// New target branch, short or full (`refs/heads/...`). Omit to keep it.
+    #[schemars(with = "NonNullableSchema<String>", length(min = 1, max = 256))]
+    pub target: Option<String>,
+}
+
 /// Validate a pull request title.
 pub(crate) fn validated_title(value: &str) -> Result<String, PrError> {
     if value.trim().is_empty() {

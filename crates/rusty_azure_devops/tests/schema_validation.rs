@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use rusty_azure_devops::domain::pull_request::{
     Branch, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
     ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
-    PullRequestToolResult, Repository,
+    PullRequestToolResult, Repository, UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -188,6 +188,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("list-pull-requests", "list_pull_requests"),
     ("get-pull-request", "get_pull_request"),
     ("create-pull-request", "create_pull_request"),
+    ("update-pull-request", "update_pull_request"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -891,6 +892,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<CreatePullRequestParams>(),
             tool_output_schema::<PullRequestToolResult<PullRequest>>(),
         ),
+        (
+            "update_pull_request",
+            tool_input_schema::<UpdatePullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<PullRequest>>(),
+        ),
     ]
 }
 
@@ -956,6 +962,15 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "repository": {"id": repository_id},
                 "status": "active",
                 "source_commit_id": object_id,
+                "reviewers": []
+            }),
+        ),
+        (
+            "update_pull_request",
+            json!({
+                "pull_request_id": 7,
+                "repository": {"id": repository_id},
+                "status": "active",
                 "reviewers": []
             }),
         ),
@@ -1177,6 +1192,58 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
     ] {
         assert!(!jsonschema::is_valid(&create, &invalid), "{invalid}");
     }
+
+    let update = root_schema::<UpdatePullRequestParams>();
+    let props = properties(&update);
+    assert_eq!(props["title"]["minLength"], 1);
+    assert_eq!(props["title"]["maxLength"], 400);
+    assert_eq!(props["description"]["maxLength"], 4000);
+    assert_eq!(props["target"]["minLength"], 1);
+    assert_eq!(props["target"]["maxLength"], 256);
+    assert_eq!(
+        update["required"],
+        json!(["project", "repository", "pull_request_id"])
+    );
+    for valid in [
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "description": ""
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "title": "x".repeat(400),
+            "target": "refs/heads/release/2"
+        }),
+    ] {
+        assert!(jsonschema::is_valid(&update, &valid), "{valid}");
+    }
+    for invalid in [
+        json!({"project": "Delivery", "repository": "web"}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "title": ""
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "description": "x".repeat(4001)
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "unknown": true
+        }),
+    ] {
+        assert!(!jsonschema::is_valid(&update, &invalid), "{invalid}");
+    }
 }
 
 #[test]
@@ -1220,6 +1287,16 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "title": "Change"
             }),
             vec!["/description", "/draft"],
+        ),
+        (
+            "update_pull_request",
+            root_schema::<UpdatePullRequestParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/title", "/description", "/target"],
         ),
     ];
 

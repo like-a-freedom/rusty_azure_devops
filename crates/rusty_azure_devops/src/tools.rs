@@ -10,7 +10,7 @@ use std::future::Future;
 
 use crate::domain::pull_request::{
     CreatePullRequestParams, GetPullRequestParams, ListBranchesParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PullRequestToolResult, Write,
+    ListRepositoriesParams, PrError, PullRequestToolResult, UpdatePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -49,6 +49,7 @@ pub enum Tool {
     ListPullRequests,
     GetPullRequest,
     CreatePullRequest,
+    UpdatePullRequest,
 }
 
 impl Tool {
@@ -80,6 +81,7 @@ impl Tool {
         Tool::ListPullRequests,
         Tool::GetPullRequest,
         Tool::CreatePullRequest,
+        Tool::UpdatePullRequest,
     ];
 
     /// Tool names as a comma-separated string.
@@ -120,6 +122,7 @@ impl Tool {
             Tool::ListPullRequests => "list_pull_requests",
             Tool::GetPullRequest => "get_pull_request",
             Tool::CreatePullRequest => "create_pull_request",
+            Tool::UpdatePullRequest => "update_pull_request",
         }
     }
 }
@@ -798,6 +801,24 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.create_pull_request(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "update_pull_request",
+        description = "Edit the title, description or target branch of an active pull request. Only supplied fields change; an empty description clears it. The source branch is immutable. The update is sent once; a lost response is an unknown outcome, so read the pull request before editing again.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn update_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<UpdatePullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.update_pull_request(params)
             })
             .await,
         ))

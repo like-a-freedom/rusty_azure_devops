@@ -198,3 +198,7 @@ pub(crate) fn created(written: &Write<PullRequest>) {
     println!("Write outcome: {}", written.write_outcome.as_str());
     pull_request_detail(&written.data);
 }
+
+pub(crate) fn updated(written: &Write<PullRequest>) {
+    created(written);
+}

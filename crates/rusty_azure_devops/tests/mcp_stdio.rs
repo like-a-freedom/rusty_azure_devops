@@ -68,6 +68,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "search_work_items",
     "update_dashboard",
     "update_dashboard_widget",
+    "update_pull_request",
     "update_work_item",
 ];
 
@@ -1023,6 +1024,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_requests", true),
         ("get_pull_request", true),
         ("create_pull_request", false),
+        ("update_pull_request", false),
     ] {
         let descriptor = tools
             .iter()
@@ -1037,6 +1039,12 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], false,
                 "a create is not idempotent"
+            );
+        }
+        if name == "update_pull_request" {
+            assert_eq!(
+                descriptor["annotations"]["idempotentHint"], true,
+                "an update is idempotent"
             );
         }
         for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {

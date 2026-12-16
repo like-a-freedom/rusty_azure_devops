@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "description": {
+      "description": "New description as literal Markdown, at most 4000 characters. An empty\nstring clears it; omit to keep the current description.",
+      "maxLength": 4000,
+      "type": "string"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "target": {
+      "description": "New target branch, short or full (`refs/heads/...`). Omit to keep it.",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    },
+    "title": {
+      "description": "New title, 1 to 400 characters. Omit to keep the current title.",
+      "maxLength": 400,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id"
+  ],
+  "type": "object"
+}

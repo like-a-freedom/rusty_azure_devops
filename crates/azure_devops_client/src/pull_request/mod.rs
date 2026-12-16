@@ -523,6 +523,20 @@ pub struct NewPullRequest {
     pub is_draft: bool,
 }
 
+/// Fields to change on an existing pull request. Only `Some` fields are sent.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestPatch {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub target_ref_name: Option<String>,
+}
+
+impl PullRequestPatch {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none() && self.description.is_none() && self.target_ref_name.is_none()
+    }
+}
+
 /// Public port for the Git pull request surface.
 #[async_trait]
 pub trait PullRequestClient: Send + Sync {
@@ -576,6 +590,17 @@ pub trait PullRequestClient: Send + Sync {
         project_id: &str,
         repository_id: &str,
         new: &NewPullRequest,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequest>, PrClientError>;
+
+    /// Edit a pull request. Only the fields set on `patch` are sent. The
+    /// request is dispatched at most once.
+    async fn update_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        patch: &PullRequestPatch,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequest>, PrClientError>;
 }
@@ -1052,6 +1077,80 @@ impl PullRequestClient for AzurePullRequestClient {
                 self.api.major_minor(),
             )
             .with_json(body);
+        let written: PrMutation<PullRequestRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(record) if record.pull_request_id > 0 => {
+                match PullRequest::try_from(record) {
+                    Ok(pull_request) => PrMutation::Applied(pull_request),
+                    Err(_) => PrMutation::AppliedWithoutResult,
+                }
+            }
+            _ => PrMutation::AppliedWithoutResult,
+        })
+    }
+
+    async fn update_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        patch: &PullRequestPatch,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequest>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        let repository_id = guid(repository_id, "repository_id")?;
+        if pull_request_id <= 0 {
+            return Err(
+                PrClientError::invalid_argument("pull_request_id must be positive")
+                    .with_write_outcome(Some(PrWriteOutcome::NotApplied)),
+            );
+        }
+        if patch.is_empty() {
+            return Err(PrClientError::invalid_argument(
+                "an update must change at least one field",
+            )
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        let mut body = serde_json::Map::new();
+        if let Some(title) = &patch.title {
+            if title.trim().is_empty() {
+                return Err(PrClientError::invalid_argument("title must not be blank")
+                    .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+            }
+            body.insert(
+                "title".to_string(),
+                serde_json::Value::String(title.clone()),
+            );
+        }
+        if let Some(description) = &patch.description {
+            body.insert(
+                "description".to_string(),
+                serde_json::Value::String(description.clone()),
+            );
+        }
+        if let Some(target) = &patch.target_ref_name {
+            body.insert(
+                "targetRefName".to_string(),
+                serde_json::Value::String(ref_name(target)?),
+            );
+        }
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "pullrequests".to_string(),
+            pull_request_id.to_string(),
+        ];
+        let dispatch = self
+            .dispatch(
+                "update_pull_request",
+                Method::PATCH,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(serde_json::Value::Object(body));
         let written: PrMutation<PullRequestRecord> = self.http.write(&dispatch, deadline).await?;
         Ok(match written {
             PrMutation::Applied(record) if record.pull_request_id > 0 => {
