@@ -11,6 +11,7 @@ mod diff;
 mod lifecycle;
 mod queries;
 mod repositories;
+mod reviewers;
 mod threads;
 
 pub use diff::{FileDiffContent, render_diff};

@@ -5,7 +5,7 @@ use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
     Branch, Change, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
     PullRequestIdentity, PullRequestSummary, PullRequestToolResult, Repository, ReviewComment,
-    Thread, Write,
+    Reviewer, ReviewerAck, Thread, Write,
 };
 use rusty_azure_devops::{escape_terminal, escape_terminal_inline};
 
@@ -369,6 +369,55 @@ pub(crate) fn file_diff(diff: &FileDiff) {
                 println!();
             }
         }
+    }
+}
+
+pub(crate) fn reviewers(page: &Page<Reviewer>) {
+    if page.items.is_empty() {
+        println!("No reviewers assigned.");
+    }
+    for entry in &page.items {
+        reviewer_line(entry);
+    }
+    print_page(page);
+}
+
+pub(crate) fn reviewer_written(written: &Write<Reviewer>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    reviewer_line(&written.data);
+}
+
+pub(crate) fn reviewer_removed(written: &Write<ReviewerAck>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    println!(
+        "Removed reviewer {} from pull request #{}.",
+        escape_terminal_inline(&written.data.reviewer_id),
+        written.data.pull_request_id
+    );
+}
+
+fn reviewer_line(reviewer: &Reviewer) {
+    let required = match reviewer.is_required {
+        Some(true) => "  required",
+        Some(false) => "  optional",
+        None => "",
+    };
+    let container = if reviewer.is_container == Some(true) {
+        "  [group]"
+    } else {
+        ""
+    };
+    println!(
+        "{}  vote {}{}{}  {}",
+        who(&reviewer.identity),
+        reviewer.vote,
+        required,
+        container,
+        escape_terminal_inline(&reviewer.identity.id)
+    );
+    if !reviewer.voted_for.is_empty() {
+        let groups: Vec<String> = reviewer.voted_for.iter().map(who).collect();
+        println!("  voted for: {}", groups.join(", "));
     }
 }
 

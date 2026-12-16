@@ -13,6 +13,7 @@ pub mod diff;
 pub mod lifecycle;
 pub mod queries;
 pub mod repositories;
+pub mod reviewers;
 pub mod threads;
 
 pub use authoring::*;
@@ -22,6 +23,7 @@ pub use diff::*;
 pub use lifecycle::*;
 pub use queries::*;
 pub use repositories::*;
+pub use reviewers::*;
 pub use threads::*;
 
 use std::fmt;

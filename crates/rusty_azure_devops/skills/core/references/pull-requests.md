@@ -4,8 +4,9 @@ Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
-comment moderation, revision history, inline anchors and revision diffs; later
-increments extend it with reviewers, Work Item links and completion.
+comment moderation, revision history, inline anchors, revision diffs and
+reviewer assignments; later increments extend it with Work Item links, voting,
+checks and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -15,7 +16,9 @@ The commands below are the operations the `list_repositories`,
 `reply_pull_request_comment`, `update_pull_request_comment`,
 `delete_pull_request_comment`, `update_pull_request_thread`,
 `list_pull_request_commits`, `list_pull_request_iterations`,
-`list_pull_request_changes` and `get_pull_request_diff` tools expose.
+`list_pull_request_changes`, `get_pull_request_diff`,
+`list_pull_request_reviewers`, `add_pull_request_reviewer` and
+`remove_pull_request_reviewer` tools expose.
 
 ## Before anything else
 
@@ -230,6 +233,25 @@ ado-cli get-pull-request-diff --project 'Delivery' --repository 'Web App' \
 - Paging is local with `--limit` and `--cursor`; the cursor is bound to the
   pull request and, for changes, to the iteration comparison.
 - Malformed commit or object IDs are refused as `upstream_rejected`.
+
+## Reviewer assignments
+
+```bash
+ado-cli list-pull-request-reviewers --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+ado-cli add-pull-request-reviewer --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --reviewer-id '30000000-0000-4000-8000-000000000001' --json
+ado-cli remove-pull-request-reviewer --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --reviewer-id '30000000-0000-4000-8000-000000000001' --confirm --json
+```
+
+- `add-pull-request-reviewer` requires an active pull request and an explicit
+  reviewer GUID, defaulting to optional (`--required` omitted) with vote `0`.
+  If the reviewer is already present with matching requiredness, their vote is
+  preserved (`write_outcome: not_applied`); incompatible assignments are
+  refused.
+- `remove-pull-request-reviewer` requires `--confirm` and refuses
+  policy-required reviewers or entries with an unavailable `is_required` flag.
 
 ## Selecting branches
 

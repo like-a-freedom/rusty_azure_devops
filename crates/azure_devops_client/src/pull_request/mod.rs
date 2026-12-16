@@ -345,7 +345,8 @@ impl From<models::IdentityRef> for PullRequestIdentity {
     }
 }
 
-/// A reviewer entry as embedded in a pull request.
+/// A reviewer entry as embedded in a pull request or returned by the
+/// reviewers endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequestReviewer {
     pub identity: PullRequestIdentity,
@@ -353,6 +354,7 @@ pub struct PullRequestReviewer {
     pub is_required: Option<bool>,
     pub is_container: Option<bool>,
     pub has_declined: Option<bool>,
+    pub voted_for: Vec<PullRequestIdentity>,
 }
 
 /// Completion options recorded on a pull request.
@@ -434,17 +436,7 @@ impl TryFrom<PullRequestRecord> for PullRequest {
             .reviewers
             .into_iter()
             .filter(|reviewer| !reviewer.id.trim().is_empty())
-            .map(|reviewer| PullRequestReviewer {
-                identity: PullRequestIdentity {
-                    id: reviewer.id,
-                    display_name: reviewer.display_name,
-                    unique_name: reviewer.unique_name,
-                },
-                vote: reviewer.vote,
-                is_required: reviewer.is_required,
-                is_container: reviewer.is_container,
-                has_declined: reviewer.has_declined,
-            })
+            .map(into_reviewer)
             .collect();
         Ok(Self {
             id: record.pull_request_id,
@@ -995,6 +987,39 @@ pub trait PullRequestClient: Send + Sync {
         &self,
         target: &CommentTarget<'_>,
         comment_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<()>, PrClientError>;
+
+    /// Read all reviewers assigned to a pull request.
+    async fn list_pull_request_reviewers(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestReviewer>, PrClientError>;
+
+    /// Assign a reviewer or cast the caller's vote. The request is dispatched
+    /// at most once.
+    #[allow(clippy::too_many_arguments)]
+    async fn upsert_pull_request_reviewer(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        reviewer_id: &str,
+        vote: i64,
+        is_required: Option<bool>,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestReviewer>, PrClientError>;
+
+    /// Remove a reviewer assignment. The request is dispatched at most once.
+    async fn delete_pull_request_reviewer(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        reviewer_id: &str,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<()>, PrClientError>;
 }
@@ -1980,6 +2005,153 @@ impl PullRequestClient for AzurePullRequestClient {
         );
         self.http.write_no_content(&dispatch, deadline).await?;
         Ok(PrMutation::Applied(()))
+    }
+
+    async fn list_pull_request_reviewers(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestReviewer>, PrClientError> {
+        let segments = reviewers_segments(project_id, repository_id, pull_request_id, None)?;
+        let dispatch = self.dispatch(
+            "list_pull_request_reviewers",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let records: Vec<models::ReviewerRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_pull_request_reviewers")
+            .await?;
+        Ok(records
+            .into_iter()
+            .filter(|reviewer| !reviewer.id.trim().is_empty())
+            .map(into_reviewer)
+            .collect())
+    }
+
+    async fn upsert_pull_request_reviewer(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        reviewer_id: &str,
+        vote: i64,
+        is_required: Option<bool>,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestReviewer>, PrClientError> {
+        let segments = reviewers_segments(
+            project_id,
+            repository_id,
+            pull_request_id,
+            Some(reviewer_id),
+        )?;
+        let mut body = serde_json::json!({ "vote": vote });
+        if let Some(required) = is_required {
+            body["isRequired"] = serde_json::json!(required);
+        }
+        let dispatch = self
+            .dispatch(
+                "upsert_pull_request_reviewer",
+                Method::PUT,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(body);
+        let written: PrMutation<models::ReviewerRecord> =
+            self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(record) if !record.id.trim().is_empty() => {
+                PrMutation::Applied(into_reviewer(record))
+            }
+            PrMutation::Applied(_) | PrMutation::AppliedWithoutResult => {
+                PrMutation::AppliedWithoutResult
+            }
+        })
+    }
+
+    async fn delete_pull_request_reviewer(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        reviewer_id: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<()>, PrClientError> {
+        let segments = reviewers_segments(
+            project_id,
+            repository_id,
+            pull_request_id,
+            Some(reviewer_id),
+        )?;
+        let dispatch = self.dispatch(
+            "delete_pull_request_reviewer",
+            Method::DELETE,
+            segments,
+            self.api.major_minor(),
+        );
+        self.http.write_no_content(&dispatch, deadline).await?;
+        Ok(PrMutation::Applied(()))
+    }
+}
+
+fn reviewers_segments(
+    project_id: &str,
+    repository_id: &str,
+    pull_request_id: i64,
+    reviewer_id: Option<&str>,
+) -> Result<Vec<String>, PrClientError> {
+    let project_id = guid(project_id, "project_id")?;
+    let repository_id = guid(repository_id, "repository_id")?;
+    if pull_request_id <= 0 {
+        return Err(PrClientError::invalid_argument(
+            "pull_request_id must be positive",
+        ));
+    }
+    let mut segments = vec![
+        project_id,
+        "_apis".to_string(),
+        "git".to_string(),
+        "repositories".to_string(),
+        repository_id,
+        "pullRequests".to_string(),
+        pull_request_id.to_string(),
+        "reviewers".to_string(),
+    ];
+    if let Some(reviewer_id) = reviewer_id {
+        segments.push(guid(reviewer_id, "reviewer_id")?);
+    }
+    Ok(segments)
+}
+
+fn into_reviewer(reviewer: models::ReviewerRecord) -> PullRequestReviewer {
+    let mut voted_for: Vec<PullRequestIdentity> = reviewer
+        .voted_for
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|identity| !identity.id.trim().is_empty())
+        .map(PullRequestIdentity::from)
+        .collect();
+    if let Some(container) = reviewer.container
+        && !container.id.trim().is_empty()
+        && !voted_for
+            .iter()
+            .any(|item| item.id.eq_ignore_ascii_case(&container.id))
+    {
+        voted_for.push(PullRequestIdentity::from(container));
+    }
+    PullRequestReviewer {
+        identity: PullRequestIdentity {
+            id: reviewer.id,
+            display_name: reviewer.display_name,
+            unique_name: reviewer.unique_name,
+        },
+        vote: reviewer.vote,
+        is_required: reviewer.is_required,
+        is_container: reviewer.is_container,
+        has_declined: reviewer.has_declined,
+        voted_for,
     }
 }
 

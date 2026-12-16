@@ -71,6 +71,9 @@ Two binaries ship from `rusty_azure_devops`:
 | `list_pull_request_iterations` | `ado-cli list-pull-request-iterations` | List iterations with source, target and common commits |
 | `list_pull_request_changes` | `ado-cli list-pull-request-changes` | List iteration changes with tracking IDs, paths and object IDs |
 | `get_pull_request_diff` | `ado-cli get-pull-request-diff` | Render a bounded UTF-8 unified diff (or omission reason) for one tracked change |
+| `list_pull_request_reviewers` | `ado-cli list-pull-request-reviewers` | List assigned reviewers, required flags, votes and group attribution |
+| `add_pull_request_reviewer` | `ado-cli add-pull-request-reviewer` | Assign an optional or required reviewer GUID without overwriting existing votes |
+| `remove_pull_request_reviewer` | `ado-cli remove-pull-request-reviewer` | Remove an optional reviewer assignment after confirmation |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,

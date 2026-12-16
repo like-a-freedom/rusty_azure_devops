@@ -15,6 +15,8 @@ mod lifecycle;
 mod queries;
 #[path = "pull_request/repositories.rs"]
 mod repositories;
+#[path = "pull_request/reviewers.rs"]
+mod reviewers;
 #[path = "pull_request/support.rs"]
 mod support;
 #[path = "pull_request/threads.rs"]

@@ -9,12 +9,13 @@ use std::borrow::Cow;
 use std::future::Future;
 
 use crate::domain::pull_request::{
-    AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
-    DeletePullRequestCommentParams, GetPullRequestDiffParams, GetPullRequestParams,
-    GetPullRequestThreadParams, ListBranchesParams, ListPullRequestChangesParams,
-    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestThreadsParams,
-    ListPullRequestsParams, ListRepositoriesParams, PrError, PullRequestToolResult,
-    ReactivatePullRequestParams, ReplyPullRequestCommentParams, UpdatePullRequestCommentParams,
+    AbandonPullRequestParams, AddPullRequestReviewerParams, CreatePullRequestParams,
+    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestDiffParams,
+    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
+    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
+    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
+    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, UpdatePullRequestCommentParams,
     UpdatePullRequestParams, UpdatePullRequestThreadParams, Write,
 };
 use crate::domain::*;
@@ -68,6 +69,9 @@ pub enum Tool {
     ListPullRequestIterations,
     ListPullRequestChanges,
     GetPullRequestDiff,
+    ListPullRequestReviewers,
+    AddPullRequestReviewer,
+    RemovePullRequestReviewer,
 }
 
 impl Tool {
@@ -113,6 +117,9 @@ impl Tool {
         Tool::ListPullRequestIterations,
         Tool::ListPullRequestChanges,
         Tool::GetPullRequestDiff,
+        Tool::ListPullRequestReviewers,
+        Tool::AddPullRequestReviewer,
+        Tool::RemovePullRequestReviewer,
     ];
 
     /// Tool names as a comma-separated string.
@@ -167,6 +174,9 @@ impl Tool {
             Tool::ListPullRequestIterations => "list_pull_request_iterations",
             Tool::ListPullRequestChanges => "list_pull_request_changes",
             Tool::GetPullRequestDiff => "get_pull_request_diff",
+            Tool::ListPullRequestReviewers => "list_pull_request_reviewers",
+            Tool::AddPullRequestReviewer => "add_pull_request_reviewer",
+            Tool::RemovePullRequestReviewer => "remove_pull_request_reviewer",
         }
     }
 }
@@ -1097,6 +1107,60 @@ impl AdoMcpHandler {
         Ok(pull_request_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.get_pull_request_diff(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_request_reviewers",
+        description = "List reviewers assigned to a pull request with their identity, required flag, vote, container flag and group attribution (voted_for). Paging is local over the reviewer list.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Reviewer>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_request_reviewers(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestReviewersParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_request_reviewers(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "add_pull_request_reviewer",
+        description = "Assign a reviewer GUID to an active pull request with vote 0 and optional required flag (false by default). Existing compatible assignments are preserved without overwriting votes; incompatible assignments are refused.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Reviewer>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn add_pull_request_reviewer(
+        &self,
+        params: Parameters<PullRequestParameters<AddPullRequestReviewerParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.add_pull_request_reviewer(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "remove_pull_request_reviewer",
+        description = "Remove an optional reviewer assignment from an active pull request after explicit confirm=true. Policy-required reviewers and entries without a verified required flag are refused before any DELETE.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::ReviewerAck>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn remove_pull_request_reviewer(
+        &self,
+        params: Parameters<PullRequestParameters<RemovePullRequestReviewerParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.remove_pull_request_reviewer(params)
             })
             .await,
         ))

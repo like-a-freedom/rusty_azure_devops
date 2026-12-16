@@ -8,14 +8,15 @@ mod dashboard;
 mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, Anchor, AnchorSide, CreatePullRequestParams,
-    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestDiffParams,
-    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
+    AbandonPullRequestParams, AddPullRequestReviewerParams, Anchor, AnchorSide,
+    CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
+    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
     ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
-    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
-    PrWriteOutcome, PullRequestStatusFilter, ReactivatePullRequestParams,
-    ReplyPullRequestCommentParams, ThreadStatus, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams,
+    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListRepositoriesParams, PrError, PrWriteOutcome, PullRequestStatusFilter,
+    ReactivatePullRequestParams, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
+    ThreadStatus, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -1099,6 +1100,75 @@ enum Command {
         change_tracking_id: u32,
     },
 
+    /// Pull requests: list reviewers assigned to a pull request.
+    ListPullRequestReviewers {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: assign a reviewer GUID to an active pull request.
+    AddPullRequestReviewer {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Reviewer identity GUID.
+        #[arg(long)]
+        reviewer_id: String,
+
+        /// Mark the reviewer as required (`false` by default).
+        #[arg(long)]
+        required: bool,
+    },
+
+    /// Pull requests: remove an optional reviewer assignment.
+    RemovePullRequestReviewer {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Reviewer identity GUID.
+        #[arg(long)]
+        reviewer_id: String,
+
+        /// Confirm removing the reviewer.
+        #[arg(long)]
+        confirm: bool,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1609,6 +1679,9 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::ListPullRequestIterations { .. }
             | Command::ListPullRequestChanges { .. }
             | Command::GetPullRequestDiff { .. }
+            | Command::ListPullRequestReviewers { .. }
+            | Command::AddPullRequestReviewer { .. }
+            | Command::RemovePullRequestReviewer { .. }
     )
 }
 
@@ -2565,6 +2638,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::file_diff,
+            );
+        }
+        Command::ListPullRequestReviewers {
+            project,
+            repository,
+            pull_request_id,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_request_reviewers(ListPullRequestReviewersParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::reviewers,
+            );
+        }
+        Command::AddPullRequestReviewer {
+            project,
+            repository,
+            pull_request_id,
+            reviewer_id,
+            required,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .add_pull_request_reviewer(AddPullRequestReviewerParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        reviewer_id,
+                        required: required.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::reviewer_written,
+            );
+        }
+        Command::RemovePullRequestReviewer {
+            project,
+            repository,
+            pull_request_id,
+            reviewer_id,
+            confirm,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .remove_pull_request_reviewer(RemovePullRequestReviewerParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        reviewer_id,
+                        confirm: confirm.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::reviewer_removed,
             );
         }
     }

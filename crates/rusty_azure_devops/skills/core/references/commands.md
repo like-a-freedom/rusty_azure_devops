@@ -46,6 +46,9 @@ ado-cli list-pull-request-commits --project P --repository R --pull-request-id 4
 ado-cli list-pull-request-iterations --project P --repository R --pull-request-id 42 --limit 50
 ado-cli list-pull-request-changes --project P --repository R --pull-request-id 42 --iteration 2 --compare-to 0
 ado-cli get-pull-request-diff --project P --repository R --pull-request-id 42 --iteration 2 --compare-to 0 --change-tracking-id 3
+ado-cli list-pull-request-reviewers --project P --repository R --pull-request-id 42 --limit 50
+ado-cli add-pull-request-reviewer --project P --repository R --pull-request-id 42 --reviewer-id 30000000-0000-4000-8000-000000000001
+ado-cli remove-pull-request-reviewer --project P --repository R --pull-request-id 42 --reviewer-id 30000000-0000-4000-8000-000000000001 --confirm
 ado-cli skills get core
 ado-cli help skills
 
@@ -358,6 +361,22 @@ tracked change in an iteration comparison.
   `work_limit` changes return metadata with `omission_reason` and no
   `unified_diff`; patches are never truncated. Folders are refused with
   `invalid_input`.
+
+### `ado-cli list-pull-request-reviewers`, `add-pull-request-reviewer` and `remove-pull-request-reviewer`
+
+Inspect and manage reviewer assignments on a pull request.
+
+- `list-pull-request-reviewers` lists assigned reviewers, their `is_required`
+  and `is_container` flags, recorded votes, and group attribution (`voted_for`),
+  with local `--limit`/`--cursor` paging.
+- `add-pull-request-reviewer` assigns an explicit reviewer GUID to an active
+  pull request with initial vote `0` and `--required` (`false` by default). An
+  existing compatible assignment keeps its vote (`write_outcome: not_applied`,
+  no `PUT`); an incompatible assignment or missing `is_required` flag is
+  refused.
+- `remove-pull-request-reviewer` requires `--confirm` (exit 3 otherwise).
+  Policy-required reviewers (`is_required: true`) and entries without a
+  verified `is_required` flag are refused before any `DELETE`.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

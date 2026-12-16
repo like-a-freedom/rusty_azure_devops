@@ -46,6 +46,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "abandon_pull_request",
     "add_comment",
     "add_dashboard_widget",
+    "add_pull_request_reviewer",
     "create_dashboard",
     "create_pull_request",
     "create_pull_request_thread",
@@ -69,12 +70,14 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_pull_request_changes",
     "list_pull_request_commits",
     "list_pull_request_iterations",
+    "list_pull_request_reviewers",
     "list_pull_request_threads",
     "list_pull_requests",
     "list_repositories",
     "list_teams",
     "manage_work_item_link",
     "reactivate_pull_request",
+    "remove_pull_request_reviewer",
     "reply_pull_request_comment",
     "search_work_items",
     "update_dashboard",
@@ -1093,6 +1096,9 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_commits", true, false),
         ("list_pull_request_iterations", true, false),
         ("get_pull_request_diff", true, false),
+        ("list_pull_request_reviewers", true, false),
+        ("add_pull_request_reviewer", false, false),
+        ("remove_pull_request_reviewer", false, true),
     ] {
         let descriptor = tools
             .iter()
@@ -1158,13 +1164,19 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
                 "create_pull_request_thread inputSchema must reject missing anchor.start_offset"
             );
         }
-        if name == "update_pull_request_comment" || name == "update_pull_request_thread" {
+        if name == "update_pull_request_comment"
+            || name == "update_pull_request_thread"
+            || name == "add_pull_request_reviewer"
+        {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], true,
                 "{name} is idempotent"
             );
         }
-        if name == "reply_pull_request_comment" || name == "delete_pull_request_comment" {
+        if name == "reply_pull_request_comment"
+            || name == "delete_pull_request_comment"
+            || name == "remove_pull_request_reviewer"
+        {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], false,
                 "{name} is not idempotent"

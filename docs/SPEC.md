@@ -186,6 +186,13 @@ FR-22: Bounded unified diffs for pull request changes
 - Unified diffs are rendered locally in a bounded blocking worker with three context lines, deterministic line LCS after stripping common prefix and suffix (capped at 2,000,000 cells), `\ No newline at end of file` markers, 512 KiB per-side limit, and 1 MiB output limit. Binary, non-UTF-8, LFS pointer, submodule (`gitObjectType: commit`), size-limit, and work-limit changes return metadata with `omission_reason` (`binary`, `non_utf8`, `lfs`, `submodule`, `size_limit`, `work_limit`) and `unified_diff: None`, never a truncated patch or unchanged report. Folders are refused with `invalid_input`; `supportsIterations: false` is refused with `unsupported_operation`.
 - Acceptance: unit and loopback REST tests cover exact three-line context hunks, `\ No newline at end of file`, add/delete, rename-only, `compare_to > 0`, binary, non-UTF-8, LFS, submodule (0 item fetches), 512 KiB per-side cap, 1 MiB output cap, 2,000,000-cell work cap, folder/invalid input rejections, `supportsIterations: false`, and CLI/MCP parity.
 
+FR-23: Pull request reviewer assignments
+- Increment 12 of the pull request extension (plan task T12): `list_pull_request_reviewers` / `ado-cli list-pull-request-reviewers`, `add_pull_request_reviewer` / `ado-cli add-pull-request-reviewer`, and `remove_pull_request_reviewer` / `ado-cli remove-pull-request-reviewer`.
+- `list_pull_request_reviewers` reads reviewers with identity, required flag, vote, container flag, and group attribution (`voted_for`), paging locally with scoped cursors.
+- `add_pull_request_reviewer` requires an active pull request and explicit reviewer GUID, defaults to optional (`required: false`) with vote `0`, preserves existing compatible assignments without issuing a PUT (never overwriting an existing vote), and refuses incompatible assignments or unavailable `is_required` metadata before any write.
+- `remove_pull_request_reviewer` requires an active pull request, `confirm: true` (exit 3 in CLI otherwise), and refuses missing reviewers (`not_found`), policy-required reviewers (`policy_blocked`), and unavailable `is_required` metadata (`upstream_rejected`) before issuing a DELETE.
+- Acceptance: loopback fixtures cover vote preservation with 0 repeat PUTs, policy-required removal refusal with 0 DELETEs, group attribution (`votedFor`, `isContainer`), incompatible assignment refusal, unavailable `isRequired` refusals, confirmation gate, inactive PR refusal, and CLI/MCP parity.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -269,7 +276,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional

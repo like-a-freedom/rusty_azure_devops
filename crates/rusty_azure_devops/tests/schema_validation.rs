@@ -2,13 +2,14 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, Branch, Change, CommentAck, Commit, CreatePullRequestParams,
-    CreatePullRequestThreadParams, DeletePullRequestCommentParams, FileDiff,
-    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams, Iteration,
-    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
-    ListPullRequestIterationsParams, ListPullRequestThreadsParams, ListPullRequestsParams,
-    ListRepositoriesParams, Page, PullRequest, PullRequestSummary, PullRequestToolResult,
-    ReactivatePullRequestParams, ReplyPullRequestCommentParams, Repository, ReviewComment, Thread,
+    AbandonPullRequestParams, AddPullRequestReviewerParams, Branch, Change, CommentAck, Commit,
+    CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
+    FileDiff, GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
+    Iteration, ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
+    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
+    PullRequestToolResult, ReactivatePullRequestParams, RemovePullRequestReviewerParams,
+    ReplyPullRequestCommentParams, Repository, ReviewComment, Reviewer, ReviewerAck, Thread,
     UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
@@ -210,6 +211,12 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ),
     ("list-pull-request-changes", "list_pull_request_changes"),
     ("get-pull-request-diff", "get_pull_request_diff"),
+    ("list-pull-request-reviewers", "list_pull_request_reviewers"),
+    ("add-pull-request-reviewer", "add_pull_request_reviewer"),
+    (
+        "remove-pull-request-reviewer",
+        "remove_pull_request_reviewer",
+    ),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -983,6 +990,21 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<GetPullRequestDiffParams>(),
             tool_output_schema::<PullRequestToolResult<FileDiff>>(),
         ),
+        (
+            "list_pull_request_reviewers",
+            tool_input_schema::<ListPullRequestReviewersParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Reviewer>>>(),
+        ),
+        (
+            "add_pull_request_reviewer",
+            tool_input_schema::<AddPullRequestReviewerParams>(),
+            tool_output_schema::<PullRequestToolResult<Reviewer>>(),
+        ),
+        (
+            "remove_pull_request_reviewer",
+            tool_input_schema::<RemovePullRequestReviewerParams>(),
+            tool_output_schema::<PullRequestToolResult<ReviewerAck>>(),
+        ),
     ]
 }
 
@@ -1208,6 +1230,41 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "unified_diff": "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n-old\n+new\n"
             }),
         ),
+        (
+            "list_pull_request_reviewers",
+            json!({
+                "items": [{
+                    "identity": {
+                        "id": "30000000-0000-4000-8000-000000000001",
+                        "display_name": "Alice"
+                    },
+                    "vote": 10,
+                    "is_required": false,
+                    "voted_for": []
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "add_pull_request_reviewer",
+            json!({
+                "identity": {
+                    "id": "30000000-0000-4000-8000-000000000001",
+                    "display_name": "Alice"
+                },
+                "vote": 0,
+                "is_required": false,
+                "voted_for": []
+            }),
+        ),
+        (
+            "remove_pull_request_reviewer",
+            json!({
+                "pull_request_id": 42,
+                "reviewer_id": "30000000-0000-4000-8000-000000000001",
+                "removed": true
+            }),
+        ),
     ]
 }
 
@@ -1241,6 +1298,8 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 | "update_pull_request_comment"
                 | "delete_pull_request_comment"
                 | "update_pull_request_thread"
+                | "add_pull_request_reviewer"
+                | "remove_pull_request_reviewer"
         );
         let mut success = json!({
             "ok": true,
@@ -1998,6 +2057,38 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "change_tracking_id": 3
             }),
             vec!["/compare_to"],
+        ),
+        (
+            "list_pull_request_reviewers",
+            root_schema::<ListPullRequestReviewersParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/limit", "/cursor"],
+        ),
+        (
+            "add_pull_request_reviewer",
+            root_schema::<AddPullRequestReviewerParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "reviewer_id": "30000000-0000-4000-8000-000000000001"
+            }),
+            vec!["/required"],
+        ),
+        (
+            "remove_pull_request_reviewer",
+            root_schema::<RemovePullRequestReviewerParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "reviewer_id": "30000000-0000-4000-8000-000000000001"
+            }),
+            vec!["/confirm"],
         ),
     ];
 

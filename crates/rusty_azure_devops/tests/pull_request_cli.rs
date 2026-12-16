@@ -141,6 +141,9 @@ fn pull_request_commands_are_discoverable_in_help() {
         "list-pull-request-iterations",
         "list-pull-request-changes",
         "get-pull-request-diff",
+        "list-pull-request-reviewers",
+        "add-pull-request-reviewer",
+        "remove-pull-request-reviewer",
     ] {
         let line = help
             .lines()
@@ -1893,4 +1896,123 @@ async fn get_pull_request_diff_cli_prints_diff_omission_and_refusal() {
     let bad_err = json(&bad.stderr);
     assert_eq!(bad_err["ok"], false);
     assert_eq!(bad_err["reason"], "invalid_input");
+}
+
+#[tokio::test]
+async fn reviewer_commands_share_the_envelope_and_confirm_remove() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let reviewer_id = "30000000-0000-4000-8000-000000000001";
+    let group_id = "40000000-0000-4000-8000-000000000001";
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/reviewers"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "id": reviewer_id,
+                "displayName": "Alice",
+                "vote": 10,
+                "isRequired": false,
+                "votedFor": [{
+                    "id": group_id,
+                    "displayName": "Platform Team"
+                }]
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/reviewers/{reviewer_id}"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let listed = run(
+        &server,
+        &[
+            "list-pull-request-reviewers",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+        ],
+    );
+    assert_eq!(listed.status, Some(0), "stderr: {}", listed.stderr);
+    assert!(listed.stdout.contains("Platform Team"), "{}", listed.stdout);
+
+    let preserved = run(
+        &server,
+        &[
+            "add-pull-request-reviewer",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--reviewer-id",
+            reviewer_id,
+            "--json",
+        ],
+    );
+    assert_eq!(preserved.status, Some(0), "stderr: {}", preserved.stderr);
+    let preserved_json = json(&preserved.stdout);
+    assert_eq!(preserved_json["write_outcome"], "not_applied");
+    assert_eq!(preserved_json["data"]["vote"], 10);
+
+    let unconfirmed = run(
+        &server,
+        &[
+            "remove-pull-request-reviewer",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--reviewer-id",
+            reviewer_id,
+            "--json",
+        ],
+    );
+    assert_eq!(unconfirmed.status, Some(3));
+    assert_eq!(json(&unconfirmed.stderr)["reason"], "confirmation_required");
+
+    let confirmed = run(
+        &server,
+        &[
+            "remove-pull-request-reviewer",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--reviewer-id",
+            reviewer_id,
+            "--confirm",
+            "--json",
+        ],
+    );
+    assert_eq!(confirmed.status, Some(0), "stderr: {}", confirmed.stderr);
+    let confirmed_json = json(&confirmed.stdout);
+    assert_eq!(confirmed_json["write_outcome"], "applied");
+    assert_eq!(confirmed_json["data"]["removed"], true);
 }
