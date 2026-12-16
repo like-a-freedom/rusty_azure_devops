@@ -60,6 +60,9 @@ Two binaries ship from `rusty_azure_devops`:
 | `update_pull_request` | `ado-cli update-pull-request` | Edit the title, description or target of an active pull request, sending only supplied fields |
 | `abandon_pull_request` | `ado-cli abandon-pull-request` | Abandon an active pull request (kept, not deleted); requires confirmation |
 | `reactivate_pull_request` | `ado-cli reactivate-pull-request` | Return an abandoned pull request to active with the same ID |
+| `list_pull_request_threads` | `ado-cli list-pull-request-threads` | List review threads, hiding deleted content and filtering by status |
+| `get_pull_request_thread` | `ado-cli get-pull-request-thread` | Read one thread with its comments, system events and code anchor |
+| `create_pull_request_thread` | `ado-cli create-pull-request-thread` | Start a general review thread on an active pull request |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,
@@ -72,7 +75,7 @@ Server 2020 profile, missing dashboard permissions returned `401` with an empty
 body while Work Item reads still succeeded; other server profiles may report
 authorization failures differently.
 
-Pull request discovery, inspection, creation and editing tools share the same result envelope as the
+Pull request discovery, inspection, creation, editing, lifecycle and discussion tools share the same result envelope as the
 dashboard tools. Creation checks both branches and the active branch pair before one
 POST; a lost response is reported as `write_outcome: unknown`, so search by branch
 pair instead of repeating the create. They are scoped to one project and repository, resolve names

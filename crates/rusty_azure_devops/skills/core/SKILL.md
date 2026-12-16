@@ -19,6 +19,7 @@ description: "Use ado-cli to work with Azure DevOps work items, saved queries, d
 | Create a pull request | `ado-cli create-pull-request --project <PROJECT> --repository <REPOSITORY> --source <BRANCH> --target <BRANCH> --title <TITLE>` |
 | Edit a pull request | `ado-cli update-pull-request --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --title <TITLE>` |
 | Abandon or reactivate a pull request | `ado-cli abandon-pull-request --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --confirm` |
+| Read or start review threads | `ado-cli list-pull-request-threads --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --json` |
 
 Load only the reference you need with `ado-cli skills get core --ref references/<file>.md`.
 
@@ -26,7 +27,7 @@ Load only the reference you need with `ado-cli skills get core --ref references/
 |---|---|
 | `commands.md` | Command map, JSON results, exit codes, or authentication |
 | `dashboards.md` | Dashboard scope, widget settings, writes, or recovery |
-| `pull-requests.md` | Repository and branch discovery, pull request search, inspection, creation, editing and lifecycle, write recovery, profiles, paging, or cursor recovery |
+| `pull-requests.md` | Repository and branch discovery, pull request search, inspection, creation, editing, lifecycle and review threads, write recovery, profiles, paging, or cursor recovery |
 | `fields.md` | Field names or description round-trips |
 | `wiql.md` | WIQL syntax and examples |
 

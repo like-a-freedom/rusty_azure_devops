@@ -8,9 +8,11 @@ mod dashboard;
 mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
-    ListPullRequestsParams, ListRepositoriesParams, PullRequestStatusFilter,
-    ReactivatePullRequestParams, UpdatePullRequestParams,
+    AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
+    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
+    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams,
+    PullRequestStatusFilter, ReactivatePullRequestParams, ThreadStatusFilter,
+    UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -781,6 +783,75 @@ enum Command {
         pull_request_id: u32,
     },
 
+    /// Pull requests: list review threads of a pull request.
+    ListPullRequestThreads {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Status filter: active, fixed, wont-fix, closed, by-design or pending.
+        #[arg(long, value_enum)]
+        status: Option<CliThreadStatus>,
+
+        /// Include fully deleted threads.
+        #[arg(long)]
+        include_deleted: bool,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: read one review thread.
+    GetPullRequestThread {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Thread ID.
+        #[arg(long)]
+        thread_id: u32,
+    },
+
+    /// Pull requests: start a general review thread with one text comment.
+    CreatePullRequestThread {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Root comment as literal Markdown.
+        #[arg(long)]
+        content: String,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1166,6 +1237,30 @@ impl From<CliPullRequestStatus> for PullRequestStatusFilter {
     }
 }
 
+/// Thread status filter flags.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CliThreadStatus {
+    Active,
+    Fixed,
+    WontFix,
+    Closed,
+    ByDesign,
+    Pending,
+}
+
+impl From<CliThreadStatus> for ThreadStatusFilter {
+    fn from(status: CliThreadStatus) -> Self {
+        match status {
+            CliThreadStatus::Active => Self::Active,
+            CliThreadStatus::Fixed => Self::Fixed,
+            CliThreadStatus::WontFix => Self::WontFix,
+            CliThreadStatus::Closed => Self::Closed,
+            CliThreadStatus::ByDesign => Self::ByDesign,
+            CliThreadStatus::Pending => Self::Pending,
+        }
+    }
+}
+
 fn is_pull_request_command(command: &Command) -> bool {
     matches!(
         command,
@@ -1177,6 +1272,9 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::UpdatePullRequest { .. }
             | Command::AbandonPullRequest { .. }
             | Command::ReactivatePullRequest { .. }
+            | Command::ListPullRequestThreads { .. }
+            | Command::GetPullRequestThread { .. }
+            | Command::CreatePullRequestThread { .. }
     )
 }
 
@@ -1868,6 +1966,69 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::updated,
+            );
+        }
+        Command::ListPullRequestThreads {
+            project,
+            repository,
+            pull_request_id,
+            status,
+            include_deleted,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_request_threads(ListPullRequestThreadsParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        status: status.map(ThreadStatusFilter::from),
+                        include_deleted: include_deleted.then_some(true),
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::threads,
+            );
+        }
+        Command::GetPullRequestThread {
+            project,
+            repository,
+            pull_request_id,
+            thread_id,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .get_pull_request_thread(GetPullRequestThreadParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        thread_id,
+                    })
+                    .await,
+                cli.json,
+                pull_request::thread,
+            );
+        }
+        Command::CreatePullRequestThread {
+            project,
+            repository,
+            pull_request_id,
+            content,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .create_pull_request_thread(CreatePullRequestThreadParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        content,
+                    })
+                    .await,
+                cli.json,
+                pull_request::thread_created,
             );
         }
     }

@@ -35,6 +35,9 @@ ado-cli create-pull-request --project P --repository R --source feature/x --targ
 ado-cli update-pull-request --project P --repository R --pull-request-id 42 --title T
 ado-cli abandon-pull-request --project P --repository R --pull-request-id 42 --confirm
 ado-cli reactivate-pull-request --project P --repository R --pull-request-id 42
+ado-cli list-pull-request-threads --project P --repository R --pull-request-id 42 --status active
+ado-cli get-pull-request-thread --project P --repository R --pull-request-id 42 --thread-id 7
+ado-cli create-pull-request-thread --project P --repository R --pull-request-id 42 --content C
 ado-cli skills get core
 ado-cli help skills
 
@@ -264,7 +267,26 @@ and history are kept. A completed pull request is terminal.
   A lost response is `write_outcome_unknown`; read the pull request before
   acting again.
 
-All discovery, read, authoring and lifecycle commands use the shared envelope. Their reason tokens include
+### `ado-cli list-pull-request-threads`, `get-pull-request-thread` and `create-pull-request-thread`
+
+Read and start review threads on a pull request.
+
+- `list-pull-request-threads` filters by `--status` (`active`, `fixed`,
+  `wont-fix`, `closed`, `by-design`, `pending`) and omits fully deleted threads
+  unless `--include-deleted` is set. Deleted comment content is never returned,
+  but the tombstone and its parent link stay so replies remain connected.
+  Paging is local over the filtered list; `--limit` is 1..100 and `--cursor`
+  is bound to the pull request, status and include-deleted choice.
+- `get-pull-request-thread` returns one thread with system events, timestamps
+  and any code anchor. Unknown upstream statuses are preserved.
+- `create-pull-request-thread` starts a general thread with one text root
+  comment (`--content`, 1..10000 characters, literal Markdown). The thread has
+  no code anchor. Discussion writes require an active pull request; otherwise
+  the command refuses with `invalid_transition`. The POST is sent once; a lost
+  response is `write_outcome_unknown`, so read the threads before posting
+  again.
+
+All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,
 `not_found`, `scope_unverified`, `unsupported_api_version`,
 `unsupported_operation`, `upstream_rejected`, `upstream_unavailable`,
@@ -277,8 +299,9 @@ All discovery, read, authoring and lifecycle commands use the shared envelope. T
 create adds `duplicate_pull_request`; the writes add `write_outcome_unknown`
 and `write_result_unavailable`; update and the lifecycle commands add
 `invalid_transition`, and update also reports `revision_conflict`.
-`abandon-pull-request` can report `confirmation_required`. The pull request
-reference lists the recovery step for each.
+`abandon-pull-request` can report `confirmation_required`; discussion writes
+add `invalid_transition`. The pull request reference lists the recovery step
+for each.
 
 ### Dashboard commands
 

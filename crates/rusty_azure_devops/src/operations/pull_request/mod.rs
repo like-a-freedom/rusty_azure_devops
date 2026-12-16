@@ -8,6 +8,7 @@ mod authoring;
 mod lifecycle;
 mod queries;
 mod repositories;
+mod threads;
 
 use std::future::Future;
 use std::sync::Arc;

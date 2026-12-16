@@ -22,7 +22,7 @@ use reqwest::Method;
 use url::Url;
 
 use http::{Dispatch, PrHttp};
-use models::{ProjectRef, PullRequestRecord, RefRecord, RepositoryRecord};
+use models::{ProjectRef, PullRequestRecord, RefRecord, RepositoryRecord, ThreadRecord};
 
 /// Default operation budget: 30 seconds, shared by all requests of one call.
 pub const DEFAULT_OPERATION_BUDGET: Duration = Duration::from_secs(30);
@@ -497,6 +497,116 @@ impl PullRequestSearchStatus {
     }
 }
 
+/// A code anchor attached to a review thread, when the thread is inline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestThreadContext {
+    pub file_path: Option<String>,
+    pub left_file_start: Option<PullRequestThreadPosition>,
+    pub left_file_end: Option<PullRequestThreadPosition>,
+    pub right_file_start: Option<PullRequestThreadPosition>,
+    pub right_file_end: Option<PullRequestThreadPosition>,
+}
+
+/// A line and offset inside a thread anchor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestThreadPosition {
+    pub line: i64,
+    pub offset: i64,
+}
+
+/// One comment inside a review thread. Deleted comments keep their identity
+/// and parent link but hide their content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestComment {
+    pub id: i64,
+    pub parent_comment_id: i64,
+    pub author: Option<PullRequestIdentity>,
+    pub content: Option<String>,
+    pub comment_type: Option<String>,
+    pub published_date: Option<String>,
+    pub last_updated_date: Option<String>,
+    pub last_content_updated_date: Option<String>,
+    pub is_deleted: Option<bool>,
+    pub deleted_date: Option<String>,
+}
+
+/// A review thread with its comments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestThread {
+    pub id: i64,
+    pub status: Option<String>,
+    pub comments: Vec<PullRequestComment>,
+    pub thread_context: Option<PullRequestThreadContext>,
+    pub published_date: Option<String>,
+    pub last_updated_date: Option<String>,
+    pub is_deleted: Option<bool>,
+}
+
+impl From<models::ThreadPosition> for PullRequestThreadPosition {
+    fn from(position: models::ThreadPosition) -> Self {
+        Self {
+            line: position.line,
+            offset: position.offset,
+        }
+    }
+}
+
+impl From<models::ThreadContextRecord> for PullRequestThreadContext {
+    fn from(record: models::ThreadContextRecord) -> Self {
+        Self {
+            file_path: record.file_path.filter(|path| !path.trim().is_empty()),
+            left_file_start: record.left_file_start.map(Into::into),
+            left_file_end: record.left_file_end.map(Into::into),
+            right_file_start: record.right_file_start.map(Into::into),
+            right_file_end: record.right_file_end.map(Into::into),
+        }
+    }
+}
+
+impl From<models::CommentRecord> for PullRequestComment {
+    fn from(record: models::CommentRecord) -> Self {
+        let deleted = record.is_deleted == Some(true);
+        Self {
+            id: record.id,
+            parent_comment_id: record.parent_comment_id,
+            author: record
+                .author
+                .filter(|identity| !identity.id.trim().is_empty())
+                .map(PullRequestIdentity::from),
+            // Deleted content is hidden; the tombstone stays for replies.
+            content: if deleted { None } else { record.content },
+            comment_type: record.comment_type,
+            published_date: record.published_date,
+            last_updated_date: record.last_updated_date,
+            last_content_updated_date: record.last_content_updated_date,
+            is_deleted: record.is_deleted,
+            deleted_date: record.deleted_date,
+        }
+    }
+}
+
+impl TryFrom<models::ThreadRecord> for PullRequestThread {
+    type Error = PrClientError;
+
+    fn try_from(record: models::ThreadRecord) -> Result<Self, Self::Error> {
+        if record.id <= 0 {
+            return Err(PrClientError::new(
+                PrClientErrorKind::UnexpectedResponse,
+                "a review thread carries no positive ID",
+            ));
+        }
+        Ok(Self {
+            id: record.id,
+            status: record.status,
+            comments: record.comments.into_iter().map(Into::into).collect(),
+            thread_context: record.thread_context.map(Into::into),
+            published_date: record.published_date,
+            last_updated_date: record.last_updated_date,
+            is_deleted: record.is_deleted,
+        })
+    }
+}
+
 /// One page request of a pull request search. `top` is the number of items
 /// to fetch, so a caller can ask for one extra item to detect a next page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -608,6 +718,36 @@ pub trait PullRequestClient: Send + Sync {
         patch: &PullRequestPatch,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequest>, PrClientError>;
+
+    /// Read every review thread of a pull request.
+    async fn list_pull_request_threads(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestThread>, PrClientError>;
+
+    /// Read one review thread.
+    async fn get_pull_request_thread(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        thread_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PullRequestThread, PrClientError>;
+
+    /// Start a general review thread with one text comment. The request is
+    /// dispatched at most once.
+    async fn create_pull_request_thread(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestThread>, PrClientError>;
 }
 
 /// Narrow port for revision-guarded WorkItem artifact links.
@@ -1181,6 +1321,135 @@ impl PullRequestClient for AzurePullRequestClient {
             _ => PrMutation::AppliedWithoutResult,
         })
     }
+
+    async fn list_pull_request_threads(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestThread>, PrClientError> {
+        let segments = threads_segments(project_id, repository_id, pull_request_id)?;
+        let dispatch = self.dispatch(
+            "list_pull_request_threads",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let records: Vec<ThreadRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_pull_request_threads")
+            .await?;
+        records
+            .into_iter()
+            .map(PullRequestThread::try_from)
+            .collect()
+    }
+
+    async fn get_pull_request_thread(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        thread_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<PullRequestThread, PrClientError> {
+        if thread_id <= 0 {
+            return Err(PrClientError::invalid_argument(
+                "thread_id must be positive",
+            ));
+        }
+        let mut segments = threads_segments(project_id, repository_id, pull_request_id)?;
+        segments.push(thread_id.to_string());
+        let dispatch = self.dispatch(
+            "get_pull_request_thread",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let record: ThreadRecord = self.http.read(&dispatch, deadline).await?;
+        let thread = PullRequestThread::try_from(record)?;
+        if thread.id != thread_id {
+            return Err(PrClientError::new(
+                PrClientErrorKind::UnexpectedResponse,
+                "get_pull_request_thread: the response describes another thread",
+            ));
+        }
+        Ok(thread)
+    }
+
+    async fn create_pull_request_thread(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestThread>, PrClientError> {
+        if content.trim().is_empty() {
+            return Err(PrClientError::invalid_argument("content must not be blank")
+                .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        if content
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return Err(PrClientError::invalid_argument(
+                "content must not contain control characters other than line breaks and tabs",
+            )
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        let segments = threads_segments(project_id, repository_id, pull_request_id)?;
+        // A general thread has no threadContext; the root comment has
+        // parentCommentId 0 and is a text comment.
+        let body = serde_json::json!({
+            "comments": [{
+                "parentCommentId": 0,
+                "content": content,
+                "commentType": "text"
+            }],
+            "status": "active"
+        });
+        let dispatch = self
+            .dispatch(
+                "create_pull_request_thread",
+                Method::POST,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(body);
+        let written: PrMutation<ThreadRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(record) if record.id > 0 => {
+                match PullRequestThread::try_from(record) {
+                    Ok(thread) => PrMutation::Applied(thread),
+                    Err(_) => PrMutation::AppliedWithoutResult,
+                }
+            }
+            _ => PrMutation::AppliedWithoutResult,
+        })
+    }
+}
+
+fn threads_segments(
+    project_id: &str,
+    repository_id: &str,
+    pull_request_id: i64,
+) -> Result<Vec<String>, PrClientError> {
+    if pull_request_id <= 0 {
+        return Err(PrClientError::invalid_argument(
+            "pull_request_id must be positive",
+        ));
+    }
+    Ok(vec![
+        guid(project_id, "project_id")?,
+        "_apis".to_string(),
+        "git".to_string(),
+        "repositories".to_string(),
+        guid(repository_id, "repository_id")?,
+        "pullRequests".to_string(),
+        pull_request_id.to_string(),
+        "threads".to_string(),
+    ])
 }
 
 impl PullRequestLinks for AzurePullRequestClient {}

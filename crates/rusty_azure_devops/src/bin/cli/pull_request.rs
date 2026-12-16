@@ -4,7 +4,7 @@
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
     Branch, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
-    PullRequestToolResult, Repository, Write,
+    PullRequestToolResult, Repository, Thread, Write,
 };
 use rusty_azure_devops::escape_terminal_inline;
 
@@ -201,4 +201,77 @@ pub(crate) fn created(written: &Write<PullRequest>) {
 
 pub(crate) fn updated(written: &Write<PullRequest>) {
     created(written);
+}
+
+pub(crate) fn threads(page: &Page<Thread>) {
+    if page.items.is_empty() {
+        println!("No review threads on this page.");
+    }
+    for thread in &page.items {
+        thread_detail(thread);
+    }
+    print_page(page);
+}
+
+pub(crate) fn thread(thread: &Thread) {
+    thread_detail(thread);
+}
+
+pub(crate) fn thread_created(written: &Write<Thread>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    thread_detail(&written.data);
+}
+
+fn thread_detail(thread: &Thread) {
+    let status = thread.status.as_deref().unwrap_or("unknown");
+    let deleted = if thread.is_deleted == Some(true) {
+        " [deleted]"
+    } else {
+        ""
+    };
+    println!(
+        "#{}  {}{}  {} comment(s)",
+        thread.id,
+        escape_terminal_inline(status),
+        deleted,
+        thread.comments.len()
+    );
+    if let Some(context) = &thread.thread_context
+        && let Some(path) = &context.file_path
+    {
+        println!("  file: {}", escape_terminal_inline(path));
+    }
+    for comment in &thread.comments {
+        let author = comment
+            .author
+            .as_ref()
+            .map(|identity| {
+                identity
+                    .display_name
+                    .as_deref()
+                    .or(identity.unique_name.as_deref())
+                    .unwrap_or(identity.id.as_str())
+            })
+            .unwrap_or("unknown");
+        let kind = match comment.comment_type.as_deref() {
+            Some("system") => " [system]",
+            Some("codeChange") => " [code change]",
+            _ => "",
+        };
+        let deleted = if comment.is_deleted == Some(true) {
+            " [deleted]"
+        } else {
+            ""
+        };
+        println!(
+            "  #{} {}{}{}",
+            comment.id,
+            escape_terminal_inline(author),
+            kind,
+            deleted
+        );
+        if let Some(content) = &comment.content {
+            println!("    {}", escape_terminal_inline(content));
+        }
+    }
 }

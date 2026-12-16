@@ -3,14 +3,15 @@
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
-request search, inspection, creation, metadata edits and lifecycle; later
-increments extend it with discussion, review, reviewers, Work Item links and
-completion.
+request search, inspection, creation, metadata edits, lifecycle and review
+threads; later increments extend it with comment moderation, review, reviewers,
+Work Item links and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
-`create_pull_request`, `update_pull_request`, `abandon_pull_request` and
-`reactivate_pull_request` tools expose.
+`create_pull_request`, `update_pull_request`, `abandon_pull_request`,
+`reactivate_pull_request`, `list_pull_request_threads`,
+`get_pull_request_thread` and `create_pull_request_thread` tools expose.
 
 ## Before anything else
 
@@ -124,6 +125,33 @@ ado-cli reactivate-pull-request --project 'Delivery' --repository 'Web App' \
   `invalid_transition` before the PATCH.
 - A lost response is `write_outcome_unknown`; read the pull request and check
   its status before acting again.
+
+## Review threads
+
+```bash
+ado-cli list-pull-request-threads --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --status active --json
+ado-cli get-pull-request-thread --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --thread-id 7 --json
+ado-cli create-pull-request-thread --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --content 'Please add a test' --json
+```
+
+- Threads carry IDs, status, authors, timestamps, parent links, comment type
+  and any code anchor. Unknown upstream statuses are preserved.
+- Deleted comment content is never returned. The comment tombstone and its
+  parent link stay, so replies remain connected. Fully deleted threads are
+  omitted unless `--include-deleted` is set.
+- `--status` filters locally (`active`, `fixed`, `wont-fix`, `closed`,
+  `by-design`, `pending`). Omit it to return every status. `--limit` and
+  `--cursor` page the filtered list; the cursor is bound to the pull request,
+  status and include-deleted choice.
+- `create-pull-request-thread` posts one general text root comment of 1..10000
+  literal Markdown characters. It has no code anchor. Discussion writes are
+  allowed only while the pull request is active; otherwise the command refuses
+  with `invalid_transition`.
+- The POST is sent once. A lost response is `write_outcome_unknown`; read the
+  threads and look for your root comment before posting again.
 
 ## Selecting branches
 

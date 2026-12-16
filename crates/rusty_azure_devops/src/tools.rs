@@ -9,9 +9,10 @@ use std::borrow::Cow;
 use std::future::Future;
 
 use crate::domain::pull_request::{
-    AbandonPullRequestParams, CreatePullRequestParams, GetPullRequestParams, ListBranchesParams,
-    ListPullRequestsParams, ListRepositoriesParams, PrError, PullRequestToolResult,
-    ReactivatePullRequestParams, UpdatePullRequestParams, Write,
+    AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
+    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
+    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
+    PullRequestToolResult, ReactivatePullRequestParams, UpdatePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -53,6 +54,9 @@ pub enum Tool {
     UpdatePullRequest,
     AbandonPullRequest,
     ReactivatePullRequest,
+    ListPullRequestThreads,
+    GetPullRequestThread,
+    CreatePullRequestThread,
 }
 
 impl Tool {
@@ -87,6 +91,9 @@ impl Tool {
         Tool::UpdatePullRequest,
         Tool::AbandonPullRequest,
         Tool::ReactivatePullRequest,
+        Tool::ListPullRequestThreads,
+        Tool::GetPullRequestThread,
+        Tool::CreatePullRequestThread,
     ];
 
     /// Tool names as a comma-separated string.
@@ -130,6 +137,9 @@ impl Tool {
             Tool::UpdatePullRequest => "update_pull_request",
             Tool::AbandonPullRequest => "abandon_pull_request",
             Tool::ReactivatePullRequest => "reactivate_pull_request",
+            Tool::ListPullRequestThreads => "list_pull_request_threads",
+            Tool::GetPullRequestThread => "get_pull_request_thread",
+            Tool::CreatePullRequestThread => "create_pull_request_thread",
         }
     }
 }
@@ -862,6 +872,60 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.reactivate_pull_request(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_request_threads",
+        description = "List review threads of a pull request with their comments, authors, parent links and code anchors. Deleted thread content is hidden. Fully deleted threads are omitted unless include_deleted is true. Status filtering and paging are applied locally.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Thread>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_request_threads(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestThreadsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_request_threads(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "get_pull_request_thread",
+        description = "Read one review thread with its comments, system events and code anchor. Upstream thread statuses and deleted-comment tombstones are preserved; deleted content is hidden.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Thread>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn get_pull_request_thread(
+        &self,
+        params: Parameters<PullRequestParameters<GetPullRequestThreadParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.get_pull_request_thread(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "create_pull_request_thread",
+        description = "Start a general review thread on an active pull request with one text comment. The thread has no code anchor. The write is sent once; a lost response is an unknown outcome, so read the threads before posting again.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Thread>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn create_pull_request_thread(
+        &self,
+        params: Parameters<PullRequestParameters<CreatePullRequestThreadParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.create_pull_request_thread(params)
             })
             .await,
         ))

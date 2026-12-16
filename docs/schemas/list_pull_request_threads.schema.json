@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "description": "Opaque continuation cursor from a previous page.",
+      "maxLength": 2048,
+      "minLength": 1,
+      "type": "string"
+    },
+    "include_deleted": {
+      "description": "Include fully deleted threads. `false` by default.",
+      "type": "boolean"
+    },
+    "limit": {
+      "description": "Page size, 50 by default, at most 100. Paging is local over the\nfiltered thread list.",
+      "format": "uint32",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "status": {
+      "description": "Keep only threads in this status; omit to return every status.",
+      "enum": [
+        "active",
+        "fixed",
+        "wontFix",
+        "closed",
+        "byDesign",
+        "pending"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id"
+  ],
+  "type": "object"
+}

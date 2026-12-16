@@ -48,12 +48,14 @@ const EXPECTED_TOOLS: &[&str] = &[
     "add_dashboard_widget",
     "create_dashboard",
     "create_pull_request",
+    "create_pull_request_thread",
     "create_work_item",
     "delete_dashboard",
     "delete_dashboard_widget",
     "get_dashboard",
     "get_dashboard_widget",
     "get_pull_request",
+    "get_pull_request_thread",
     "get_query_results",
     "get_status",
     "get_work_item",
@@ -62,6 +64,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_dashboard_widget_types",
     "list_dashboards",
     "list_projects",
+    "list_pull_request_threads",
     "list_pull_requests",
     "list_repositories",
     "list_teams",
@@ -1029,6 +1032,9 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("update_pull_request", false, true),
         ("abandon_pull_request", false, true),
         ("reactivate_pull_request", false, false),
+        ("list_pull_request_threads", true, false),
+        ("get_pull_request_thread", true, false),
+        ("create_pull_request_thread", false, false),
     ] {
         let descriptor = tools
             .iter()
@@ -1064,6 +1070,12 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
             assert_eq!(
                 descriptor["annotations"]["destructiveHint"], false,
                 "reactivating is not destructive"
+            );
+        }
+        if name == "create_pull_request_thread" {
+            assert_eq!(
+                descriptor["annotations"]["idempotentHint"], false,
+                "a new thread is not idempotent"
             );
         }
         for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {

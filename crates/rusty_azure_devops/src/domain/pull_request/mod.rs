@@ -10,11 +10,13 @@ pub mod authoring;
 pub mod lifecycle;
 pub mod queries;
 pub mod repositories;
+pub mod threads;
 
 pub use authoring::*;
 pub use lifecycle::*;
 pub use queries::*;
 pub use repositories::*;
+pub use threads::*;
 
 use std::fmt;
 

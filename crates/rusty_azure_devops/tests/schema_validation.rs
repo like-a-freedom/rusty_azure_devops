@@ -2,10 +2,11 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, Branch, CreatePullRequestParams, GetPullRequestParams,
-    ListBranchesParams, ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest,
-    PullRequestSummary, PullRequestToolResult, ReactivatePullRequestParams, Repository,
-    UpdatePullRequestParams,
+    AbandonPullRequestParams, Branch, CreatePullRequestParams, CreatePullRequestThreadParams,
+    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
+    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams, Page,
+    PullRequest, PullRequestSummary, PullRequestToolResult, ReactivatePullRequestParams,
+    Repository, Thread, UpdatePullRequestParams,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -192,6 +193,9 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("update-pull-request", "update_pull_request"),
     ("abandon-pull-request", "abandon_pull_request"),
     ("reactivate-pull-request", "reactivate_pull_request"),
+    ("list-pull-request-threads", "list_pull_request_threads"),
+    ("get-pull-request-thread", "get_pull_request_thread"),
+    ("create-pull-request-thread", "create_pull_request_thread"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -910,6 +914,21 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<ReactivatePullRequestParams>(),
             tool_output_schema::<PullRequestToolResult<PullRequest>>(),
         ),
+        (
+            "list_pull_request_threads",
+            tool_input_schema::<ListPullRequestThreadsParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Thread>>>(),
+        ),
+        (
+            "get_pull_request_thread",
+            tool_input_schema::<GetPullRequestThreadParams>(),
+            tool_output_schema::<PullRequestToolResult<Thread>>(),
+        ),
+        (
+            "create_pull_request_thread",
+            tool_input_schema::<CreatePullRequestThreadParams>(),
+            tool_output_schema::<PullRequestToolResult<Thread>>(),
+        ),
     ]
 }
 
@@ -1005,6 +1024,47 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "reviewers": []
             }),
         ),
+        (
+            "list_pull_request_threads",
+            json!({
+                "items": [{
+                    "id": 3,
+                    "status": "active",
+                    "comments": [{
+                        "id": 1,
+                        "parent_comment_id": 0,
+                        "content": "Looks good"
+                    }]
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "get_pull_request_thread",
+            json!({
+                "id": 3,
+                "status": "fixed",
+                "comments": [{
+                    "id": 1,
+                    "parent_comment_id": 0,
+                    "author": {"id": "20000000-0000-4000-8000-000000000002"},
+                    "content": "Looks good",
+                    "comment_type": "text"
+                }]
+            }),
+        ),
+        (
+            "create_pull_request_thread",
+            json!({
+                "id": 3,
+                "status": "active",
+                "comments": [{
+                    "id": 1,
+                    "parent_comment_id": 0,
+                    "content": "Please add a test"
+                }]
+            }),
+        ),
     ]
 }
 
@@ -1033,6 +1093,7 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 | "update_pull_request"
                 | "abandon_pull_request"
                 | "reactivate_pull_request"
+                | "create_pull_request_thread"
         );
         let mut success = json!({
             "ok": true,
@@ -1329,6 +1390,97 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
         &reactivate,
         &json!({"project": "Delivery", "repository": "web", "pull_request_id": 42})
     ));
+
+    let list_threads = root_schema::<ListPullRequestThreadsParams>();
+    let props = properties(&list_threads);
+    assert_eq!(props["pull_request_id"]["minimum"], 1);
+    assert_eq!(props["limit"]["minimum"], 1);
+    assert_eq!(props["limit"]["maximum"], 100);
+    assert_eq!(props["cursor"]["minLength"], 1);
+    assert_eq!(props["cursor"]["maxLength"], 2048);
+    assert_eq!(
+        list_threads["required"],
+        json!(["project", "repository", "pull_request_id"])
+    );
+    for valid in [
+        json!({"project": "Delivery", "repository": "web", "pull_request_id": 42}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "status": "wontFix",
+            "include_deleted": true,
+            "limit": 100,
+            "cursor": "v1:abc"
+        }),
+    ] {
+        assert!(jsonschema::is_valid(&list_threads, &valid), "{valid}");
+    }
+    for invalid in [
+        json!({"project": "Delivery", "repository": "web"}),
+        json!({"project": "Delivery", "repository": "web", "pull_request_id": 0}),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "status": "bogus"
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "limit": 101
+        }),
+        json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "unknown": true
+        }),
+    ] {
+        assert!(!jsonschema::is_valid(&list_threads, &invalid), "{invalid}");
+    }
+
+    let get_thread = root_schema::<GetPullRequestThreadParams>();
+    assert_eq!(
+        get_thread["required"],
+        json!(["project", "repository", "pull_request_id", "thread_id"])
+    );
+    assert!(!jsonschema::is_valid(
+        &get_thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "thread_id": 0
+        })
+    ));
+    assert!(jsonschema::is_valid(
+        &get_thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "thread_id": 9
+        })
+    ));
+
+    let create_thread = root_schema::<CreatePullRequestThreadParams>();
+    assert_eq!(
+        create_thread["required"],
+        json!(["project", "repository", "pull_request_id", "content"])
+    );
+    assert_eq!(properties(&create_thread)["content"]["minLength"], 1);
+    assert_eq!(properties(&create_thread)["content"]["maxLength"], 10000);
+    assert!(!jsonschema::is_valid(
+        &create_thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "content": ""
+        })
+    ));
 }
 
 #[test]
@@ -1392,6 +1544,16 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "pull_request_id": 42
             }),
             vec!["/confirm"],
+        ),
+        (
+            "list_pull_request_threads",
+            root_schema::<ListPullRequestThreadsParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/status", "/include_deleted", "/limit", "/cursor"],
         ),
     ];
 

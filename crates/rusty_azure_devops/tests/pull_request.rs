@@ -11,3 +11,5 @@ mod queries;
 mod repositories;
 #[path = "pull_request/support.rs"]
 mod support;
+#[path = "pull_request/threads.rs"]
+mod threads;

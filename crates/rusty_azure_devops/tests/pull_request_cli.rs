@@ -130,6 +130,9 @@ fn pull_request_commands_are_discoverable_in_help() {
         "update-pull-request",
         "abandon-pull-request",
         "reactivate-pull-request",
+        "list-pull-request-threads",
+        "get-pull-request-thread",
+        "create-pull-request-thread",
     ] {
         let line = help
             .lines()
@@ -203,6 +206,26 @@ fn pull_request_commands_are_discoverable_in_help() {
         assert!(
             abandon_help.contains(flag),
             "the help must document {flag}: {abandon_help}"
+        );
+    }
+
+    let threads_help = Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .args(["create-pull-request-thread", "--help"])
+        .env("HOME", isolated_home())
+        .output()
+        .expect("run create-pull-request-thread --help");
+    assert_eq!(threads_help.status.code(), Some(0));
+    let threads_help = String::from_utf8_lossy(&threads_help.stdout);
+    for flag in [
+        "--project",
+        "--repository",
+        "--pull-request-id",
+        "--content",
+        "--json",
+    ] {
+        assert!(
+            threads_help.contains(flag),
+            "the help must document {flag}: {threads_help}"
         );
     }
 
@@ -993,4 +1016,136 @@ async fn abandon_without_confirmation_exits_three() {
             .is_empty(),
         "an unconfirmed abandon must not touch the server"
     );
+}
+
+fn thread_body(id: u32, content: &str) -> Value {
+    json!({
+        "id": id,
+        "status": "active",
+        "isDeleted": false,
+        "publishedDate": "2026-12-16T10:00:00Z",
+        "comments": [{
+            "id": 1,
+            "parentCommentId": 0,
+            "content": content,
+            "commentType": "text",
+            "author": {
+                "id": "20000000-0000-4000-8000-000000000001",
+                "displayName": "Ada"
+            },
+            "publishedDate": "2026-12-16T10:00:00Z",
+            "isDeleted": false
+        }]
+    })
+}
+
+#[tokio::test]
+async fn thread_commands_share_the_envelope_and_human_output() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [thread_body(7, "Please add a test")]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/7"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread_body(7, "Please add a test")))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread_body(7, "Please add a test")))
+        .mount(&server)
+        .await;
+
+    let list = run(
+        &server,
+        &[
+            "list-pull-request-threads",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--status",
+            "active",
+            "--json",
+        ],
+    );
+    assert_eq!(list.status, Some(0), "stderr: {}", list.stderr);
+    let envelope = json(&list.stdout);
+    assert_eq!(envelope["data"]["items"][0]["id"], 7);
+    assert_eq!(envelope["data"]["next_cursor"], Value::Null);
+
+    let detail = run(
+        &server,
+        &[
+            "get-pull-request-thread",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--thread-id",
+            "7",
+            "--json",
+        ],
+    );
+    assert_eq!(detail.status, Some(0), "stderr: {}", detail.stderr);
+    assert_eq!(
+        json(&detail.stdout)["data"]["comments"][0]["content"],
+        "Please add a test"
+    );
+
+    let create_args = [
+        "create-pull-request-thread",
+        "--project",
+        "Delivery",
+        "--repository",
+        "Web App",
+        "--pull-request-id",
+        "42",
+        "--content",
+        "Please add a test",
+    ];
+    let create = run(&server, &[&create_args[..], &["--json"]].concat());
+    assert_eq!(create.status, Some(0), "stderr: {}", create.stderr);
+    let envelope = json(&create.stdout);
+    assert_eq!(envelope["ok"], true);
+    assert_eq!(envelope["write_outcome"], "applied");
+    assert_eq!(envelope["data"]["id"], 7);
+
+    let human = run(&server, &create_args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    for expected in ["Write outcome: applied", "#7", "Please add a test"] {
+        assert!(
+            human.stdout.contains(expected),
+            "{expected}: {}",
+            human.stdout
+        );
+    }
 }
