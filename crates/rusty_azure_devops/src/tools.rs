@@ -11,7 +11,8 @@ use std::future::Future;
 use crate::domain::pull_request::{
     AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
     DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
-    ListBranchesParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestThreadsParams, ListPullRequestsParams,
     ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
     ReplyPullRequestCommentParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
     UpdatePullRequestThreadParams, Write,
@@ -63,6 +64,9 @@ pub enum Tool {
     UpdatePullRequestComment,
     DeletePullRequestComment,
     UpdatePullRequestThread,
+    ListPullRequestCommits,
+    ListPullRequestIterations,
+    ListPullRequestChanges,
 }
 
 impl Tool {
@@ -104,6 +108,9 @@ impl Tool {
         Tool::UpdatePullRequestComment,
         Tool::DeletePullRequestComment,
         Tool::UpdatePullRequestThread,
+        Tool::ListPullRequestCommits,
+        Tool::ListPullRequestIterations,
+        Tool::ListPullRequestChanges,
     ];
 
     /// Tool names as a comma-separated string.
@@ -154,6 +161,9 @@ impl Tool {
             Tool::UpdatePullRequestComment => "update_pull_request_comment",
             Tool::DeletePullRequestComment => "delete_pull_request_comment",
             Tool::UpdatePullRequestThread => "update_pull_request_thread",
+            Tool::ListPullRequestCommits => "list_pull_request_commits",
+            Tool::ListPullRequestIterations => "list_pull_request_iterations",
+            Tool::ListPullRequestChanges => "list_pull_request_changes",
         }
     }
 }
@@ -1012,6 +1022,60 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.update_pull_request_thread(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_request_commits",
+        description = "List the commits that belong to a pull request, with their full SHA-1, author, committer, message and subject. Paging is local over the commit list.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Commit>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_request_commits(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestCommitsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_request_commits(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_request_iterations",
+        description = "List the iterations of a pull request with their source, target and common commits. Paging is local over the iteration list.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Iteration>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_request_iterations(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestIterationsParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_request_iterations(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "list_pull_request_changes",
+        description = "List the changes between an iteration and an earlier one (or the common base with compare_to 0). Each change carries its tracking ID, type, old and new paths, object IDs and folder flag. Paging is local over the change list.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Page<crate::domain::pull_request::Change>>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn list_pull_request_changes(
+        &self,
+        params: Parameters<PullRequestParameters<ListPullRequestChangesParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.list_pull_request_changes(params)
             })
             .await,
         ))

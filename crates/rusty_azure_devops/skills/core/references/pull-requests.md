@@ -3,17 +3,19 @@
 Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
-request search, inspection, creation, metadata edits, lifecycle, review threads
-and comment moderation; later increments extend it with review, reviewers,
-Work Item links and completion.
+request search, inspection, creation, metadata edits, lifecycle, review threads,
+comment moderation and revision history; later increments extend it with
+revision diffs, review, reviewers, Work Item links and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
 `create_pull_request`, `update_pull_request`, `abandon_pull_request`,
 `reactivate_pull_request`, `list_pull_request_threads`,
 `get_pull_request_thread`, `create_pull_request_thread`,
-`reply_pull_request_comment`, `update_pull_request_comment` and
-`delete_pull_request_comment` tools expose.
+`reply_pull_request_comment`, `update_pull_request_comment`,
+`delete_pull_request_comment`, `update_pull_request_thread`,
+`list_pull_request_commits`, `list_pull_request_iterations` and
+`list_pull_request_changes` tools expose.
 
 ## Before anything else
 
@@ -193,6 +195,26 @@ ado-cli update-pull-request-thread --project 'Delivery' --repository 'Web App' \
 - Replying never changes a thread's status. Resolve or reopen explicitly.
 - A lost response is `write_outcome_unknown`; read the thread and check its
   status before repeating.
+
+## Revision history
+
+```bash
+ado-cli list-pull-request-commits --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+ado-cli list-pull-request-iterations --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+ado-cli list-pull-request-changes --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --iteration 2 --compare-to 0 --json
+```
+
+- Commits carry full SHA-1 IDs, author, committer, message and subject.
+  Iterations carry their source, target and common commits.
+- `list-pull-request-changes` compares `--iteration` with `--compare-to`, an
+  earlier iteration, or `0` (default) for the common base. Each change carries
+  a tracking ID, type, old and new paths, object IDs and folder flag.
+- Paging is local with `--limit` and `--cursor`; the cursor is bound to the
+  pull request and, for changes, to the iteration comparison.
+- Malformed commit or object IDs are refused as `upstream_rejected`.
 
 ## Selecting branches
 

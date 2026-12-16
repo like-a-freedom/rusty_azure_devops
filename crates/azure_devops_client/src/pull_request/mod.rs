@@ -26,7 +26,8 @@ use url::Url;
 use http::{Dispatch, PrHttp};
 use identity::ConnectionDataRecord;
 use models::{
-    CommentRecord, ProjectRef, PullRequestRecord, RefRecord, RepositoryRecord, ThreadRecord,
+    ChangeEntryRecord, ChangePageRecord, CommentRecord, CommitRecord, IterationRecord, ProjectRef,
+    PullRequestRecord, RefRecord, RepositoryRecord, ThreadRecord,
 };
 
 /// Default operation budget: 30 seconds, shared by all requests of one call.
@@ -624,6 +625,89 @@ impl TryFrom<models::ThreadRecord> for PullRequestThread {
     }
 }
 
+/// A commit author or committer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestCommitIdentity {
+    pub name: Option<String>,
+    pub email: Option<String>,
+    pub date: Option<String>,
+}
+
+/// One commit of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestCommit {
+    pub commit_id: String,
+    pub author: Option<PullRequestCommitIdentity>,
+    pub committer: Option<PullRequestCommitIdentity>,
+    pub comment: Option<String>,
+    pub url: Option<String>,
+}
+
+/// One iteration of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestIteration {
+    pub id: i64,
+    pub source_commit_id: Option<String>,
+    pub target_commit_id: Option<String>,
+    pub common_commit_id: Option<String>,
+    pub created_date: Option<String>,
+    pub updated_date: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// One change between two iterations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestChange {
+    pub change_tracking_id: i64,
+    pub change_type: Option<String>,
+    pub old_path: Option<String>,
+    pub new_path: Option<String>,
+    pub old_object_id: Option<String>,
+    pub new_object_id: Option<String>,
+    pub is_folder: bool,
+}
+
+impl From<models::GitUserDate> for PullRequestCommitIdentity {
+    fn from(user: models::GitUserDate) -> Self {
+        Self {
+            name: user.name,
+            email: user.email,
+            date: user.date,
+        }
+    }
+}
+
+impl From<models::CommitRecord> for PullRequestCommit {
+    fn from(record: models::CommitRecord) -> Self {
+        Self {
+            commit_id: record.commit_id,
+            author: record.author.map(Into::into),
+            committer: record.committer.map(Into::into),
+            comment: record.comment,
+            url: record.url,
+        }
+    }
+}
+
+impl From<models::IterationRecord> for PullRequestIteration {
+    fn from(record: models::IterationRecord) -> Self {
+        let commit = |value: Option<models::CommitRef>| {
+            value
+                .map(|commit| commit.commit_id)
+                .filter(|id| !id.trim().is_empty())
+        };
+        Self {
+            id: record.id,
+            source_commit_id: commit(record.source_ref_commit),
+            target_commit_id: commit(record.target_ref_commit),
+            common_commit_id: commit(record.common_ref_commit),
+            created_date: record.created_date,
+            updated_date: record.updated_date,
+            reason: record.reason,
+        }
+    }
+}
+
 /// One page request of a pull request search. `top` is the number of items
 /// to fetch, so a caller can ask for one extra item to detect a next page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -783,6 +867,35 @@ pub trait PullRequestClient: Send + Sync {
         content: &str,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequestThread>, PrClientError>;
+
+    /// Read the commits of a pull request.
+    async fn list_pull_request_commits(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestCommit>, PrClientError>;
+
+    /// Read the iterations of a pull request.
+    async fn list_pull_request_iterations(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestIteration>, PrClientError>;
+
+    /// Read every change of an iteration comparison.
+    async fn list_pull_request_changes(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        iteration: u32,
+        compare_to: u32,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestChange>, PrClientError>;
 
     /// Change the status of a review thread. The request is dispatched at
     /// most once.
@@ -1507,6 +1620,119 @@ impl PullRequestClient for AzurePullRequestClient {
         })
     }
 
+    async fn list_pull_request_commits(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestCommit>, PrClientError> {
+        let mut segments = pull_request_segments(project_id, repository_id, pull_request_id)?;
+        segments.push("commits".to_string());
+        let dispatch = self.dispatch(
+            "list_pull_request_commits",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let records: Vec<CommitRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_pull_request_commits")
+            .await?;
+        Ok(records.into_iter().map(Into::into).collect())
+    }
+
+    async fn list_pull_request_iterations(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestIteration>, PrClientError> {
+        let mut segments = pull_request_segments(project_id, repository_id, pull_request_id)?;
+        segments.push("iterations".to_string());
+        let dispatch = self.dispatch(
+            "list_pull_request_iterations",
+            Method::GET,
+            segments,
+            self.api.major_minor(),
+        );
+        let records: Vec<IterationRecord> = self
+            .fetch_pages(dispatch, &deadline, "list_pull_request_iterations")
+            .await?;
+        Ok(records.into_iter().map(Into::into).collect())
+    }
+
+    async fn list_pull_request_changes(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        iteration: u32,
+        compare_to: u32,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<PullRequestChange>, PrClientError> {
+        if iteration == 0 {
+            return Err(PrClientError::invalid_argument(
+                "iteration must be positive",
+            ));
+        }
+        if compare_to >= iteration {
+            return Err(PrClientError::invalid_argument(
+                "compare_to must be an earlier iteration than iteration",
+            ));
+        }
+        let mut skip = 0u32;
+        let mut top = 100u32;
+        let mut seen = HashSet::new();
+        let mut changes = Vec::new();
+        for _ in 0..1024 {
+            if !seen.insert((skip, top)) {
+                return Err(PrClientError::new(
+                    PrClientErrorKind::UnexpectedResponse,
+                    "list_pull_request_changes: the page cursor repeats",
+                ));
+            }
+            let mut segments = pull_request_segments(project_id, repository_id, pull_request_id)?;
+            segments.push("iterations".to_string());
+            segments.push(iteration.to_string());
+            segments.push("changes".to_string());
+            let dispatch = self
+                .dispatch(
+                    "list_pull_request_changes",
+                    Method::GET,
+                    segments,
+                    self.api.major_minor(),
+                )
+                .with_query(vec![
+                    ("$skip".to_string(), skip.to_string()),
+                    ("$top".to_string(), top.to_string()),
+                    ("$compareTo".to_string(), compare_to.to_string()),
+                ]);
+            let page: ChangePageRecord = self.http.read(&dispatch, deadline.clone()).await?;
+            changes.extend(page.change_entries.into_iter().map(into_change));
+            match (page.next_skip, page.next_top) {
+                (Some(next_skip), Some(next_top)) => {
+                    if next_skip == 0 && next_top == 0 {
+                        return Ok(changes);
+                    }
+                    if next_skip < skip || (next_skip == skip && next_top == top) {
+                        return Err(PrClientError::new(
+                            PrClientErrorKind::UnexpectedResponse,
+                            "list_pull_request_changes: the page cursor does not advance",
+                        ));
+                    }
+                    skip = next_skip;
+                    top = next_top;
+                }
+                _ => return Ok(changes),
+            }
+        }
+        Err(PrClientError::new(
+            PrClientErrorKind::UnexpectedResponse,
+            "list_pull_request_changes: too many pages",
+        ))
+    }
+
     async fn update_pull_request_thread(
         &self,
         target: &ThreadTarget<'_>,
@@ -1690,7 +1916,7 @@ fn written_comment(written: PrMutation<CommentRecord>) -> PrMutation<PullRequest
     }
 }
 
-fn threads_segments(
+fn pull_request_segments(
     project_id: &str,
     repository_id: &str,
     pull_request_id: i64,
@@ -1708,8 +1934,44 @@ fn threads_segments(
         guid(repository_id, "repository_id")?,
         "pullRequests".to_string(),
         pull_request_id.to_string(),
-        "threads".to_string(),
     ])
+}
+
+fn threads_segments(
+    project_id: &str,
+    repository_id: &str,
+    pull_request_id: i64,
+) -> Result<Vec<String>, PrClientError> {
+    let mut segments = pull_request_segments(project_id, repository_id, pull_request_id)?;
+    segments.push("threads".to_string());
+    Ok(segments)
+}
+
+fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
+    let change_type = entry.change_type.as_deref().map(str::to_ascii_lowercase);
+    let is_delete = change_type.as_deref() == Some("delete");
+    let item = entry.item;
+    let item_path = item.as_ref().and_then(|item| item.path.clone());
+    let item_object = item.as_ref().and_then(|item| item.object_id.clone());
+    let is_folder = item
+        .as_ref()
+        .and_then(|item| item.is_folder)
+        .unwrap_or(false);
+    let new_path = entry.target_server_item.or(item_path);
+    let old_path = entry.source_server_item.or(entry.original_path);
+    let new_object_id = if is_delete { None } else { item_object.clone() };
+    let old_object_id = entry
+        .original_object_id
+        .or(if is_delete { item_object } else { None });
+    PullRequestChange {
+        change_tracking_id: entry.change_tracking_id,
+        change_type,
+        old_path,
+        new_path,
+        old_object_id,
+        new_object_id,
+        is_folder,
+    }
 }
 
 impl PullRequestLinks for AzurePullRequestClient {}

@@ -65,6 +65,9 @@ const EXPECTED_TOOLS: &[&str] = &[
     "list_dashboard_widget_types",
     "list_dashboards",
     "list_projects",
+    "list_pull_request_changes",
+    "list_pull_request_commits",
+    "list_pull_request_iterations",
     "list_pull_request_threads",
     "list_pull_requests",
     "list_repositories",
@@ -1043,6 +1046,9 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("update_pull_request_comment", false, true),
         ("delete_pull_request_comment", false, true),
         ("update_pull_request_thread", false, false),
+        ("list_pull_request_changes", true, false),
+        ("list_pull_request_commits", true, false),
+        ("list_pull_request_iterations", true, false),
     ] {
         let descriptor = tools
             .iter()

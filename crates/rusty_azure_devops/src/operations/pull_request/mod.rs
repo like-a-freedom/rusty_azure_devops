@@ -5,11 +5,20 @@
 //! arguments or a `clap` parse result.
 
 mod authoring;
+mod changes;
 mod comments;
 mod lifecycle;
 mod queries;
 mod repositories;
 mod threads;
+
+/// A resolved pull request scope used by revision operations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrScope {
+    pub project_id: String,
+    pub repository_id: String,
+    pub pull_request_id: i64,
+}
 
 use std::future::Future;
 use std::sync::Arc;

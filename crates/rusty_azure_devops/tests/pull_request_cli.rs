@@ -137,6 +137,9 @@ fn pull_request_commands_are_discoverable_in_help() {
         "update-pull-request-comment",
         "delete-pull-request-comment",
         "update-pull-request-thread",
+        "list-pull-request-commits",
+        "list-pull-request-iterations",
+        "list-pull-request-changes",
     ] {
         let line = help
             .lines()
@@ -1398,4 +1401,124 @@ async fn update_thread_transitions_and_rejects_unknown_status() {
         ],
     );
     assert_eq!(bogus.status, Some(2));
+}
+
+#[tokio::test]
+async fn revision_commands_share_the_envelope() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/commits"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "commitId": OBJECT_ID,
+                "author": {"name": "Ada", "date": "2026-12-16T10:00:00Z"},
+                "comment": "Add login"
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "id": 2,
+                "sourceRefCommit": {"commitId": OBJECT_ID},
+                "targetRefCommit": {"commitId": OBJECT_ID},
+                "commonRefCommit": {"commitId": OBJECT_ID}
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations/2/changes"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("$skip", "0"))
+        .and(query_param("$top", "100"))
+        .and(query_param("$compareTo", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [{
+                "changeTrackingId": 8,
+                "changeType": "rename",
+                "item": {"path": "/src/new.cs", "objectId": OBJECT_ID},
+                "originalPath": "/src/old.cs"
+            }],
+            "nextSkip": 0,
+            "nextTop": 0
+        })))
+        .mount(&server)
+        .await;
+
+    let commits = run(
+        &server,
+        &[
+            "list-pull-request-commits",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--json",
+        ],
+    );
+    assert_eq!(commits.status, Some(0), "stderr: {}", commits.stderr);
+    assert_eq!(
+        json(&commits.stdout)["data"]["items"][0]["commit_id"],
+        OBJECT_ID
+    );
+
+    let iterations = run(
+        &server,
+        &[
+            "list-pull-request-iterations",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--json",
+        ],
+    );
+    assert_eq!(iterations.status, Some(0), "stderr: {}", iterations.stderr);
+    assert_eq!(json(&iterations.stdout)["data"]["items"][0]["id"], 2);
+
+    let changes_args = [
+        "list-pull-request-changes",
+        "--project",
+        "Delivery",
+        "--repository",
+        "Web App",
+        "--pull-request-id",
+        "42",
+        "--iteration",
+        "2",
+    ];
+    let changes = run(&server, &[&changes_args[..], &["--json"]].concat());
+    assert_eq!(changes.status, Some(0), "stderr: {}", changes.stderr);
+    let envelope = json(&changes.stdout);
+    assert_eq!(envelope["data"]["items"][0]["change_tracking_id"], 8);
+    assert_eq!(envelope["data"]["items"][0]["change_type"], "rename");
+
+    let human = run(&server, &changes_args);
+    assert_eq!(human.status, Some(0), "stderr: {}", human.stderr);
+    for expected in ["#8", "rename", "/src/old.cs -> /src/new.cs"] {
+        assert!(
+            human.stdout.contains(expected),
+            "{expected}: {}",
+            human.stdout
+        );
+    }
 }

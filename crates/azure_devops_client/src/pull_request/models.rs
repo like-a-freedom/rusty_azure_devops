@@ -295,21 +295,35 @@ pub struct GitItemRecord {
     pub is_folder: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangeRecord {
+/// One change entry of an iteration comparison.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeEntryRecord {
+    #[serde(default, alias = "changeId")]
     pub change_tracking_id: i64,
-    pub change_type: String,
-    pub old_path: Option<String>,
-    pub new_path: Option<String>,
-    pub old_object_id: Option<String>,
-    pub new_object_id: Option<String>,
-    pub is_folder: bool,
+    #[serde(default)]
+    pub change_type: Option<String>,
+    #[serde(default)]
+    pub item: Option<GitItemRecord>,
+    #[serde(default)]
+    pub original_path: Option<String>,
+    #[serde(default)]
+    pub source_server_item: Option<String>,
+    #[serde(default)]
+    pub target_server_item: Option<String>,
+    #[serde(default)]
+    pub original_object_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChangePage {
-    pub changes: Vec<ChangeRecord>,
+/// One page of iteration changes with the next cursor.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangePageRecord {
+    #[serde(default)]
+    pub change_entries: Vec<ChangeEntryRecord>,
+    #[serde(default)]
     pub next_skip: Option<u32>,
+    #[serde(default)]
     pub next_top: Option<u32>,
 }
 

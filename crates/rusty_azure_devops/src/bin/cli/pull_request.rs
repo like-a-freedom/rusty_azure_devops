@@ -3,8 +3,8 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    Branch, CommentAck, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
-    PullRequestToolResult, Repository, ReviewComment, Thread, Write,
+    Branch, Change, CommentAck, Commit, Iteration, Page, PrError, PullRequest, PullRequestIdentity,
+    PullRequestSummary, PullRequestToolResult, Repository, ReviewComment, Thread, Write,
 };
 use rusty_azure_devops::escape_terminal_inline;
 
@@ -276,6 +276,69 @@ fn comment_detail(comment: &ReviewComment) {
     if let Some(content) = &comment.content {
         println!("  {}", escape_terminal_inline(content));
     }
+}
+
+pub(crate) fn commits(page: &Page<Commit>) {
+    if page.items.is_empty() {
+        println!("No commits on this page.");
+    }
+    for commit in &page.items {
+        let author = commit
+            .author
+            .as_ref()
+            .and_then(|author| author.name.as_deref())
+            .unwrap_or("unknown");
+        let short = commit.commit_id.get(..8).unwrap_or(&commit.commit_id);
+        println!(
+            "{}  {}  {}",
+            escape_terminal_inline(short),
+            escape_terminal_inline(author),
+            escape_terminal_inline(commit.subject.as_deref().unwrap_or("(no subject)"))
+        );
+        if let Some(date) = commit
+            .author
+            .as_ref()
+            .and_then(|author| author.date.as_deref())
+        {
+            println!("  date: {}", escape_terminal_inline(date));
+        }
+    }
+    print_page(page);
+}
+
+pub(crate) fn iterations(page: &Page<Iteration>) {
+    if page.items.is_empty() {
+        println!("No iterations on this page.");
+    }
+    for iteration in &page.items {
+        println!(
+            "#{}  {} -> {}  common: {}",
+            iteration.id,
+            escape_terminal_inline(iteration.source_commit_id.as_deref().unwrap_or("?")),
+            escape_terminal_inline(iteration.target_commit_id.as_deref().unwrap_or("?")),
+            escape_terminal_inline(iteration.common_commit_id.as_deref().unwrap_or("?"))
+        );
+        if let Some(reason) = &iteration.reason {
+            println!("  reason: {}", escape_terminal_inline(reason));
+        }
+    }
+    print_page(page);
+}
+
+pub(crate) fn changes(page: &Page<Change>) {
+    if page.items.is_empty() {
+        println!("No changes on this page.");
+    }
+    for change in &page.items {
+        println!(
+            "#{}  {}  {} -> {}",
+            change.change_tracking_id,
+            escape_terminal_inline(change.change_type.as_deref().unwrap_or("unknown")),
+            escape_terminal_inline(change.old_path.as_deref().unwrap_or("?")),
+            escape_terminal_inline(change.new_path.as_deref().unwrap_or("?"))
+        );
+    }
+    print_page(page);
 }
 
 fn thread_detail(thread: &Thread) {

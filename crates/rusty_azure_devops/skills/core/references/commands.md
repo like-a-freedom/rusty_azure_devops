@@ -42,6 +42,9 @@ ado-cli reply-pull-request-comment --project P --repository R --pull-request-id 
 ado-cli update-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --comment-id 8 --content C
 ado-cli delete-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --comment-id 8 --confirm
 ado-cli update-pull-request-thread --project P --repository R --pull-request-id 42 --thread-id 9 --status fixed
+ado-cli list-pull-request-commits --project P --repository R --pull-request-id 42 --limit 50
+ado-cli list-pull-request-iterations --project P --repository R --pull-request-id 42 --limit 50
+ado-cli list-pull-request-changes --project P --repository R --pull-request-id 42 --iteration 2 --compare-to 0
 ado-cli skills get core
 ado-cli help skills
 
@@ -318,6 +321,22 @@ Resolve, reopen or retag a review thread.
 - The PATCH carries only `status`. The pull request must be active; a deleted
   thread is refused with `invalid_transition`. A lost response is
   `write_outcome_unknown`; read the thread before repeating.
+
+### `ado-cli list-pull-request-commits`, `list-pull-request-iterations` and `list-pull-request-changes`
+
+Read the revision history of a pull request.
+
+- `list-pull-request-commits` returns full SHA-1 commit IDs with author,
+  committer, message and subject. `list-pull-request-iterations` returns each
+  iteration's source, target and common commits.
+- `list-pull-request-changes` needs `--iteration` (at least 1). `--compare-to`
+  is an earlier iteration, or `0` (default) for the common base. Each change
+  carries a tracking ID, type, old and new paths, object IDs and folder flag.
+- List paging is local: `--limit` is 1..100 and `--cursor` is bound to the
+  pull request and, for changes, to the iteration comparison. The upstream
+  change pages are followed to exhaustion before paging.
+- Malformed commit or object IDs are refused with `upstream_rejected` rather
+  than repaired.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

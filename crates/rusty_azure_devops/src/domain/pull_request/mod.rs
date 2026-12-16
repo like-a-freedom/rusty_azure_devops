@@ -7,6 +7,7 @@
 //! The published behavior is documented in `docs/pull-requests-design.md`.
 
 pub mod authoring;
+pub mod changes;
 pub mod comments;
 pub mod lifecycle;
 pub mod queries;
@@ -14,6 +15,7 @@ pub mod repositories;
 pub mod threads;
 
 pub use authoring::*;
+pub use changes::*;
 pub use comments::*;
 pub use lifecycle::*;
 pub use queries::*;

@@ -2,9 +2,10 @@ use schemars::schema_for;
 use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
-    AbandonPullRequestParams, Branch, CommentAck, CreatePullRequestParams,
+    AbandonPullRequestParams, Branch, Change, CommentAck, Commit, CreatePullRequestParams,
     CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestParams,
-    GetPullRequestThreadParams, ListBranchesParams, ListPullRequestThreadsParams,
+    GetPullRequestThreadParams, Iteration, ListBranchesParams, ListPullRequestChangesParams,
+    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestThreadsParams,
     ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
     PullRequestToolResult, ReactivatePullRequestParams, ReplyPullRequestCommentParams, Repository,
     ReviewComment, Thread, UpdatePullRequestCommentParams, UpdatePullRequestParams,
@@ -202,6 +203,12 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("update-pull-request-comment", "update_pull_request_comment"),
     ("delete-pull-request-comment", "delete_pull_request_comment"),
     ("update-pull-request-thread", "update_pull_request_thread"),
+    ("list-pull-request-commits", "list_pull_request_commits"),
+    (
+        "list-pull-request-iterations",
+        "list_pull_request_iterations",
+    ),
+    ("list-pull-request-changes", "list_pull_request_changes"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -955,6 +962,21 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<UpdatePullRequestThreadParams>(),
             tool_output_schema::<PullRequestToolResult<Thread>>(),
         ),
+        (
+            "list_pull_request_commits",
+            tool_input_schema::<ListPullRequestCommitsParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Commit>>>(),
+        ),
+        (
+            "list_pull_request_iterations",
+            tool_input_schema::<ListPullRequestIterationsParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Iteration>>>(),
+        ),
+        (
+            "list_pull_request_changes",
+            tool_input_schema::<ListPullRequestChangesParams>(),
+            tool_output_schema::<PullRequestToolResult<Page<Change>>>(),
+        ),
     ]
 }
 
@@ -1129,6 +1151,41 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                     "parent_comment_id": 0,
                     "content": "Looks good"
                 }]
+            }),
+        ),
+        (
+            "list_pull_request_commits",
+            json!({
+                "items": [{
+                    "commit_id": object_id,
+                    "author": {"name": "Ada", "date": "2026-12-16T10:00:00Z"},
+                    "subject": "Add login"
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "list_pull_request_iterations",
+            json!({
+                "items": [{
+                    "id": 2,
+                    "source_commit_id": object_id,
+                    "common_commit_id": object_id
+                }],
+                "next_cursor": null
+            }),
+        ),
+        (
+            "list_pull_request_changes",
+            json!({
+                "items": [{
+                    "change_tracking_id": 8,
+                    "change_type": "rename",
+                    "old_path": "/src/old.cs",
+                    "new_path": "/src/new.cs",
+                    "is_folder": false
+                }],
+                "next_cursor": null
             }),
         ),
     ]
@@ -1667,6 +1724,50 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
             "status": "bogus"
         })
     ));
+
+    let commits = root_schema::<ListPullRequestCommitsParams>();
+    assert_eq!(
+        commits["required"],
+        json!(["project", "repository", "pull_request_id"])
+    );
+    assert_eq!(properties(&commits)["limit"]["minimum"], 1);
+    assert_eq!(properties(&commits)["limit"]["maximum"], 100);
+    assert_eq!(properties(&commits)["cursor"]["maxLength"], 2048);
+
+    let iterations_schema = root_schema::<ListPullRequestIterationsParams>();
+    assert_eq!(
+        iterations_schema["required"],
+        json!(["project", "repository", "pull_request_id"])
+    );
+    assert_eq!(properties(&iterations_schema)["limit"]["maximum"], 100);
+
+    let changes = root_schema::<ListPullRequestChangesParams>();
+    assert_eq!(
+        changes["required"],
+        json!(["project", "repository", "pull_request_id", "iteration"])
+    );
+    assert_eq!(properties(&changes)["iteration"]["minimum"], 1);
+    assert_eq!(properties(&changes)["compare_to"]["minimum"], 0);
+    assert_eq!(properties(&changes)["limit"]["maximum"], 100);
+    assert!(!jsonschema::is_valid(
+        &changes,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "iteration": 0
+        })
+    ));
+    assert!(!jsonschema::is_valid(
+        &changes,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "iteration": 2,
+            "compare_to": -1
+        })
+    ));
 }
 
 #[test]
@@ -1752,6 +1853,37 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "comment_id": 8
             }),
             vec!["/confirm"],
+        ),
+        (
+            "list_pull_request_commits",
+            root_schema::<ListPullRequestCommitsParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/limit", "/cursor"],
+        ),
+        (
+            "list_pull_request_iterations",
+            root_schema::<ListPullRequestIterationsParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42
+            }),
+            vec!["/limit", "/cursor"],
+        ),
+        (
+            "list_pull_request_changes",
+            root_schema::<ListPullRequestChangesParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "iteration": 2
+            }),
+            vec!["/compare_to", "/limit", "/cursor"],
         ),
     ];
 

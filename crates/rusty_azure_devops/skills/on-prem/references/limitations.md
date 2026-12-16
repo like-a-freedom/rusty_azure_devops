@@ -22,6 +22,7 @@ applies to Azure DevOps Server (on-prem TFS). Azure DevOps Services URLs at
 | Pull request discovery needs Code (Read) | The repository and refs routes answer `401` or `403` when the PAT lacks the Code scope, even if Work Items remain readable | Create or update the PAT with **Code (Read)** for the project and repositories. Repository permissions are separate from dashboard and Work Item permissions |
 | Pull request writes need Code (Read & Write) | Create, update, abandon, reactivate, thread creation and comment moderation answer `401` or `403` when the PAT only has Code (Read). Read-only checks (branches, scope, current state) still succeed first | Grant **Code (Read & Write)** for the target project and repository. After a lost response (`write_outcome_unknown`), read or search the target instead of repeating the write |
 | Pull request routes on Server are fixture-tested only | Synthetic HTTP fixtures exercise the `6.0`, `7.0` and `7.1` request shapes; live E2E against a specific Server release has not been recorded | Treat a refusal as `upstream_rejected` or `unsupported_api_version` and report the profile evidence; do not infer another version from a generic failure |
+| Iteration endpoints may be absent on old servers | A server without iteration support answers the iterations/changes routes with `404` or an error; the command reports `not_found` or `upstream_rejected` | Do not retry with another version automatically. Check the server profile and use the web interface when iterations are unavailable |
 
 ## Checking which server you are on
 

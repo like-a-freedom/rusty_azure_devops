@@ -10,7 +10,8 @@ mod pull_request;
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
     DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
-    ListBranchesParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestThreadsParams, ListPullRequestsParams,
     ListRepositoriesParams, PullRequestStatusFilter, ReactivatePullRequestParams,
     ReplyPullRequestCommentParams, ThreadStatus, UpdatePullRequestCommentParams,
     UpdatePullRequestParams, UpdatePullRequestThreadParams,
@@ -957,6 +958,83 @@ enum Command {
         status: CliThreadStatus,
     },
 
+    /// Pull requests: list the commits that belong to a pull request.
+    ListPullRequestCommits {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: list the iterations of a pull request.
+    ListPullRequestIterations {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
+    /// Pull requests: list the changes of an iteration comparison.
+    ListPullRequestChanges {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Iteration to compare, at least 1.
+        #[arg(long)]
+        iteration: u32,
+
+        /// Earlier iteration to compare against; 0 (default) is the common base.
+        #[arg(long)]
+        compare_to: Option<u32>,
+
+        /// Page size (default: 50, at most 100).
+        #[arg(long)]
+        limit: Option<u32>,
+
+        /// Opaque continuation cursor from a previous call.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1384,6 +1462,9 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::UpdatePullRequestComment { .. }
             | Command::DeletePullRequestComment { .. }
             | Command::UpdatePullRequestThread { .. }
+            | Command::ListPullRequestCommits { .. }
+            | Command::ListPullRequestIterations { .. }
+            | Command::ListPullRequestChanges { .. }
     )
 }
 
@@ -2228,6 +2309,73 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::thread_created,
+            );
+        }
+        Command::ListPullRequestCommits {
+            project,
+            repository,
+            pull_request_id,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_request_commits(ListPullRequestCommitsParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::commits,
+            );
+        }
+        Command::ListPullRequestIterations {
+            project,
+            repository,
+            pull_request_id,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_request_iterations(ListPullRequestIterationsParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::iterations,
+            );
+        }
+        Command::ListPullRequestChanges {
+            project,
+            repository,
+            pull_request_id,
+            iteration,
+            compare_to,
+            limit,
+            cursor,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .list_pull_request_changes(ListPullRequestChangesParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        iteration,
+                        compare_to,
+                        limit,
+                        cursor,
+                    })
+                    .await,
+                cli.json,
+                pull_request::changes,
             );
         }
     }
