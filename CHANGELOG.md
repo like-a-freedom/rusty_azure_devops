@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
 ### Added
 - Full Azure Repos Git and Pull Request support across `ado-cli` and `ado-mcp` (30 new paired operations, bringing the server to 51 tools): repository/branch discovery, PR search/read/create/update/abandon/reactivate, review threads and comment moderation, commits/iterations/changes/bounded unified diffs, reviewer management and authenticated voting, WorkItem artifact linking, merge readiness checks (`get_pull_request_checks`), draft toggling, auto-complete configuration, and verified completion (`complete_pull_request`).
 - Load the pull request workflow on demand with `ado-cli skills get core --ref references/pull-requests.md`.
@@ -16,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - On Azure DevOps Server 2020 (`6.0` profile), `get-pull-request-checks` / `get_pull_request_checks` now requests `pullRequests/{id}/statuses` with `api-version=6.0-preview.1` instead of `6.0`, and `list-pull-request-changes` / `get-pull-request-diff` accept both `changeTrackingId` and `changeId` plus nested `item.originalObjectId`.
+
+### Notes
+- Read-only pull request, dashboard, and work item operations were exercised against live Azure DevOps Server 2020 (`6.0` profile); API profiles `6.0`, `7.0`, and `7.1` have automated loopback fixture coverage.
 
 ## [0.8.0] - 2026-12-01
 
@@ -139,4 +144,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Notes
 - First public release.
 
+[0.9.0]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.7.2...v0.8.0
