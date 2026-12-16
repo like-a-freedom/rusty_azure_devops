@@ -14,10 +14,10 @@ use rusty_azure_devops::domain::pull_request::{
     LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
     ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
     ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PrWriteOutcome, PullRequestStatusFilter,
+    ListRepositoriesParams, PrError, PrWriteOutcome, PullRequestStatusFilter, PullRequestVote,
     ReactivatePullRequestParams, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
     ThreadStatus, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams, VotePullRequestParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -1170,6 +1170,29 @@ enum Command {
         confirm: bool,
     },
 
+    /// Pull requests: cast or reset the authenticated caller's reviewer vote.
+    VotePullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Reviewer vote value.
+        #[arg(long, value_enum)]
+        vote: CliVote,
+
+        /// Expected 40-character hexadecimal SHA-1 commit ID of the source head.
+        #[arg(long)]
+        expected_source_commit: String,
+    },
+
     /// Pull requests: list WorkItems associated with a pull request.
     ListPullRequestWorkItems {
         /// Project name or GUID.
@@ -1656,6 +1679,29 @@ impl From<CliAnchorSide> for AnchorSide {
         match side {
             CliAnchorSide::Left => Self::Left,
             CliAnchorSide::Right => Self::Right,
+        }
+    }
+}
+
+/// Reviewer vote flags.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CliVote {
+    Approve,
+    #[value(name = "approve_with_suggestions", alias = "approve-with-suggestions")]
+    ApproveWithSuggestions,
+    Reset,
+    Wait,
+    Reject,
+}
+
+impl From<CliVote> for PullRequestVote {
+    fn from(vote: CliVote) -> Self {
+        match vote {
+            CliVote::Approve => Self::Approve,
+            CliVote::ApproveWithSuggestions => Self::ApproveWithSuggestions,
+            CliVote::Reset => Self::Reset,
+            CliVote::Wait => Self::Wait,
+            CliVote::Reject => Self::Reject,
         }
     }
 }
@@ -2767,6 +2813,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::reviewer_removed,
+            );
+        }
+        Command::VotePullRequest {
+            project,
+            repository,
+            pull_request_id,
+            vote,
+            expected_source_commit,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .vote_pull_request(VotePullRequestParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        vote: PullRequestVote::from(vote),
+                        expected_source_commit,
+                    })
+                    .await,
+                cli.json,
+                pull_request::vote_receipt,
             );
         }
         Command::ListPullRequestWorkItems {

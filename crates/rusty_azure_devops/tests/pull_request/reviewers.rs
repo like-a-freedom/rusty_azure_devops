@@ -2,11 +2,12 @@
 
 use rusty_azure_devops::domain::pull_request::{
     AddPullRequestReviewerParams, ListPullRequestReviewersParams, PrReason, PrWriteOutcome,
-    RemovePullRequestReviewerParams,
+    PullRequestVote, RemovePullRequestReviewerParams, VotePullRequestParams,
 };
 use serde_json::json;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use wiremock::matchers::{method, path, query_param};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 use crate::support::*;
 
@@ -331,4 +332,470 @@ async fn inactive_pr_and_missing_reviewer_refusals() {
         .unwrap_err();
     assert_eq!(inactive.reason, PrReason::InvalidTransition);
     assert_eq!(inactive.write_outcome, Some(PrWriteOutcome::NotApplied));
+}
+
+const CALLER_ID: &str = "50000000-0000-4000-8000-000000000001";
+const HEAD_OLD: &str = "1111111111111111111111111111111111111111";
+const HEAD_NEW: &str = "2222222222222222222222222222222222222222";
+
+struct SequenceResponds {
+    calls: AtomicUsize,
+    responses: Vec<ResponseTemplate>,
+}
+
+impl Respond for SequenceResponds {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        let idx = self.calls.fetch_add(1, Ordering::SeqCst);
+        self.responses
+            .get(idx)
+            .or_else(|| self.responses.last())
+            .cloned()
+            .unwrap_or_else(|| ResponseTemplate::new(500))
+    }
+}
+
+#[tokio::test]
+async fn caller_vote() {
+    // 1. All 5 votes in design order map to [10, 5, 0, -5, -10].
+    let mut votes = Vec::new();
+    for (variant, expected_num) in [
+        (PullRequestVote::Approve, 10),
+        (PullRequestVote::ApproveWithSuggestions, 5),
+        (PullRequestVote::Reset, 0),
+        (PullRequestVote::Wait, -5),
+        (PullRequestVote::Reject, -10),
+    ] {
+        let server = MockServer::start().await;
+        mount_project(&server, "7.1", "Delivery").await;
+        mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+        Mock::given(method("GET"))
+            .and(path("/_apis/connectionData"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "authenticatedUser": { "id": CALLER_ID }
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+            )))
+            .and(query_param("api-version", "7.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pullRequestId": 42,
+                "status": "active",
+                "title": "Demo",
+                "sourceRefName": "refs/heads/feature/vote",
+                "targetRefName": "refs/heads/main",
+                "lastMergeSourceCommit": { "commitId": HEAD_OLD },
+                "repository": {"id": REPO_A, "name": "web", "project": {"id": PROJECT, "name": "Delivery"}}
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+            )))
+            .and(query_param("api-version", "7.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 1,
+                "value": [{ "name": "refs/heads/feature/vote", "objectId": HEAD_OLD }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path(format!("{}/{CALLER_ID}", reviewers_route())))
+            .and(query_param("api-version", "7.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": CALLER_ID,
+                "displayName": "Caller",
+                "vote": expected_num,
+                "isRequired": false
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(reviewers_route()))
+            .and(query_param("api-version", "7.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 1,
+                "value": [{
+                    "id": CALLER_ID,
+                    "displayName": "Caller",
+                    "vote": expected_num,
+                    "isRequired": false
+                }]
+            })))
+            .mount(&server)
+            .await;
+
+        let ops = operations(&server, "7.1");
+        let res = ops
+            .vote_pull_request(VotePullRequestParams {
+                project: "Delivery".to_string(),
+                repository: "web".to_string(),
+                pull_request_id: 42,
+                vote: variant,
+                expected_source_commit: HEAD_OLD.to_string(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.write_outcome, PrWriteOutcome::Applied);
+        assert!(!res.data.head_changed_after_vote);
+        assert_eq!(res.data.observed_source_commit, HEAD_OLD);
+        votes.push(res.data.reviewer.vote);
+
+        let requests = server.received_requests().await.unwrap_or_default();
+        let puts: Vec<_> = requests.iter().filter(|r| r.method == "PUT").collect();
+        assert_eq!(puts.len(), 1);
+        let put_body: serde_json::Value = serde_json::from_slice(&puts[0].body).unwrap();
+        assert_eq!(put_body, json!({ "vote": expected_num }));
+    }
+    assert_eq!(votes, [10, 5, 0, -5, -10]);
+
+    // 2. Stale preflight (branch moved while PR still shows old SHA) -> 0 PUTs.
+    let stale_server = MockServer::start().await;
+    mount_project(&stale_server, "7.1", "Delivery").await;
+    mount_repositories(
+        &stale_server,
+        "7.1",
+        repositories_page(vec![repo(REPO_A, "web")]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": { "id": CALLER_ID }
+        })))
+        .mount(&stale_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "status": "active",
+            "title": "Demo",
+            "sourceRefName": "refs/heads/feature/vote",
+            "lastMergeSourceCommit": { "commitId": HEAD_OLD },
+            "repository": {"id": REPO_A, "name": "web", "project": {"id": PROJECT, "name": "Delivery"}}
+        })))
+        .mount(&stale_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{ "name": "refs/heads/feature/vote", "objectId": HEAD_NEW }]
+        })))
+        .mount(&stale_server)
+        .await;
+    let stale_ops = operations(&stale_server, "7.1");
+    let stale_err = stale_ops
+        .vote_pull_request(VotePullRequestParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            vote: PullRequestVote::Approve,
+            expected_source_commit: HEAD_OLD.to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stale_err.reason, PrReason::StaleSource);
+    assert_eq!(stale_err.write_outcome, Some(PrWriteOutcome::NotApplied));
+    let stale_puts = stale_server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method == "PUT")
+        .count();
+    assert_eq!(stale_puts, 0);
+
+    // 3. Push races preflight -> PUT runs once, post-write re-read reports head drift without retry.
+    let race_server = MockServer::start().await;
+    mount_project(&race_server, "7.1", "Delivery").await;
+    mount_repositories(
+        &race_server,
+        "7.1",
+        repositories_page(vec![repo(REPO_A, "web")]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": { "id": CALLER_ID }
+        })))
+        .mount(&race_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .respond_with(SequenceResponds {
+            calls: AtomicUsize::new(0),
+            responses: vec![
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "pullRequestId": 42,
+                    "status": "active",
+                    "title": "Demo",
+                    "sourceRefName": "refs/heads/feature/vote",
+                    "lastMergeSourceCommit": { "commitId": HEAD_OLD },
+                    "repository": {"id": REPO_A, "name": "web", "project": {"id": PROJECT, "name": "Delivery"}}
+                })),
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "pullRequestId": 42,
+                    "status": "active",
+                    "title": "Demo",
+                    "sourceRefName": "refs/heads/feature/vote",
+                    "lastMergeSourceCommit": { "commitId": HEAD_NEW },
+                    "repository": {"id": REPO_A, "name": "web", "project": {"id": PROJECT, "name": "Delivery"}}
+                })),
+            ],
+        })
+        .mount(&race_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .respond_with(SequenceResponds {
+            calls: AtomicUsize::new(0),
+            responses: vec![
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "count": 1,
+                    "value": [{ "name": "refs/heads/feature/vote", "objectId": HEAD_OLD }]
+                })),
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "count": 1,
+                    "value": [{ "name": "refs/heads/feature/vote", "objectId": HEAD_NEW }]
+                })),
+            ],
+        })
+        .mount(&race_server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{}/{CALLER_ID}", reviewers_route())))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": CALLER_ID,
+            "displayName": "Caller",
+            "vote": 10,
+            "isRequired": false
+        })))
+        .mount(&race_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(reviewers_route()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "id": CALLER_ID,
+                "displayName": "Caller",
+                "vote": 10,
+                "isRequired": false
+            }]
+        })))
+        .mount(&race_server)
+        .await;
+
+    let race_ops = operations(&race_server, "7.1");
+    let raced = race_ops
+        .vote_pull_request(VotePullRequestParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            vote: PullRequestVote::Approve,
+            expected_source_commit: HEAD_OLD.to_string(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(raced.write_outcome, PrWriteOutcome::Applied);
+    assert!(raced.data.head_changed_after_vote);
+    assert_eq!(raced.data.expected_source_commit, HEAD_OLD);
+    assert_eq!(raced.data.observed_source_commit, HEAD_NEW);
+    assert_eq!(raced.data.reviewer.vote, 10);
+    let racing_puts = race_server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method == "PUT")
+        .count();
+    assert_eq!(racing_puts, 1);
+}
+
+#[tokio::test]
+async fn vote_refusals_group_identity_inactive_and_unknown_outcome() {
+    // 1. Missing/blank connectionData identity -> IdentityUnavailable, 0 PUTs.
+    let no_id_server = MockServer::start().await;
+    mount_project(&no_id_server, "7.1", "Delivery").await;
+    mount_repositories(
+        &no_id_server,
+        "7.1",
+        repositories_page(vec![repo(REPO_A, "web")]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&no_id_server)
+        .await;
+    let ops = operations(&no_id_server, "7.1");
+    let err = ops
+        .vote_pull_request(VotePullRequestParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            vote: PullRequestVote::Approve,
+            expected_source_commit: HEAD_OLD.to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.reason, PrReason::IdentityUnavailable);
+    assert_eq!(err.write_outcome, Some(PrWriteOutcome::NotApplied));
+
+    // 2. Group container identity in PR reviewers -> AccessDenied, 0 PUTs.
+    let group_server = MockServer::start().await;
+    mount_project(&group_server, "7.1", "Delivery").await;
+    mount_repositories(
+        &group_server,
+        "7.1",
+        repositories_page(vec![repo(REPO_A, "web")]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": { "id": GROUP_ID }
+        })))
+        .mount(&group_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "status": "active",
+            "title": "Demo",
+            "sourceRefName": "refs/heads/feature/vote",
+            "lastMergeSourceCommit": { "commitId": HEAD_OLD },
+            "reviewers": [{
+                "id": GROUP_ID,
+                "displayName": "Platform Team",
+                "vote": 0,
+                "isContainer": true
+            }],
+            "repository": {"id": REPO_A, "name": "web", "project": {"id": PROJECT, "name": "Delivery"}}
+        })))
+        .mount(&group_server)
+        .await;
+    let group_ops = operations(&group_server, "7.1");
+    let group_err = group_ops
+        .vote_pull_request(VotePullRequestParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            vote: PullRequestVote::Approve,
+            expected_source_commit: HEAD_OLD.to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(group_err.reason, PrReason::AccessDenied);
+    assert_eq!(group_err.write_outcome, Some(PrWriteOutcome::NotApplied));
+    assert_eq!(
+        group_server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.method == "PUT")
+            .count(),
+        0
+    );
+
+    // 3. Invalid SHA -> InvalidInput with zero network requests.
+    let invalid_sha = group_ops
+        .vote_pull_request(VotePullRequestParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            vote: PullRequestVote::Wait,
+            expected_source_commit: "not-a-sha".to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(invalid_sha.reason, PrReason::InvalidInput);
+    assert_eq!(invalid_sha.write_outcome, Some(PrWriteOutcome::NotApplied));
+
+    // 4. 500 on PUT -> WriteOutcomeUnknown, dispatched once without retry.
+    let fail_server = MockServer::start().await;
+    mount_project(&fail_server, "7.1", "Delivery").await;
+    mount_repositories(
+        &fail_server,
+        "7.1",
+        repositories_page(vec![repo(REPO_A, "web")]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": { "id": CALLER_ID }
+        })))
+        .mount(&fail_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "status": "active",
+            "title": "Demo",
+            "sourceRefName": "refs/heads/feature/vote",
+            "lastMergeSourceCommit": { "commitId": HEAD_OLD },
+            "repository": {"id": REPO_A, "name": "web", "project": {"id": PROJECT, "name": "Delivery"}}
+        })))
+        .mount(&fail_server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{ "name": "refs/heads/feature/vote", "objectId": HEAD_OLD }]
+        })))
+        .mount(&fail_server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!("{}/{CALLER_ID}", reviewers_route())))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&fail_server)
+        .await;
+    let fail_ops = operations(&fail_server, "7.1");
+    let unknown = fail_ops
+        .vote_pull_request(VotePullRequestParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            vote: PullRequestVote::Reject,
+            expected_source_commit: HEAD_OLD.to_string(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(unknown.reason, PrReason::WriteOutcomeUnknown);
+    assert_eq!(unknown.write_outcome, Some(PrWriteOutcome::Unknown));
+    assert_eq!(
+        fail_server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.method == "PUT")
+            .count(),
+        1
+    );
 }

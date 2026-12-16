@@ -439,7 +439,7 @@ fn require_live_text(comment: &ReviewComment) -> Result<(), PrError> {
     Ok(())
 }
 
-async fn authenticated_guid(
+pub(super) async fn authenticated_guid(
     client: &Arc<dyn PullRequestClient>,
     deadline: PrRequestDeadline,
 ) -> Result<String, PrError> {

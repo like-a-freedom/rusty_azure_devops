@@ -49,6 +49,7 @@ ado-cli get-pull-request-diff --project P --repository R --pull-request-id 42 --
 ado-cli list-pull-request-reviewers --project P --repository R --pull-request-id 42 --limit 50
 ado-cli add-pull-request-reviewer --project P --repository R --pull-request-id 42 --reviewer-id 30000000-0000-4000-8000-000000000001
 ado-cli remove-pull-request-reviewer --project P --repository R --pull-request-id 42 --reviewer-id 30000000-0000-4000-8000-000000000001 --confirm
+ado-cli vote-pull-request --project P --repository R --pull-request-id 42 --vote approve --expected-source-commit 0123456789abcdef0123456789abcdef01234567
 ado-cli list-pull-request-work-items --project P --repository R --pull-request-id 42 --limit 50
 ado-cli link-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77
 ado-cli unlink-pull-request-work-item --project P --repository R --pull-request-id 42 --work-item-id 77 --confirm
@@ -380,6 +381,21 @@ Inspect and manage reviewer assignments on a pull request.
 - `remove-pull-request-reviewer` requires `--confirm` (exit 3 otherwise).
   Policy-required reviewers (`is_required: true`) and entries without a
   verified `is_required` flag are refused before any `DELETE`.
+
+### `ado-cli vote-pull-request`
+
+Cast or reset the authenticated caller's reviewer vote on an active pull request.
+
+- `--vote` accepts `approve` (`10`), `approve_with_suggestions` (`5`),
+  `reset` (`0`), `wait` (`-5`), or `reject` (`-10`).
+- `--expected-source-commit` must be a 40-character hexadecimal SHA-1 matching
+  both the pull request `source_commit_id` and the live source branch head
+  before the PUT (`stale_source` otherwise, zero PUTs).
+- Caller identity is resolved from `connectionData` (`identity_unavailable` if
+  missing) and group/container impersonation is refused.
+- After the single PUT, reviewers and source head are re-read; post-write head
+  drift is reported in `head_changed_after_vote` and `observed_source_commit`
+  without retrying.
 
 ### `ado-cli list-pull-request-work-items`, `link-pull-request-work-item` and `unlink-pull-request-work-item`
 

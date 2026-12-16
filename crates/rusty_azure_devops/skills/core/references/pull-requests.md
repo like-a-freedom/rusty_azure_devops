@@ -5,7 +5,7 @@ dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
 comment moderation, revision history, inline anchors, revision diffs, reviewer
-assignments and Work Item links; later increments extend it with voting, checks
+assignments, Work Item links and voting; later increments extend it with checks
 and completion.
 
 The commands below are the operations the `list_repositories`,
@@ -18,8 +18,9 @@ The commands below are the operations the `list_repositories`,
 `list_pull_request_commits`, `list_pull_request_iterations`,
 `list_pull_request_changes`, `get_pull_request_diff`,
 `list_pull_request_reviewers`, `add_pull_request_reviewer`,
-`remove_pull_request_reviewer`, `list_pull_request_work_items`,
-`link_pull_request_work_item` and `unlink_pull_request_work_item` tools expose.
+`remove_pull_request_reviewer`, `vote_pull_request`,
+`list_pull_request_work_items`, `link_pull_request_work_item` and
+`unlink_pull_request_work_item` tools expose.
 
 ## Before anything else
 
@@ -254,6 +255,24 @@ ado-cli remove-pull-request-reviewer --project 'Delivery' --repository 'Web App'
 - `remove-pull-request-reviewer` requires `--confirm` and refuses
   policy-required reviewers or entries with an unavailable `is_required` flag.
 
+## Voting as the authenticated reviewer
+
+```bash
+ado-cli vote-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --vote approve --expected-source-commit <SHA1> --json
+```
+
+- `--vote` accepts `approve` (`10`), `approve_with_suggestions` (`5`),
+  `reset` (`0`), `wait` (`-5`), and `reject` (`-10`).
+- Caller identity comes strictly from `connectionData`; missing identity fails
+  with `identity_unavailable`, and group/container impersonation is refused.
+- Both the pull request source commit and the live source branch head must
+  match `--expected-source-commit` before the PUT; mismatches fail with
+  `stale_source` and zero writes.
+- If a push lands during the vote, the receipt reports
+  `head_changed_after_vote: true` and `observed_source_commit` without retrying
+  or casting a second vote.
+
 ## Work Item links
 
 ```bash
@@ -354,6 +373,7 @@ are 0 success, 1 runtime failure, 2 usage error and 3 confirmation required.
 | `write_outcome_unknown` | The write may have been applied; read the target scope and reconcile before writing again |
 | `write_result_unavailable` | The write was applied but not described; read the object by ID to confirm its state |
 | `invalid_transition` | Only an active pull request can be edited; read its status first |
+| `stale_source` | The source branch or pull request head moved since you observed it; re-read the pull request and inspect the new commits before retrying |
 | `stale_anchor` | Read the latest iteration and its changes, then anchor to a current file, side and line |
 | `revision_conflict` | The pull request or Work Item changed since it was read; read it again and reapply the intended edit |
 | `ambiguous_relation` | Multiple matching pull request links exist on the Work Item; reconcile manually before retrying |

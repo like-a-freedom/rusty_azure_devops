@@ -2151,3 +2151,113 @@ async fn work_item_links_round_trip_and_confirm_gate() {
     assert_eq!(unlinked_json["data"]["explicit_relation_present"], false);
     assert_eq!(unlinked_json["data"]["git_associated"], true);
 }
+
+#[tokio::test]
+async fn vote_pull_request_verifies_head_and_rejects_stale_commits() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let caller_id = "50000000-0000-4000-8000-000000000001";
+    let sha_a = "1111111111111111111111111111111111111111";
+    let sha_b = "2222222222222222222222222222222222222222";
+    Mock::given(method("GET"))
+        .and(path("/_apis/connectionData"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "authenticatedUser": { "id": caller_id }
+        })))
+        .mount(&server)
+        .await;
+    let mut pr_body = pull_request_body(42, REPO_A);
+    pr_body["lastMergeSourceCommit"] = json!({ "commitId": sha_a });
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pr_body))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{ "name": "refs/heads/feature/login", "objectId": sha_a }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/reviewers/{caller_id}"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": caller_id,
+            "displayName": "Caller",
+            "vote": 5,
+            "isRequired": false
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/reviewers"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "id": caller_id,
+                "displayName": "Caller",
+                "vote": 5,
+                "isRequired": false
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let ok = run(
+        &server,
+        &[
+            "vote-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--vote",
+            "approve_with_suggestions",
+            "--expected-source-commit",
+            sha_a,
+            "--json",
+        ],
+    );
+    assert_eq!(ok.status, Some(0), "stderr: {}", ok.stderr);
+    let ok_json = json(&ok.stdout);
+    assert_eq!(ok_json["write_outcome"], "applied");
+    assert_eq!(ok_json["data"]["reviewer"]["vote"], 5);
+    assert_eq!(ok_json["data"]["head_changed_after_vote"], false);
+
+    let stale = run(
+        &server,
+        &[
+            "vote-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--vote",
+            "approve",
+            "--expected-source-commit",
+            sha_b,
+            "--json",
+        ],
+    );
+    assert_eq!(stale.status, Some(1));
+    assert_eq!(json(&stale.stderr)["reason"], "stale_source");
+}

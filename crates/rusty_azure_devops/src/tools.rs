@@ -17,7 +17,7 @@ use crate::domain::pull_request::{
     ListPullRequestWorkItemsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
     PullRequestToolResult, ReactivatePullRequestParams, RemovePullRequestReviewerParams,
     ReplyPullRequestCommentParams, UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams, UpdatePullRequestThreadParams, Write,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams, VotePullRequestParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -73,6 +73,7 @@ pub enum Tool {
     ListPullRequestReviewers,
     AddPullRequestReviewer,
     RemovePullRequestReviewer,
+    VotePullRequest,
     ListPullRequestWorkItems,
     LinkPullRequestWorkItem,
     UnlinkPullRequestWorkItem,
@@ -124,6 +125,7 @@ impl Tool {
         Tool::ListPullRequestReviewers,
         Tool::AddPullRequestReviewer,
         Tool::RemovePullRequestReviewer,
+        Tool::VotePullRequest,
         Tool::ListPullRequestWorkItems,
         Tool::LinkPullRequestWorkItem,
         Tool::UnlinkPullRequestWorkItem,
@@ -184,6 +186,7 @@ impl Tool {
             Tool::ListPullRequestReviewers => "list_pull_request_reviewers",
             Tool::AddPullRequestReviewer => "add_pull_request_reviewer",
             Tool::RemovePullRequestReviewer => "remove_pull_request_reviewer",
+            Tool::VotePullRequest => "vote_pull_request",
             Tool::ListPullRequestWorkItems => "list_pull_request_work_items",
             Tool::LinkPullRequestWorkItem => "link_pull_request_work_item",
             Tool::UnlinkPullRequestWorkItem => "unlink_pull_request_work_item",
@@ -1171,6 +1174,24 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.remove_pull_request_reviewer(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "vote_pull_request",
+        description = "Cast or clear the authenticated caller's reviewer vote (approve, approve_with_suggestions, reset, wait, reject) on an active pull request after verifying expected_source_commit against the pull request and live source branch.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::VoteReceipt>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn vote_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<VotePullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.vote_pull_request(params)
             })
             .await,
         ))

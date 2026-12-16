@@ -30,6 +30,40 @@ pub struct ReviewerAck {
     pub removed: bool,
 }
 
+/// Reviewer vote options in design order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestVote {
+    Approve,
+    ApproveWithSuggestions,
+    Reset,
+    Wait,
+    Reject,
+}
+
+impl PullRequestVote {
+    /// Numeric Azure DevOps vote value.
+    pub fn as_i64(self) -> i64 {
+        match self {
+            Self::Approve => 10,
+            Self::ApproveWithSuggestions => 5,
+            Self::Reset => 0,
+            Self::Wait => -5,
+            Self::Reject => -10,
+        }
+    }
+}
+
+/// Recorded vote receipt for the authenticated caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct VoteReceipt {
+    pub pull_request_id: u32,
+    pub reviewer: Reviewer,
+    pub expected_source_commit: String,
+    pub observed_source_commit: String,
+    pub head_changed_after_vote: bool,
+}
+
 /// Parameters of `list_pull_request_reviewers`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -91,4 +125,24 @@ pub struct RemovePullRequestReviewerParams {
     /// Must be `true` to confirm removing the reviewer.
     #[schemars(with = "NonNullableSchema<bool>")]
     pub confirm: Option<bool>,
+}
+
+/// Parameters of `vote_pull_request`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VotePullRequestParams {
+    /// Project name or GUID.
+    #[schemars(length(min = 1, max = 128))]
+    pub project: String,
+    /// Repository name or GUID.
+    #[schemars(length(min = 1, max = 128))]
+    pub repository: String,
+    /// Pull request ID.
+    #[schemars(range(min = 1, max = 2147483647))]
+    pub pull_request_id: u32,
+    /// Caller vote to record on the pull request.
+    pub vote: PullRequestVote,
+    /// Expected 40-character hexadecimal SHA-1 commit ID of the source head.
+    #[schemars(length(min = 40, max = 40), regex(pattern = "^[0-9a-fA-F]{40}$"))]
+    pub expected_source_commit: String,
 }

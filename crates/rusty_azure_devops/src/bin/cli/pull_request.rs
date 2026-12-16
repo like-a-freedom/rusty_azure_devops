@@ -5,7 +5,7 @@ use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
     Branch, Change, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
     PullRequestIdentity, PullRequestSummary, PullRequestToolResult, RelationState, Repository,
-    ReviewComment, Reviewer, ReviewerAck, Thread, WorkItemRef, Write,
+    ReviewComment, Reviewer, ReviewerAck, Thread, VoteReceipt, WorkItemRef, Write,
 };
 use rusty_azure_devops::{escape_terminal, escape_terminal_inline};
 
@@ -394,6 +394,23 @@ pub(crate) fn reviewer_removed(written: &Write<ReviewerAck>) {
         escape_terminal_inline(&written.data.reviewer_id),
         written.data.pull_request_id
     );
+}
+
+pub(crate) fn vote_receipt(written: &Write<VoteReceipt>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    println!(
+        "Pull request #{} vote recorded:",
+        written.data.pull_request_id
+    );
+    reviewer_line(&written.data.reviewer);
+    println!(
+        "  source commit: {} (expected {})",
+        escape_terminal_inline(&written.data.observed_source_commit),
+        escape_terminal_inline(&written.data.expected_source_commit)
+    );
+    if written.data.head_changed_after_vote {
+        println!("  warning: source branch head changed after vote was cast");
+    }
 }
 
 pub(crate) fn work_items(page: &Page<WorkItemRef>) {

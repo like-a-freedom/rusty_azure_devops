@@ -13,8 +13,9 @@ use super::queries::detail;
 use super::{PullRequestOperations, resolve_project, resolve_repository};
 
 use crate::domain::pull_request::{
-    AbandonPullRequestParams, PrError, PrReason, PrWriteOutcome, PullRequest,
-    ReactivatePullRequestParams, Write, validated_pull_request_id, validated_selector,
+    AbandonPullRequestParams, CommitId, PrError, PrReason, PrWriteOutcome, PullRequest,
+    ReactivatePullRequestParams, Write, observed_commit_id, validated_pull_request_id,
+    validated_selector,
 };
 
 impl PullRequestOperations {
@@ -99,6 +100,90 @@ impl PullRequestOperations {
             .await
         })
         .await
+    }
+
+    /// Verify that both the pull request's last merge source commit and the
+    /// live source branch head match `expected`.
+    #[allow(dead_code)]
+    pub(crate) async fn verify_head(
+        &self,
+        pr: &PullRequest,
+        expected: &CommitId,
+    ) -> Result<(), PrError> {
+        let client = self.client()?;
+        let project_id = pr.project_id.as_deref().ok_or_else(|| {
+            PrError::new(
+                PrReason::ScopeUnverified,
+                "pull request did not report project_id for head verification",
+            )
+        })?;
+        self.verify_head_with_deadline(project_id, pr, expected, client.deadline())
+            .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn verify_head_with_deadline(
+        &self,
+        project_id: &str,
+        pr: &PullRequest,
+        expected: &CommitId,
+        deadline: PrRequestDeadline,
+    ) -> Result<String, PrError> {
+        let client = self.client()?;
+        if let Some(fork_repo) = pr.fork_source_repository_id.as_deref()
+            && !fork_repo.eq_ignore_ascii_case(&pr.repository.id)
+        {
+            return Err(PrError::new(
+                PrReason::ScopeUnverified,
+                "pull request comes from a fork repository whose source head cannot be verified locally",
+            ));
+        }
+        let pr_source = pr.source_commit_id.as_deref().ok_or_else(|| {
+            PrError::new(
+                PrReason::StaleSource,
+                "pull request does not report a current source commit",
+            )
+        })?;
+        if !pr_source.eq_ignore_ascii_case(expected.as_str()) {
+            return Err(PrError::new(
+                PrReason::StaleSource,
+                format!(
+                    "pull request source commit is {pr_source}, expected {}",
+                    expected.as_str()
+                ),
+            ));
+        }
+        let source_ref = pr.source_ref_name.as_deref().ok_or_else(|| {
+            PrError::new(
+                PrReason::StaleSource,
+                "pull request does not report a source branch",
+            )
+        })?;
+        let short = source_ref.trim_start_matches("refs/heads/");
+        let refs = client
+            .list_refs(project_id, &pr.repository.id, Some(short), deadline)
+            .await
+            .map_err(PrError::from)?;
+        let branch = refs
+            .into_iter()
+            .find(|branch| branch.ref_name == source_ref)
+            .ok_or_else(|| {
+                PrError::new(
+                    PrReason::StaleSource,
+                    format!("source branch {source_ref} no longer exists"),
+                )
+            })?;
+        let branch_sha = observed_commit_id(&branch.object_id, "branch objectId")?;
+        if !branch_sha.eq_ignore_ascii_case(expected.as_str()) {
+            return Err(PrError::new(
+                PrReason::StaleSource,
+                format!(
+                    "source branch head is {branch_sha}, expected {}",
+                    expected.as_str()
+                ),
+            ));
+        }
+        Ok(branch_sha)
     }
 }
 

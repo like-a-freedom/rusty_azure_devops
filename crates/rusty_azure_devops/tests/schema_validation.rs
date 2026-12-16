@@ -12,7 +12,7 @@ use rusty_azure_devops::domain::pull_request::{
     ReactivatePullRequestParams, RelationState, RemovePullRequestReviewerParams,
     ReplyPullRequestCommentParams, Repository, ReviewComment, Reviewer, ReviewerAck, Thread,
     UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams, WorkItemRef,
+    UpdatePullRequestThreadParams, VotePullRequestParams, VoteReceipt, WorkItemRef,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -219,6 +219,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
         "remove-pull-request-reviewer",
         "remove_pull_request_reviewer",
     ),
+    ("vote-pull-request", "vote_pull_request"),
     (
         "list-pull-request-work-items",
         "list_pull_request_work_items",
@@ -1017,6 +1018,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_output_schema::<PullRequestToolResult<ReviewerAck>>(),
         ),
         (
+            "vote_pull_request",
+            tool_input_schema::<VotePullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<VoteReceipt>>(),
+        ),
+        (
             "list_pull_request_work_items",
             tool_input_schema::<ListPullRequestWorkItemsParams>(),
             tool_output_schema::<PullRequestToolResult<Page<WorkItemRef>>>(),
@@ -1292,6 +1298,24 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
             }),
         ),
         (
+            "vote_pull_request",
+            json!({
+                "pull_request_id": 42,
+                "reviewer": {
+                    "identity": {
+                        "id": "30000000-0000-4000-8000-000000000001",
+                        "display_name": "Alice"
+                    },
+                    "vote": 10,
+                    "is_required": false,
+                    "voted_for": []
+                },
+                "expected_source_commit": object_id,
+                "observed_source_commit": object_id,
+                "head_changed_after_vote": false
+            }),
+        ),
+        (
             "list_pull_request_work_items",
             json!({
                 "items": [{
@@ -1354,6 +1378,7 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 | "update_pull_request_thread"
                 | "add_pull_request_reviewer"
                 | "remove_pull_request_reviewer"
+                | "vote_pull_request"
                 | "link_pull_request_work_item"
                 | "unlink_pull_request_work_item"
         );

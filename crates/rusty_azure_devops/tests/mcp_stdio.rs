@@ -89,6 +89,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "update_pull_request_comment",
     "update_pull_request_thread",
     "update_work_item",
+    "vote_pull_request",
 ];
 
 const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
@@ -1102,6 +1103,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_reviewers", true, false),
         ("add_pull_request_reviewer", false, false),
         ("remove_pull_request_reviewer", false, true),
+        ("vote_pull_request", false, false),
         ("list_pull_request_work_items", true, false),
         ("link_pull_request_work_item", false, false),
         ("unlink_pull_request_work_item", false, true),
@@ -1173,6 +1175,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         if name == "update_pull_request_comment"
             || name == "update_pull_request_thread"
             || name == "add_pull_request_reviewer"
+            || name == "vote_pull_request"
             || name == "link_pull_request_work_item"
         {
             assert_eq!(

@@ -286,6 +286,27 @@ pub(crate) fn observed_commit_id(value: &str, field: &str) -> Result<String, PrE
     Ok(value.to_ascii_lowercase())
 }
 
+/// Validated 40-character lowercase hexadecimal SHA-1 commit ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitId(String);
+
+impl CommitId {
+    /// Parse and normalize a caller-supplied 40-character hex SHA-1 commit ID.
+    pub fn parse(raw: &str, field: &str) -> Result<Self, PrError> {
+        if raw.len() != 40 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(PrError::invalid_input(
+                field,
+                "must be a 40-character hexadecimal SHA-1 commit ID",
+            ));
+        }
+        Ok(Self(raw.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The first [`DESCRIPTION_PREVIEW_CHARS`] characters and whether text was cut.
 pub(crate) fn description_preview(description: &str) -> (String, bool) {
     let mut chars = description.chars();

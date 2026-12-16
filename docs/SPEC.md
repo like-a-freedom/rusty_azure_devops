@@ -200,6 +200,14 @@ FR-24: Pull request WorkItem artifact links
 - Duplicate explicit links and already absent explicit relations return `write_outcome: not_applied` without sending a PATCH. Multiple matching relations are refused with `ambiguous_relation`; cross-project or unverified `System.TeamProject` WorkItems are refused with `scope_unverified`; `unlink_pull_request_work_item` requires `confirm: true` (exit 3 in CLI otherwise); HTTP 409/412 maps to `revision_conflict`. Both operations report `explicit_relation_present` separately from `git_associated` because commit-derived associations may remain after removing the explicit link.
 - Acceptance: loopback fixtures cover list paging, `test /rev` plus `add /relations/-` and `remove /relations/{index}` with unrelated relations preserved, encoded/plain URI separators, duplicate/absent idempotence, retained `git_associated` state after unlink, confirmation gate, cross-project/missing-project refusals, ambiguous relations, revision conflict, unknown PATCH outcomes, and CLI/MCP parity.
 
+FR-25: Authenticated reviewer voting
+- Increment 14 of the pull request extension (plan task T14): `vote_pull_request` / `ado-cli vote-pull-request`, returning `Write<VoteReceipt>`.
+- Inputs: project, repository, pull request ID, `vote` (`approve` = 10, `approve_with_suggestions` = 5, `reset` = 0, `wait` = -5, `reject` = -10), and `expected_source_commit` (40-hex SHA-1).
+- The caller identity is resolved strictly from `connectionData` (`authenticated_user`); missing/nil identity fails closed with `identity_unavailable`, and group/container impersonation is refused with `access_denied` before any write.
+- Before sending a single `PUT` to `/reviewers/{caller_id}` (with only `vote`, never `isRequired`), the pull request must be `active` (`invalid_transition` otherwise) and `verify_head` confirms that both the pull request `source_commit_id` and the live source branch head match `expected_source_commit` (`stale_source` otherwise, 0 PUTs).
+- After the PUT, reviewers and source head are re-read; if the source branch or pull request moved during the vote, the receipt reports `head_changed_after_vote: true` and `observed_source_commit` without retrying or casting a second vote.
+- Acceptance: loopback fixtures cover all 5 votes in design order `[10, 5, 0, -5, -10]`, stale preflight refusal with 0 PUTs, racing post-write head drift with 1 PUT and no retry, missing identity, group container refusal, invalid SHA input, unknown PUT outcomes, and CLI/MCP parity.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -283,7 +291,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `vote_pull_request`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional
