@@ -393,6 +393,7 @@ pub struct PullRequest {
     pub completion_options: Option<PullRequestCompletionOptions>,
     /// The source repository when the pull request comes from a fork.
     pub fork_source_repository_id: Option<String>,
+    pub supports_iterations: Option<bool>,
     pub url: Option<String>,
 }
 
@@ -480,6 +481,7 @@ impl TryFrom<PullRequestRecord> for PullRequest {
                 .and_then(|fork| fork.repository)
                 .map(|repository| repository.id)
                 .filter(|id| !id.trim().is_empty()),
+            supports_iterations: record.supports_iterations,
             url: record.url,
         })
     }
@@ -1715,7 +1717,8 @@ impl PullRequestClient for AzurePullRequestClient {
                     if next_skip == 0 && next_top == 0 {
                         return Ok(changes);
                     }
-                    if next_skip < skip || (next_skip == skip && next_top == top) {
+                    let advances = next_skip > skip || (next_skip == skip && next_top > top);
+                    if !advances || next_top == 0 {
                         return Err(PrClientError::new(
                             PrClientErrorKind::UnexpectedResponse,
                             "list_pull_request_changes: the page cursor does not advance",
@@ -1724,7 +1727,13 @@ impl PullRequestClient for AzurePullRequestClient {
                     skip = next_skip;
                     top = next_top;
                 }
-                _ => return Ok(changes),
+                (None, None) | (Some(0), None) | (None, Some(0)) => return Ok(changes),
+                (Some(_), None) | (None, Some(_)) => {
+                    return Err(PrClientError::new(
+                        PrClientErrorKind::UnexpectedResponse,
+                        "list_pull_request_changes: the page cursor is incomplete",
+                    ));
+                }
             }
         }
         Err(PrClientError::new(
@@ -1949,7 +1958,9 @@ fn threads_segments(
 
 fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
     let change_type = entry.change_type.as_deref().map(str::to_ascii_lowercase);
-    let is_delete = change_type.as_deref() == Some("delete");
+    let is_delete = change_type
+        .as_deref()
+        .is_some_and(|value| value.split(',').any(|part| part.trim() == "delete"));
     let item = entry.item;
     let item_path = item.as_ref().and_then(|item| item.path.clone());
     let item_object = item.as_ref().and_then(|item| item.object_id.clone());
@@ -1957,8 +1968,15 @@ fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
         .as_ref()
         .and_then(|item| item.is_folder)
         .unwrap_or(false);
-    let new_path = entry.target_server_item.or(item_path);
-    let old_path = entry.source_server_item.or(entry.original_path);
+    let new_path = if is_delete {
+        None
+    } else {
+        entry.target_server_item.or_else(|| item_path.clone())
+    };
+    let old_path = entry
+        .source_server_item
+        .or(entry.original_path)
+        .or(if is_delete { item_path } else { None });
     let new_object_id = if is_delete { None } else { item_object.clone() };
     let old_object_id = entry
         .original_object_id

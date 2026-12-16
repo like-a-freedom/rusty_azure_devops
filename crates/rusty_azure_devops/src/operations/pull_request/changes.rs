@@ -80,15 +80,40 @@ impl PullRequestOperations {
                 filter: None,
             };
             let offset = decode_offset(params.cursor.as_deref(), &binding)?;
-            let raw = client
+            let raw = match client
                 .list_pull_request_iterations(
                     &project_id,
                     &repository_id,
                     pull_request_id,
-                    deadline,
+                    deadline.clone(),
                 )
                 .await
-                .map_err(PrError::from)?;
+            {
+                Ok(raw) if raw.is_empty() => {
+                    ensure_iterations_supported(
+                        client,
+                        &project_id,
+                        &repository_id,
+                        pull_request_id,
+                        deadline,
+                    )
+                    .await?;
+                    raw
+                }
+                Ok(raw) => raw,
+                Err(error) if error.kind() == port::PrClientErrorKind::NotFound => {
+                    ensure_iterations_supported(
+                        client,
+                        &project_id,
+                        &repository_id,
+                        pull_request_id,
+                        deadline,
+                    )
+                    .await?;
+                    return Err(PrError::from(error));
+                }
+                Err(error) => return Err(PrError::from(error)),
+            };
             let iterations = raw
                 .into_iter()
                 .map(iterations_from_port)
@@ -128,17 +153,31 @@ impl PullRequestOperations {
                 filter: Some(&filter),
             };
             let offset = decode_offset(params.cursor.as_deref(), &binding)?;
-            let raw = client
+            let raw = match client
                 .list_pull_request_changes(
                     &project_id,
                     &repository_id,
                     pull_request_id,
                     iteration,
                     compare_to,
-                    deadline,
+                    deadline.clone(),
                 )
                 .await
-                .map_err(PrError::from)?;
+            {
+                Ok(raw) => raw,
+                Err(error) if error.kind() == port::PrClientErrorKind::NotFound => {
+                    ensure_iterations_supported(
+                        client,
+                        &project_id,
+                        &repository_id,
+                        pull_request_id,
+                        deadline,
+                    )
+                    .await?;
+                    return Err(PrError::from(error));
+                }
+                Err(error) => return Err(PrError::from(error)),
+            };
             let changes = raw
                 .into_iter()
                 .map(change_from_port)
@@ -199,6 +238,26 @@ async fn resolve_scope(
     let project = resolve_project(client, project_selector, deadline.clone()).await?;
     let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
     Ok((resolved.project.id, resolved.repository.id))
+}
+
+async fn ensure_iterations_supported(
+    client: &std::sync::Arc<dyn port::PullRequestClient>,
+    project_id: &str,
+    repository_id: &str,
+    pull_request_id: i64,
+    deadline: port::PrRequestDeadline,
+) -> Result<(), PrError> {
+    if let Ok(pull_request) = client
+        .get_pull_request(project_id, repository_id, pull_request_id, deadline)
+        .await
+        && pull_request.supports_iterations == Some(false)
+    {
+        return Err(PrError::new(
+            PrReason::UnsupportedOperation,
+            "this pull request does not support iterations",
+        ));
+    }
+    Ok(())
 }
 
 fn scope_token(project_id: &str, repository_id: &str, pull_request_id: i64) -> String {
@@ -263,8 +322,18 @@ fn change_from_port(change: port::PullRequestChange) -> Result<Change, PrError> 
             .map(|id| observed_commit_id(id, field))
             .transpose()
     };
+    let change_tracking_id = if change.is_folder {
+        u32::try_from(change.change_tracking_id).map_err(|_| {
+            PrError::new(
+                PrReason::UpstreamRejected,
+                "change_tracking_id is outside the supported range",
+            )
+        })?
+    } else {
+        observed_positive_u32(change.change_tracking_id, "change_tracking_id")?
+    };
     Ok(Change {
-        change_tracking_id: observed_positive_u32(change.change_tracking_id, "change_tracking_id")?,
+        change_tracking_id,
         change_type: change.change_type.filter(|value| !value.trim().is_empty()),
         old_path: change.old_path.filter(|value| !value.trim().is_empty()),
         new_path: change.new_path.filter(|value| !value.trim().is_empty()),

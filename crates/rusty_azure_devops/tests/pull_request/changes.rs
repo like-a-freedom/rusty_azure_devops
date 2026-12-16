@@ -341,3 +341,142 @@ async fn commits_page_locally_with_a_bound_cursor() {
     assert_eq!(second.items[0].commit_id, TARGET);
     assert!(second.next_cursor.is_none());
 }
+
+#[tokio::test]
+async fn changes_reject_shrinking_top_or_incomplete_cursor() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    Mock::given(method("GET"))
+        .and(path(changes_route()))
+        .and(query_param("api-version", "7.1"))
+        .and(query_param("$skip", "0"))
+        .and(query_param("$top", "100"))
+        .and(query_param("$compareTo", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [{
+                "changeTrackingId": 1,
+                "changeType": "edit",
+                "item": {"path": "/src/a.cs", "objectId": NEW}
+            }],
+            "nextSkip": 0,
+            "nextTop": 50
+        })))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .list_pull_request_changes(changes_params())
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::UpstreamRejected);
+
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    Mock::given(method("GET"))
+        .and(path(changes_route()))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [],
+            "nextSkip": 2
+        })))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .list_pull_request_changes(changes_params())
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::UpstreamRejected);
+}
+
+#[tokio::test]
+async fn deleted_files_and_folder_entries_map_paths_and_ids() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    Mock::given(method("GET"))
+        .and(path(changes_route()))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [
+                {
+                    "changeTrackingId": 0,
+                    "changeType": "add",
+                    "item": {"path": "/src/newdir", "isFolder": true}
+                },
+                {
+                    "changeTrackingId": 5,
+                    "changeType": "delete",
+                    "item": {"path": "/src/removed.rs", "objectId": OLD}
+                }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let changes = operations(&server, "7.1")
+        .list_pull_request_changes(changes_params())
+        .await
+        .expect("changes");
+    assert_eq!(changes.items.len(), 2);
+    assert!(changes.items[0].is_folder);
+    assert_eq!(changes.items[0].change_tracking_id, 0);
+    let deleted = &changes.items[1];
+    assert_eq!(deleted.change_type.as_deref(), Some("delete"));
+    assert_eq!(deleted.old_path.as_deref(), Some("/src/removed.rs"));
+    assert!(deleted.new_path.is_none());
+    assert_eq!(deleted.old_object_id.as_deref(), Some(OLD));
+    assert!(deleted.new_object_id.is_none());
+}
+
+#[tokio::test]
+async fn absent_iteration_support_reports_unsupported_operation() {
+    let server = MockServer::start().await;
+    mount_project(&server, "6.0", "Delivery").await;
+    mount_repositories(&server, "6.0", repositories_page(vec![repo(REPO_A, "web")])).await;
+    Mock::given(method("GET"))
+        .and(path(iterations_route()))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(changes_route()))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "pullRequestId": 42,
+            "status": "active",
+            "supportsIterations": false,
+            "repository": {"id": REPO_A, "project": {"id": PROJECT, "name": "Delivery"}}
+        })))
+        .mount(&server)
+        .await;
+
+    let operations = operations(&server, "6.0");
+    let iterations_err = operations
+        .list_pull_request_iterations(ListPullRequestIterationsParams {
+            project: "Delivery".to_string(),
+            repository: "web".to_string(),
+            pull_request_id: 42,
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(iterations_err.reason, PrReason::UnsupportedOperation);
+
+    let changes_err = operations
+        .list_pull_request_changes(changes_params())
+        .await
+        .unwrap_err();
+    assert_eq!(changes_err.reason, PrReason::UnsupportedOperation);
+}
