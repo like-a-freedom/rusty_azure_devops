@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Full Azure Repos Git and Pull Request support across `ado-cli` and `ado-mcp` (30 new paired operations, bringing the server to 51 tools): repository/branch discovery, PR search/read/create/update/abandon/reactivate, review threads and comment moderation, commits/iterations/changes/bounded unified diffs, reviewer management and authenticated voting, WorkItem artifact linking, merge readiness checks (`get_pull_request_checks`), draft toggling, auto-complete configuration, and verified completion (`complete_pull_request`).
+- Load the pull request workflow on demand with `ado-cli skills get core --ref references/pull-requests.md`.
+
+### Changed
+- Dependency upgrades to latest versions: `rmcp` 3.12.0 -> 3.15.0, `htmd` 0.5.6 -> 0.8.0, `serde` 1.0.229 -> 1.0.230 (replacing yanked 1.0.229), `serde_json` 1.0.154 -> 1.0.157, `tokio` 1.54.1 -> 1.54.2, `rand` 0.10.4 -> 0.10.5, `url` 2.5.8 -> 2.5.9, `httpdate` 1.0.3 -> 1.0.4, `tracing` 0.1.44 -> 0.1.45, `tracing-subscriber` 0.3.23 -> 0.3.24, `sha2` 0.11.1 -> 0.11.3, `pulldown-cmark` 0.13.6, `clap` 4.6.10, `rpassword` 7.5.5, `jsonschema` 0.61.2 -> 0.66.1, plus transitive lockfile updates (including `pin-project-lite` 0.2.19).
+
+### Fixed
+- On Azure DevOps Server 2020 (`6.0` profile), `get-pull-request-checks` / `get_pull_request_checks` now requests `pullRequests/{id}/statuses` with `api-version=6.0-preview.1` instead of `6.0`, and `list-pull-request-changes` / `get-pull-request-diff` accept both `changeTrackingId` and `changeId` plus nested `item.originalObjectId`.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added

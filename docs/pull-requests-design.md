@@ -1,6 +1,6 @@
 # Azure Repos pull requests
 
-**Proposed · 2026-12-16 · CLI and MCP · Server and Services**
+**Implemented · 2026-12-16 · CLI and MCP · Server and Services**
 
 ## Intent and approaches
 

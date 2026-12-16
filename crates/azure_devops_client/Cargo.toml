@@ -1,6 +1,6 @@
 [package]
 name = "azure_devops_client"
-description = "HTTP client and trait abstraction for the Azure DevOps REST API (work items, projects, comments). Supports cloud and on-prem TFS with retry, fallback, and custom CA certificates."
+description = "HTTP client and trait abstractions for the Azure DevOps REST API (work items, projects, comments, dashboards, and pull requests). Supports cloud and on-prem TFS with retry, fallback, and custom CA certificates."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,15 +11,15 @@ categories.workspace = true
 publish = false
 
 [dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 schemars = { version = "1.2.3", features = ["derive"] }
 thiserror = "2.0.21"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 async-trait = "0.1.92"
-rand = "0.10.4"
-tokio = { version = "1.54.1", features = ["time", "macros", "rt-multi-thread"] }
-url = "2.5.8"
-httpdate = "1.0.3"
+rand = "0.10.5"
+tokio = { version = "1.54.2", features = ["time", "macros", "rt-multi-thread"] }
+url = "2.5.9"
+httpdate = "1.0.4"
 azure_devops_rust_api = { version = "0.39.1", features = ["wit", "core"] }
 azure_core = "1.1.0"
 # Small deps used for on-prem fallback requests
@@ -28,4 +28,4 @@ reqwest = { version = "0.13.5", features = ["json"] }
 
 [dev-dependencies]
 wiremock = "0.6.5"
-tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

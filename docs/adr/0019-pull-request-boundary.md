@@ -1,6 +1,6 @@
 # 0019. Azure Repos pull request boundary
 
-**Status:** proposed
+**Status:** accepted
 
 ## Context
 

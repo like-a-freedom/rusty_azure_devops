@@ -1,6 +1,6 @@
 [package]
 name = "rusty_azure_devops"
-description = "MCP server and CLI for Azure DevOps Services and Server work items, projects, queries, comments, dashboards, and widgets."
+description = "MCP server and CLI for Azure DevOps Services and Server work items, projects, queries, comments, dashboards, widgets, and pull requests."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,33 +19,33 @@ name = "ado-cli"
 path = "src/bin/cli.rs"
 
 [dependencies]
-rmcp = { version = "3.12.0", features = [
+rmcp = { version = "3.15.0", features = [
     "server",
     "macros",
     "transport-io",
 ] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 schemars = { version = "1.2.3", features = ["derive"] }
-serde_json = "1.0.154"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+serde_json = "1.0.157"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "fmt"] }
 azure_devops_client = { path = "../azure_devops_client" }
-tokio = { version = "1.54.1", features = ["sync", "rt-multi-thread", "macros", "fs", "io-util", "io-std"] }
-htmd = "0.5.6"
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-rpassword = "7"
-clap = { version = "4", features = ["derive"] }
+tokio = { version = "1.54.2", features = ["sync", "rt-multi-thread", "macros", "fs", "io-util", "io-std"] }
+htmd = "0.8.0"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+rpassword = "7.5.5"
+clap = { version = "4.6.10", features = ["derive"] }
 serde_yaml = "0.9"
 include_dir = "0.7.4"
-url = "2.5.8"
-sha2 = "0.11.1"
+url = "2.5.9"
+sha2 = "0.11.3"
 
 
 [dev-dependencies]
 # The stdio subprocess harness (`tests/mcp_stdio.rs`) drives the real `ado-mcp`
 # binary: `process` for the child, `io-util` for newline framing, `time` for
 # frame timeouts. Features are additive with the `[dependencies]` entry above.
-tokio = { version = "1.54.1", features = [
+tokio = { version = "1.54.2", features = [
     "process",
     "io-util",
     "time",
@@ -54,6 +54,6 @@ tokio = { version = "1.54.1", features = [
 ] }
 wiremock = "0.6.5"
 async-trait = "0.1.92"
-jsonschema = "0.61.2"
+jsonschema = "0.66.1"
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
