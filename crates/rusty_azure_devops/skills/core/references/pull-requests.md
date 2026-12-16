@@ -4,8 +4,8 @@ Azure Repos pull request operations share one result envelope with the
 dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
-comment moderation, revision history and inline anchors; later increments
-extend it with revision diffs, reviewers, Work Item links and completion.
+comment moderation, revision history, inline anchors and revision diffs; later
+increments extend it with reviewers, Work Item links and completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -14,8 +14,8 @@ The commands below are the operations the `list_repositories`,
 `get_pull_request_thread`, `create_pull_request_thread`,
 `reply_pull_request_comment`, `update_pull_request_comment`,
 `delete_pull_request_comment`, `update_pull_request_thread`,
-`list_pull_request_commits`, `list_pull_request_iterations` and
-`list_pull_request_changes` tools expose.
+`list_pull_request_commits`, `list_pull_request_iterations`,
+`list_pull_request_changes` and `get_pull_request_diff` tools expose.
 
 ## Before anything else
 
@@ -213,6 +213,8 @@ ado-cli list-pull-request-iterations --project 'Delivery' --repository 'Web App'
   --pull-request-id 42 --json
 ado-cli list-pull-request-changes --project 'Delivery' --repository 'Web App' \
   --pull-request-id 42 --iteration 2 --compare-to 0 --json
+ado-cli get-pull-request-diff --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --iteration 2 --compare-to 0 --change-tracking-id 3 --json
 ```
 
 - Commits carry full SHA-1 IDs, author, committer, message and subject.
@@ -220,6 +222,11 @@ ado-cli list-pull-request-changes --project 'Delivery' --repository 'Web App' \
 - `list-pull-request-changes` compares `--iteration` with `--compare-to`, an
   earlier iteration, or `0` (default) for the common base. Each change carries
   a tracking ID, type, old and new paths, object IDs and folder flag.
+- `get-pull-request-diff` fetches exact commit contents for one tracking ID and
+  renders a deterministic UTF-8 unified diff with three context lines and final
+  newline markers. Unrenderable or oversized changes (`binary`, `non_utf8`,
+  `lfs`, `submodule`, `size_limit`, `work_limit`) return metadata and
+  `omission_reason` rather than a truncated patch or unchanged report.
 - Paging is local with `--limit` and `--cursor`; the cursor is bound to the
   pull request and, for changes, to the iteration comparison.
 - Malformed commit or object IDs are refused as `upstream_rejected`.

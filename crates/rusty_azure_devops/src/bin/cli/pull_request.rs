@@ -3,10 +3,11 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    Branch, Change, CommentAck, Commit, Iteration, Page, PrError, PullRequest, PullRequestIdentity,
-    PullRequestSummary, PullRequestToolResult, Repository, ReviewComment, Thread, Write,
+    Branch, Change, CommentAck, Commit, FileDiff, Iteration, Page, PrError, PullRequest,
+    PullRequestIdentity, PullRequestSummary, PullRequestToolResult, Repository, ReviewComment,
+    Thread, Write,
 };
-use rusty_azure_devops::escape_terminal_inline;
+use rusty_azure_devops::{escape_terminal, escape_terminal_inline};
 
 /// Print one pull request result as the shared success envelope.
 fn print_envelope<T: serde::Serialize>(data: T) {
@@ -339,6 +340,36 @@ pub(crate) fn changes(page: &Page<Change>) {
         );
     }
     print_page(page);
+}
+
+pub(crate) fn file_diff(diff: &FileDiff) {
+    println!(
+        "#{}  {}  {} -> {}",
+        diff.change_tracking_id,
+        escape_terminal_inline(diff.change_type.as_deref().unwrap_or("unknown")),
+        escape_terminal_inline(diff.old_path.as_deref().unwrap_or("/dev/null")),
+        escape_terminal_inline(diff.new_path.as_deref().unwrap_or("/dev/null"))
+    );
+    println!(
+        "  commits: {} -> {} (iteration {} vs {})",
+        escape_terminal_inline(&diff.old_commit_id),
+        escape_terminal_inline(&diff.new_commit_id),
+        diff.iteration,
+        diff.compare_to
+    );
+    if let Some(reason) = &diff.omission_reason {
+        println!("  omitted: {}", escape_terminal_inline(reason));
+    }
+    if let Some(patch) = &diff.unified_diff {
+        if patch.is_empty() {
+            println!("  (no content difference)");
+        } else {
+            print!("{}", escape_terminal(patch));
+            if !patch.ends_with('\n') {
+                println!();
+            }
+        }
+    }
 }
 
 fn thread_detail(thread: &Thread) {

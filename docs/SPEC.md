@@ -180,6 +180,12 @@ FR-21: Revision-anchored inline review threads
 - Wire context maps positions to `threadContext.filePath` and `leftFileStart`/`leftFileEnd` or `rightFileStart`/`rightFileEnd`, tracking ID to `pullRequestThreadContext.changeTrackingId`, and comparison to `iterationContext.firstComparingIteration`/`secondComparingIteration` (`iteration`/`iteration` when `compare_to == 0`). Thread reads preserve `thread_context` and `pull_request_thread_context` across moved pushes.
 - Acceptance: loopback fixtures cover left/right renamed-file anchors, common-base and explicit-comparison `iterationContext`, stale latest iteration refusal (`stale_anchor`, 0 POSTs), missing/zero offsets, add/delete unavailable sides, path mismatches, moved thread readback, unsupported iteration profiles, CLI all-or-none `--anchor-*` flags, and closed input schema enforcement.
 
+FR-22: Bounded unified diffs for pull request changes
+- Increment 11 of the pull request extension (plan task T11): `get_pull_request_diff` / `ado-cli get-pull-request-diff` returns `FileDiff` for one tracked change in an iteration comparison.
+- The operation resolves the old and new commit IDs from the iteration records (`commonRefCommit` or `targetRefCommit` when `compare_to == 0`, otherwise `compare_to`'s `sourceRefCommit`), finds `change_tracking_id` across change pages, and fetches Git Items at those exact commits with an empty side for add/delete.
+- Unified diffs are rendered locally in a bounded blocking worker with three context lines, deterministic line LCS after stripping common prefix and suffix (capped at 2,000,000 cells), `\ No newline at end of file` markers, 512 KiB per-side limit, and 1 MiB output limit. Binary, non-UTF-8, LFS pointer, submodule (`gitObjectType: commit`), size-limit, and work-limit changes return metadata with `omission_reason` (`binary`, `non_utf8`, `lfs`, `submodule`, `size_limit`, `work_limit`) and `unified_diff: None`, never a truncated patch or unchanged report. Folders are refused with `invalid_input`; `supportsIterations: false` is refused with `unsupported_operation`.
+- Acceptance: unit and loopback REST tests cover exact three-line context hunks, `\ No newline at end of file`, add/delete, rename-only, `compare_to > 0`, binary, non-UTF-8, LFS, submodule (0 item fetches), 512 KiB per-side cap, 1 MiB output cap, 2,000,000-cell work cap, folder/invalid input rejections, `supportsIterations: false`, and CLI/MCP parity.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -263,7 +269,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional

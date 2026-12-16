@@ -9,13 +9,13 @@ mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, Anchor, AnchorSide, CreatePullRequestParams,
-    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestParams,
-    GetPullRequestThreadParams, ListBranchesParams, ListPullRequestChangesParams,
-    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestThreadsParams,
-    ListPullRequestsParams, ListRepositoriesParams, PrError, PrWriteOutcome,
-    PullRequestStatusFilter, ReactivatePullRequestParams, ReplyPullRequestCommentParams,
-    ThreadStatus, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams,
+    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestDiffParams,
+    GetPullRequestParams, GetPullRequestThreadParams, ListBranchesParams,
+    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
+    ListPullRequestThreadsParams, ListPullRequestsParams, ListRepositoriesParams, PrError,
+    PrWriteOutcome, PullRequestStatusFilter, ReactivatePullRequestParams,
+    ReplyPullRequestCommentParams, ThreadStatus, UpdatePullRequestCommentParams,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -1072,6 +1072,33 @@ enum Command {
         cursor: Option<String>,
     },
 
+    /// Pull requests: render a bounded unified diff for one tracked change.
+    GetPullRequestDiff {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Iteration to inspect, at least 1.
+        #[arg(long)]
+        iteration: u32,
+
+        /// Earlier iteration to compare against; 0 (default) is the common base.
+        #[arg(long)]
+        compare_to: Option<u32>,
+
+        /// Change tracking ID from `list-pull-request-changes`.
+        #[arg(long)]
+        change_tracking_id: u32,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1581,6 +1608,7 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::ListPullRequestCommits { .. }
             | Command::ListPullRequestIterations { .. }
             | Command::ListPullRequestChanges { .. }
+            | Command::GetPullRequestDiff { .. }
     )
 }
 
@@ -2514,6 +2542,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::changes,
+            );
+        }
+        Command::GetPullRequestDiff {
+            project,
+            repository,
+            pull_request_id,
+            iteration,
+            compare_to,
+            change_tracking_id,
+        } => {
+            pull_request::report(
+                pull_requests
+                    .get_pull_request_diff(GetPullRequestDiffParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        iteration,
+                        compare_to,
+                        change_tracking_id,
+                    })
+                    .await,
+                cli.json,
+                pull_request::file_diff,
             );
         }
     }

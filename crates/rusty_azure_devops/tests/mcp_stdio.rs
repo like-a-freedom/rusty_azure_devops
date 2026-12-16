@@ -56,6 +56,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "get_dashboard",
     "get_dashboard_widget",
     "get_pull_request",
+    "get_pull_request_diff",
     "get_pull_request_thread",
     "get_query_results",
     "get_status",
@@ -926,6 +927,8 @@ async fn dashboard_tools_publish_structured_results_over_stdio() {
 async fn pull_request_tools_publish_structured_results_over_stdio() {
     const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
     const REPOSITORY: &str = "10000000-0000-4000-8000-000000000002";
+    let base = "1111111111111111111111111111111111111111";
+    let head = "2222222222222222222222222222222222222222";
     let mut harness = Harness::start_with(vec![
         Mock::given(method("GET"))
             .and(path("/demo/_apis/projects/Delivery"))
@@ -947,6 +950,46 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
                     "project": {"id": PROJECT, "name": "Delivery"}
                 }]
             }))),
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/demo/{PROJECT}/_apis/git/repositories/{REPOSITORY}/pullRequests/42/iterations"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count": 1,
+                "value": [{
+                    "id": 1,
+                    "sourceRefCommit": {"commitId": head},
+                    "targetRefCommit": {"commitId": base},
+                    "commonRefCommit": {"commitId": base}
+                }]
+            }))),
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/demo/{PROJECT}/_apis/git/repositories/{REPOSITORY}/pullRequests/42/iterations/1/changes"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "changeEntries": [{
+                    "changeTrackingId": 3,
+                    "changeType": "edit",
+                    "item": {"path": "/src/lib.rs", "objectId": head}
+                }],
+                "nextSkip": 0,
+                "nextTop": 0
+            }))),
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/demo/{PROJECT}/_apis/git/repositories/{REPOSITORY}/items"
+            )))
+            .and(query_param("path", "/src/lib.rs"))
+            .and(query_param("versionDescriptor.version", base))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"old\n".to_vec())),
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/demo/{PROJECT}/_apis/git/repositories/{REPOSITORY}/items"
+            )))
+            .and(query_param("path", "/src/lib.rs"))
+            .and(query_param("versionDescriptor.version", head))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"new\n".to_vec())),
     ])
     .await;
 
@@ -1049,6 +1092,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_changes", true, false),
         ("list_pull_request_commits", true, false),
         ("list_pull_request_iterations", true, false),
+        ("get_pull_request_diff", true, false),
     ] {
         let descriptor = tools
             .iter()
@@ -1181,6 +1225,32 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         1,
         "a refused input must not reach the backend"
     );
+
+    let diff_call = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "get_pull_request_diff",
+                "arguments": {
+                    "project": "Delivery",
+                    "repository": "web",
+                    "pull_request_id": 42,
+                    "iteration": 1,
+                    "change_tracking_id": 3
+                }
+            }),
+        )
+        .await;
+    let diff_result = assert_ok(&diff_call, "get_pull_request_diff");
+    assert_eq!(diff_result["isError"], false, "{diff_result}");
+    assert_eq!(diff_result["structuredContent"]["ok"], true);
+    assert!(
+        diff_result["structuredContent"]["data"]["unified_diff"]
+            .as_str()
+            .unwrap()
+            .contains("-old\n+new\n")
+    );
+
     harness.shutdown().await;
 }
 

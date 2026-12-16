@@ -10,12 +10,12 @@ use std::future::Future;
 
 use crate::domain::pull_request::{
     AbandonPullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
-    DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
-    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
-    ListPullRequestIterationsParams, ListPullRequestThreadsParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
-    ReplyPullRequestCommentParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams, Write,
+    DeletePullRequestCommentParams, GetPullRequestDiffParams, GetPullRequestParams,
+    GetPullRequestThreadParams, ListBranchesParams, ListPullRequestChangesParams,
+    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestThreadsParams,
+    ListPullRequestsParams, ListRepositoriesParams, PrError, PullRequestToolResult,
+    ReactivatePullRequestParams, ReplyPullRequestCommentParams, UpdatePullRequestCommentParams,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -67,6 +67,7 @@ pub enum Tool {
     ListPullRequestCommits,
     ListPullRequestIterations,
     ListPullRequestChanges,
+    GetPullRequestDiff,
 }
 
 impl Tool {
@@ -111,6 +112,7 @@ impl Tool {
         Tool::ListPullRequestCommits,
         Tool::ListPullRequestIterations,
         Tool::ListPullRequestChanges,
+        Tool::GetPullRequestDiff,
     ];
 
     /// Tool names as a comma-separated string.
@@ -164,6 +166,7 @@ impl Tool {
             Tool::ListPullRequestCommits => "list_pull_request_commits",
             Tool::ListPullRequestIterations => "list_pull_request_iterations",
             Tool::ListPullRequestChanges => "list_pull_request_changes",
+            Tool::GetPullRequestDiff => "get_pull_request_diff",
         }
     }
 }
@@ -1076,6 +1079,24 @@ impl AdoMcpHandler {
         Ok(pull_request_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.list_pull_request_changes(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "get_pull_request_diff",
+        description = "Render a bounded deterministic UTF-8 unified diff with three context lines for one tracked change in an iteration comparison. Sides are capped at 512 KiB, generated patches at 1 MiB, and LCS work at 2,000,000 cells; binary, non-UTF-8, LFS, submodule, size_limit and work_limit changes return metadata and omission_reason without a patch.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::FileDiff>>(),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn get_pull_request_diff(
+        &self,
+        params: Parameters<PullRequestParameters<GetPullRequestDiffParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.get_pull_request_diff(params)
             })
             .await,
         ))

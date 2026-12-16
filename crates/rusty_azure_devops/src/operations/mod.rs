@@ -11,7 +11,7 @@ pub use comment::CommentOperations;
 pub use dashboard::DashboardOperations;
 pub use link::LinkOperations;
 pub use project::ProjectLookup;
-pub use pull_request::{PrScope, PullRequestOperations};
+pub use pull_request::{FileDiffContent, PrScope, PullRequestOperations, render_diff};
 pub use query::QueryOperations;
 pub use work_item::WorkItemOperations;
 

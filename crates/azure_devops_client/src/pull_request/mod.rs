@@ -709,6 +709,7 @@ pub struct PullRequestChange {
     pub new_path: Option<String>,
     pub old_object_id: Option<String>,
     pub new_object_id: Option<String>,
+    pub git_object_type: Option<String>,
     pub is_folder: bool,
 }
 
@@ -942,6 +943,17 @@ pub trait PullRequestClient: Send + Sync {
         compare_to: u32,
         deadline: PrRequestDeadline,
     ) -> Result<Vec<PullRequestChange>, PrClientError>;
+
+    /// Read raw item bytes at an exact commit SHA-1, capped at `max_bytes`.
+    async fn get_item_content(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        path: &str,
+        commit_id: &str,
+        max_bytes: usize,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<u8>, PrClientError>;
 
     /// Change the status of a review thread. The request is dispatched at
     /// most once.
@@ -1793,6 +1805,52 @@ impl PullRequestClient for AzurePullRequestClient {
         ))
     }
 
+    async fn get_item_content(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        path: &str,
+        commit_id: &str,
+        max_bytes: usize,
+        deadline: PrRequestDeadline,
+    ) -> Result<Vec<u8>, PrClientError> {
+        let project_id = guid(project_id, "project_id")?;
+        let repository_id = guid(repository_id, "repository_id")?;
+        if path.trim().is_empty() || path.chars().any(char::is_control) {
+            return Err(PrClientError::invalid_argument(
+                "item path must be non-empty without control characters",
+            ));
+        }
+        let commit_id = sha1_hex(commit_id, "commit_id")?;
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "items".to_string(),
+        ];
+        let dispatch = self
+            .dispatch(
+                "get_item_content",
+                Method::GET,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_query(vec![
+                ("path".to_string(), path.to_string()),
+                ("versionDescriptor.version".to_string(), commit_id),
+                (
+                    "versionDescriptor.versionType".to_string(),
+                    "commit".to_string(),
+                ),
+                ("$format".to_string(), "octetStream".to_string()),
+            ])
+            .accept_bytes()
+            .with_max_bytes(max_bytes);
+        self.http.read_bytes(&dispatch, deadline).await
+    }
+
     async fn update_pull_request_thread(
         &self,
         target: &ThreadTarget<'_>,
@@ -2071,6 +2129,10 @@ fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
     let item = entry.item;
     let item_path = item.as_ref().and_then(|item| item.path.clone());
     let item_object = item.as_ref().and_then(|item| item.object_id.clone());
+    let git_object_type = item
+        .as_ref()
+        .and_then(|item| item.git_object_type.as_deref())
+        .map(str::to_ascii_lowercase);
     let is_folder = item
         .as_ref()
         .and_then(|item| item.is_folder)
@@ -2095,8 +2157,18 @@ fn into_change(entry: ChangeEntryRecord) -> PullRequestChange {
         new_path,
         old_object_id,
         new_object_id,
+        git_object_type,
         is_folder,
     }
+}
+
+fn sha1_hex(value: &str, field: &'static str) -> Result<String, PrClientError> {
+    if value.len() != 40 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(PrClientError::invalid_argument(format!(
+            "{field} must be a 40-character hexadecimal SHA-1"
+        )));
+    }
+    Ok(value.to_ascii_lowercase())
 }
 
 impl PullRequestLinks for AzurePullRequestClient {}

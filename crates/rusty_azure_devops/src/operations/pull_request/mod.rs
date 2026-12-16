@@ -7,10 +7,13 @@
 mod authoring;
 mod changes;
 mod comments;
+mod diff;
 mod lifecycle;
 mod queries;
 mod repositories;
 mod threads;
+
+pub use diff::{FileDiffContent, render_diff};
 
 /// A resolved pull request scope used by revision operations.
 #[derive(Clone, Debug, PartialEq, Eq)]

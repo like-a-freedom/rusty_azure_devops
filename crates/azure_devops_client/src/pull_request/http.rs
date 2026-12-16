@@ -35,6 +35,7 @@ pub(crate) struct Dispatch<'a> {
     pub(crate) api_version: &'a str,
     pub(crate) json: Option<serde_json::Value>,
     pub(crate) accept_bytes: bool,
+    pub(crate) max_bytes: Option<usize>,
 }
 
 impl<'a> Dispatch<'a> {
@@ -52,6 +53,7 @@ impl<'a> Dispatch<'a> {
             api_version,
             json: None,
             accept_bytes: false,
+            max_bytes: None,
         }
     }
 
@@ -67,6 +69,11 @@ impl<'a> Dispatch<'a> {
 
     pub(crate) fn accept_bytes(mut self) -> Self {
         self.accept_bytes = true;
+        self
+    }
+
+    pub(crate) fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = Some(max_bytes);
         self
     }
 }
@@ -235,7 +242,10 @@ impl PrHttp {
                     if !status.is_success() {
                         classify_status(status, retry_after, dispatch.context, write)
                     } else {
-                        match self.read_body(response, dispatch.context).await {
+                        let limit = dispatch
+                            .max_bytes
+                            .map_or(self.max_body_bytes, |limit| limit.min(self.max_body_bytes));
+                        match self.read_body(response, dispatch.context, limit).await {
                             Ok(body) => return Ok((status, body)),
                             Err(_) if write => return Ok((status, Vec::new())),
                             Err(error) => error,
@@ -270,9 +280,10 @@ impl PrHttp {
         &self,
         mut response: reqwest::Response,
         context: &'static str,
+        limit: usize,
     ) -> Result<Vec<u8>, PrClientError> {
         if let Some(length) = response.content_length()
-            && length > self.max_body_bytes as u64
+            && length > limit as u64
         {
             return Err(too_large(context));
         }
@@ -282,7 +293,7 @@ impl PrHttp {
             .await
             .map_err(|error| classify_transport(error, context, false))?
         {
-            if body.len() + chunk.len() > self.max_body_bytes {
+            if body.len() + chunk.len() > limit {
                 return Err(too_large(context));
             }
             body.extend_from_slice(&chunk);

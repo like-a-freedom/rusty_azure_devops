@@ -45,6 +45,7 @@ ado-cli update-pull-request-thread --project P --repository R --pull-request-id 
 ado-cli list-pull-request-commits --project P --repository R --pull-request-id 42 --limit 50
 ado-cli list-pull-request-iterations --project P --repository R --pull-request-id 42 --limit 50
 ado-cli list-pull-request-changes --project P --repository R --pull-request-id 42 --iteration 2 --compare-to 0
+ado-cli get-pull-request-diff --project P --repository R --pull-request-id 42 --iteration 2 --compare-to 0 --change-tracking-id 3
 ado-cli skills get core
 ado-cli help skills
 
@@ -342,6 +343,21 @@ Read the revision history of a pull request.
   change pages are followed to exhaustion before paging.
 - Malformed commit or object IDs are refused with `upstream_rejected` rather
   than repaired.
+
+### `ado-cli get-pull-request-diff`
+
+Render a deterministic UTF-8 unified diff with three context lines for one
+tracked change in an iteration comparison.
+
+- Resolves the old and new commits from `--iteration` and `--compare-to`
+  (`0` by default for the common base), locates `--change-tracking-id` in the
+  change list, and fetches Git Items at those exact commits (using an empty
+  side for add/delete).
+- Each side is capped at 512 KiB, generated patch output at 1 MiB, and LCS work
+  at 2,000,000 cells. Binary, non-UTF-8, LFS, submodule, `size_limit`, and
+  `work_limit` changes return metadata with `omission_reason` and no
+  `unified_diff`; patches are never truncated. Folders are refused with
+  `invalid_input`.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

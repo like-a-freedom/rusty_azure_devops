@@ -70,6 +70,7 @@ Two binaries ship from `rusty_azure_devops`:
 | `list_pull_request_commits` | `ado-cli list-pull-request-commits` | List commits with author, committer, message and subject |
 | `list_pull_request_iterations` | `ado-cli list-pull-request-iterations` | List iterations with source, target and common commits |
 | `list_pull_request_changes` | `ado-cli list-pull-request-changes` | List iteration changes with tracking IDs, paths and object IDs |
+| `get_pull_request_diff` | `ado-cli get-pull-request-diff` | Render a bounded UTF-8 unified diff (or omission reason) for one tracked change |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,

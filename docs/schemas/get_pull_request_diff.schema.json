@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "change_tracking_id": {
+      "description": "Change tracking ID from `list_pull_request_changes`.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "compare_to": {
+      "description": "Earlier iteration to compare against, or 0 for the common base.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "iteration": {
+      "description": "Iteration to inspect, at least 1.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "project": {
+      "description": "Project name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    },
+    "pull_request_id": {
+      "description": "Pull request ID.",
+      "format": "uint32",
+      "maximum": 2147483647,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "repository": {
+      "description": "Repository name or GUID.",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "project",
+    "repository",
+    "pull_request_id",
+    "iteration",
+    "change_tracking_id"
+  ],
+  "type": "object"
+}

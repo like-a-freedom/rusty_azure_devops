@@ -9,6 +9,7 @@
 pub mod authoring;
 pub mod changes;
 pub mod comments;
+pub mod diff;
 pub mod lifecycle;
 pub mod queries;
 pub mod repositories;
@@ -17,6 +18,7 @@ pub mod threads;
 pub use authoring::*;
 pub use changes::*;
 pub use comments::*;
+pub use diff::*;
 pub use lifecycle::*;
 pub use queries::*;
 pub use repositories::*;

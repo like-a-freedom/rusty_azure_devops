@@ -140,6 +140,7 @@ fn pull_request_commands_are_discoverable_in_help() {
         "list-pull-request-commits",
         "list-pull-request-iterations",
         "list-pull-request-changes",
+        "get-pull-request-diff",
     ] {
         let line = help
             .lines()
@@ -1703,4 +1704,193 @@ async fn inline_thread_anchor_flags_require_all_nine_and_post_exact_context() {
             human.stdout
         );
     }
+}
+
+#[tokio::test]
+async fn get_pull_request_diff_cli_prints_diff_omission_and_refusal() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let base = "1111111111111111111111111111111111111111";
+    let head = "2222222222222222222222222222222222222222";
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 1,
+            "value": [{
+                "id": 1,
+                "sourceRefCommit": {"commitId": head},
+                "targetRefCommit": {"commitId": base},
+                "commonRefCommit": {"commitId": base}
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/iterations/1/changes"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "changeEntries": [
+                {
+                    "changeTrackingId": 3,
+                    "changeType": "edit",
+                    "item": {"path": "/src/lib.rs", "objectId": head}
+                },
+                {
+                    "changeTrackingId": 4,
+                    "changeType": "edit",
+                    "item": {"path": "/assets/icon.bin", "objectId": head}
+                }
+            ],
+            "nextSkip": 0,
+            "nextTop": 0
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/items"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("path", "/src/lib.rs"))
+        .and(query_param("versionDescriptor.version", base))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"let a = 1;\n".to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/items"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("path", "/src/lib.rs"))
+        .and(query_param("versionDescriptor.version", head))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"let a = 2;\n".to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/items"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("path", "/assets/icon.bin"))
+        .and(query_param("versionDescriptor.version", base))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"\x00\x01".to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/items"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .and(query_param("path", "/assets/icon.bin"))
+        .and(query_param("versionDescriptor.version", head))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"\x00\x02".to_vec()))
+        .mount(&server)
+        .await;
+
+    let cli_ok = run(
+        &server,
+        &[
+            "get-pull-request-diff",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--iteration",
+            "1",
+            "--change-tracking-id",
+            "3",
+            "--json",
+        ],
+    );
+    assert_eq!(cli_ok.status, Some(0), "stderr: {}", cli_ok.stderr);
+    let cli_json = json(&cli_ok.stdout);
+    assert_eq!(cli_json["ok"], true);
+    assert!(
+        cli_json["data"]["unified_diff"]
+            .as_str()
+            .unwrap()
+            .contains("-let a = 1;\n+let a = 2;\n")
+    );
+
+    let human_patch = run(
+        &server,
+        &[
+            "get-pull-request-diff",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--iteration",
+            "1",
+            "--change-tracking-id",
+            "3",
+        ],
+    );
+    assert_eq!(
+        human_patch.status,
+        Some(0),
+        "stderr: {}",
+        human_patch.stderr
+    );
+    assert!(
+        human_patch.stdout.contains("-let a = 1;\n+let a = 2;\n"),
+        "{}",
+        human_patch.stdout
+    );
+
+    let human_bin = run(
+        &server,
+        &[
+            "get-pull-request-diff",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--iteration",
+            "1",
+            "--change-tracking-id",
+            "4",
+        ],
+    );
+    assert_eq!(human_bin.status, Some(0), "stderr: {}", human_bin.stderr);
+    assert!(
+        human_bin.stdout.contains("omitted: binary"),
+        "{}",
+        human_bin.stdout
+    );
+
+    let bad = run(
+        &server,
+        &[
+            "get-pull-request-diff",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--iteration",
+            "0",
+            "--change-tracking-id",
+            "3",
+            "--json",
+        ],
+    );
+    assert_eq!(bad.status, Some(1));
+    assert!(bad.stdout.is_empty());
+    let bad_err = json(&bad.stderr);
+    assert_eq!(bad_err["ok"], false);
+    assert_eq!(bad_err["reason"], "invalid_input");
 }

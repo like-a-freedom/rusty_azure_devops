@@ -3,13 +3,13 @@ use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, Branch, Change, CommentAck, Commit, CreatePullRequestParams,
-    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestParams,
-    GetPullRequestThreadParams, Iteration, ListBranchesParams, ListPullRequestChangesParams,
-    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestThreadsParams,
-    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
-    PullRequestToolResult, ReactivatePullRequestParams, ReplyPullRequestCommentParams, Repository,
-    ReviewComment, Thread, UpdatePullRequestCommentParams, UpdatePullRequestParams,
-    UpdatePullRequestThreadParams,
+    CreatePullRequestThreadParams, DeletePullRequestCommentParams, FileDiff,
+    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams, Iteration,
+    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestThreadsParams, ListPullRequestsParams,
+    ListRepositoriesParams, Page, PullRequest, PullRequestSummary, PullRequestToolResult,
+    ReactivatePullRequestParams, ReplyPullRequestCommentParams, Repository, ReviewComment, Thread,
+    UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -209,6 +209,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
         "list_pull_request_iterations",
     ),
     ("list-pull-request-changes", "list_pull_request_changes"),
+    ("get-pull-request-diff", "get_pull_request_diff"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -977,6 +978,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<ListPullRequestChangesParams>(),
             tool_output_schema::<PullRequestToolResult<Page<Change>>>(),
         ),
+        (
+            "get_pull_request_diff",
+            tool_input_schema::<GetPullRequestDiffParams>(),
+            tool_output_schema::<PullRequestToolResult<FileDiff>>(),
+        ),
     ]
 }
 
@@ -1186,6 +1192,20 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                     "is_folder": false
                 }],
                 "next_cursor": null
+            }),
+        ),
+        (
+            "get_pull_request_diff",
+            json!({
+                "change_tracking_id": 8,
+                "change_type": "edit",
+                "old_path": "/src/file.rs",
+                "new_path": "/src/file.rs",
+                "old_commit_id": "1111111111111111111111111111111111111111",
+                "new_commit_id": "2222222222222222222222222222222222222222",
+                "iteration": 2,
+                "compare_to": 0,
+                "unified_diff": "--- a/src/file.rs\n+++ b/src/file.rs\n@@ -1 +1 @@\n-old\n+new\n"
             }),
         ),
     ]
@@ -1814,6 +1834,31 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
             "compare_to": -1
         })
     ));
+
+    let diff = root_schema::<GetPullRequestDiffParams>();
+    assert_eq!(
+        diff["required"],
+        json!([
+            "project",
+            "repository",
+            "pull_request_id",
+            "iteration",
+            "change_tracking_id"
+        ])
+    );
+    assert_eq!(properties(&diff)["iteration"]["minimum"], 1);
+    assert_eq!(properties(&diff)["compare_to"]["minimum"], 0);
+    assert_eq!(properties(&diff)["change_tracking_id"]["minimum"], 1);
+    assert!(!jsonschema::is_valid(
+        &diff,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "iteration": 2,
+            "change_tracking_id": 0
+        })
+    ));
 }
 
 #[test]
@@ -1941,6 +1986,18 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
                 "iteration": 2
             }),
             vec!["/compare_to", "/limit", "/cursor"],
+        ),
+        (
+            "get_pull_request_diff",
+            root_schema::<GetPullRequestDiffParams>(),
+            json!({
+                "project": "Delivery",
+                "repository": "web",
+                "pull_request_id": 42,
+                "iteration": 2,
+                "change_tracking_id": 3
+            }),
+            vec!["/compare_to"],
         ),
     ];
 

@@ -7,6 +7,8 @@ mod authoring;
 mod changes;
 #[path = "pull_request/comments.rs"]
 mod comments;
+#[path = "pull_request/diff.rs"]
+mod diff;
 #[path = "pull_request/lifecycle.rs"]
 mod lifecycle;
 #[path = "pull_request/queries.rs"]
