@@ -646,3 +646,136 @@ async fn inactive_pull_request_cannot_transition() {
             .all(|request| request.method != wiremock::http::Method::PATCH)
     );
 }
+
+async fn patch_count(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.method == wiremock::http::Method::PATCH)
+        .count()
+}
+
+#[tokio::test]
+async fn thread_transition_with_sparse_response_is_unconfirmed() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread(
+        &server,
+        9,
+        thread(
+            9,
+            "active",
+            false,
+            vec![comment(1, 0, "Root", "text", false)],
+        ),
+    )
+    .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .and(wiremock::matchers::body_json(json!({"status": "fixed"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 9,
+            "comments": [comment(1, 0, "Root", "text", false)]
+        })))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request_thread(transition_params(ThreadStatus::Fixed))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::WriteResultUnavailable);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied")
+    );
+    assert_eq!(patch_count(&server).await, 1);
+}
+
+#[tokio::test]
+async fn thread_transition_with_a_wrong_status_is_upstream_rejected() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread(
+        &server,
+        9,
+        thread(
+            9,
+            "active",
+            false,
+            vec![comment(1, 0, "Root", "text", false)],
+        ),
+    )
+    .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .and(wiremock::matchers::body_json(json!({"status": "fixed"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread(
+            9,
+            "active",
+            false,
+            vec![comment(1, 0, "Root", "text", false)],
+        )))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request_thread(transition_params(ThreadStatus::Fixed))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::UpstreamRejected);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("applied")
+    );
+}
+
+#[tokio::test]
+async fn lost_thread_transition_is_dispatched_once() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread(
+        &server,
+        9,
+        thread(
+            9,
+            "active",
+            false,
+            vec![comment(1, 0, "Root", "text", false)],
+        ),
+    )
+    .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+        )))
+        .and(query_param("api-version", "7.1"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request_thread(transition_params(ThreadStatus::Fixed))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::WriteOutcomeUnknown);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("unknown")
+    );
+    assert_eq!(patch_count(&server).await, 1);
+}

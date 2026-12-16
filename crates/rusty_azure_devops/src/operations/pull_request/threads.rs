@@ -288,14 +288,20 @@ impl PullRequestOperations {
                         )
                         .with_write_outcome(PrWriteOutcome::Applied));
                     }
-                    if updated.status.as_deref() != Some(status.as_str()) {
-                        return Err(PrError::new(
+                    match updated.status.as_deref() {
+                        Some(reported) if reported == status.as_str() => Ok(Write::applied(updated)),
+                        Some(_) => Err(PrError::new(
                             PrReason::UpstreamRejected,
                             format!("the thread did not become {}", status.as_str()),
                         )
-                        .with_write_outcome(PrWriteOutcome::Applied));
+                        .with_write_outcome(PrWriteOutcome::Applied)),
+                        None => Err(PrError::new(
+                            PrReason::WriteResultUnavailable,
+                            "Azure DevOps accepted the status change but did not report the new status",
+                        )
+                        .with_hint("Read the thread to confirm its status.")
+                        .with_write_outcome(PrWriteOutcome::Applied)),
                     }
-                    Ok(Write::applied(updated))
                 }
                 Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
                     PrReason::WriteResultUnavailable,
