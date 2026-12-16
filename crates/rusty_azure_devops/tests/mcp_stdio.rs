@@ -77,6 +77,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "update_dashboard_widget",
     "update_pull_request",
     "update_pull_request_comment",
+    "update_pull_request_thread",
     "update_work_item",
 ];
 
@@ -1041,6 +1042,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("reply_pull_request_comment", false, false),
         ("update_pull_request_comment", false, true),
         ("delete_pull_request_comment", false, true),
+        ("update_pull_request_thread", false, false),
     ] {
         let descriptor = tools
             .iter()
@@ -1084,10 +1086,10 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
                 "a new thread is not idempotent"
             );
         }
-        if name == "update_pull_request_comment" {
+        if name == "update_pull_request_comment" || name == "update_pull_request_thread" {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], true,
-                "a comment edit is idempotent"
+                "{name} is idempotent"
             );
         }
         if name == "reply_pull_request_comment" || name == "delete_pull_request_comment" {

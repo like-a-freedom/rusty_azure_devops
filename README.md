@@ -66,6 +66,7 @@ Two binaries ship from `rusty_azure_devops`:
 | `reply_pull_request_comment` | `ado-cli reply-pull-request-comment` | Reply to a live text comment in a review thread |
 | `update_pull_request_comment` | `ado-cli update-pull-request-comment` | Edit one of your live text review comments |
 | `delete_pull_request_comment` | `ado-cli delete-pull-request-comment` | Delete one of your review comments after confirmation |
+| `update_pull_request_thread` | `ado-cli update-pull-request-thread` | Resolve, reopen or retag a review thread with a status-only PATCH |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,

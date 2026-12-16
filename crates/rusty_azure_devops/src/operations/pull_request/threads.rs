@@ -7,15 +7,16 @@
 use azure_devops_client::pull_request as port;
 use azure_devops_client::pull_request::{PrClientErrorKind, PrMutation};
 
+use super::comments::{load_thread, require_active_pull_request};
 use super::queries::detail;
 use super::{PullRequestOperations, paginate, resolve_project, resolve_repository};
 
 use crate::domain::pull_request::{
     CreatePullRequestThreadParams, CursorBinding, GetPullRequestThreadParams,
     ListPullRequestThreadsParams, Page, PrError, PrReason, PrWriteOutcome, PullRequestIdentity,
-    ReviewComment, Thread, ThreadContext, ThreadPosition, ThreadStatusFilter, Write, decode_cursor,
-    page_limit, validated_comment_content, validated_pull_request_id, validated_selector,
-    validated_thread_id,
+    ReviewComment, Thread, ThreadContext, ThreadPosition, ThreadStatus,
+    UpdatePullRequestThreadParams, Write, decode_cursor, page_limit, validated_comment_content,
+    validated_pull_request_id, validated_selector, validated_thread_id,
 };
 
 impl PullRequestOperations {
@@ -48,7 +49,7 @@ impl PullRequestOperations {
             );
             let filter = format!(
                 "status={};include_deleted={include_deleted}",
-                params.status.map(ThreadStatusFilter::as_str).unwrap_or("")
+                params.status.map(ThreadStatus::as_str).unwrap_or("")
             );
             let binding = CursorBinding {
                 operation: "list_pull_request_threads",
@@ -207,6 +208,113 @@ impl PullRequestOperations {
                     Err(if unknown {
                         mapped.with_hint(
                             "Do not repeat the thread. Read the pull request threads and look for your root comment before posting again.",
+                        )
+                    } else {
+                        mapped
+                    })
+                }
+            }
+        })
+        .await
+    }
+
+    /// Resolve or reopen a review thread by changing its status.
+    ///
+    /// The PATCH carries only `status`. A deleted thread or an inactive pull
+    /// request is refused before the write; the write is dispatched once.
+    pub async fn update_pull_request_thread(
+        &self,
+        params: UpdatePullRequestThreadParams,
+    ) -> Result<Write<Thread>, PrError> {
+        self.with_operation("update_pull_request_thread", |deadline| async move {
+            let not_applied = |error: PrError| error.with_write_outcome(PrWriteOutcome::NotApplied);
+            let project_selector =
+                validated_selector(&params.project, "project").map_err(not_applied)?;
+            let repository_selector =
+                validated_selector(&params.repository, "repository").map_err(not_applied)?;
+            let pull_request_id =
+                validated_pull_request_id(params.pull_request_id).map_err(not_applied)?;
+            let thread_id = validated_thread_id(params.thread_id).map_err(not_applied)?;
+            let status = params.status;
+
+            let client = self.client().map_err(not_applied)?;
+            let project = resolve_project(client, &project_selector, deadline.clone())
+                .await
+                .map_err(not_applied)?;
+            let resolved =
+                resolve_repository(client, &project, &repository_selector, deadline.clone())
+                    .await
+                    .map_err(not_applied)?;
+            let project_id = resolved.project.id.clone();
+            let repository_id = resolved.repository.id.clone();
+
+            require_active_pull_request(
+                client,
+                &project_id,
+                &repository_id,
+                pull_request_id,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
+            load_thread(
+                client,
+                &project_id,
+                &repository_id,
+                pull_request_id,
+                thread_id,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
+
+            let target = port::ThreadTarget {
+                project_id: &project_id,
+                repository_id: &repository_id,
+                pull_request_id,
+                thread_id: i64::from(thread_id),
+            };
+            let written = client
+                .update_pull_request_thread(&target, status.as_str(), deadline)
+                .await;
+            match written {
+                Ok(PrMutation::Applied(thread)) => {
+                    let updated = thread_from_port(thread)
+                        .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
+                    if updated.id != thread_id {
+                        return Err(PrError::new(
+                            PrReason::UpstreamRejected,
+                            "Azure DevOps described a different thread than the one updated",
+                        )
+                        .with_write_outcome(PrWriteOutcome::Applied));
+                    }
+                    if updated.status.as_deref() != Some(status.as_str()) {
+                        return Err(PrError::new(
+                            PrReason::UpstreamRejected,
+                            format!("the thread did not become {}", status.as_str()),
+                        )
+                        .with_write_outcome(PrWriteOutcome::Applied));
+                    }
+                    Ok(Write::applied(updated))
+                }
+                Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
+                    PrReason::WriteResultUnavailable,
+                    "Azure DevOps accepted the status change but did not describe the thread",
+                )
+                .with_hint("Read the thread to confirm its status.")
+                .with_write_outcome(PrWriteOutcome::Applied)),
+                Err(error) if error.kind() == PrClientErrorKind::Conflict => Err(PrError::new(
+                    PrReason::RevisionConflict,
+                    "Azure DevOps reports that the thread changed since it was read",
+                )
+                .with_write_outcome(PrWriteOutcome::NotApplied)),
+                Err(error) => {
+                    let unknown = error.write_outcome()
+                        == Some(azure_devops_client::pull_request::PrWriteOutcome::Unknown);
+                    let mapped = PrError::from(error);
+                    Err(if unknown {
+                        mapped.with_hint(
+                            "Do not repeat the status change. Read the thread and check its status before acting again.",
                         )
                     } else {
                         mapped

@@ -179,6 +179,21 @@ ado-cli delete-pull-request-comment --project 'Delivery' --repository 'Web App' 
 - Every write is sent once. A lost response is `write_outcome_unknown`; read the
   thread before repeating the write.
 
+## Resolving and reopening threads
+
+```bash
+ado-cli update-pull-request-thread --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --thread-id 9 --status fixed --json
+```
+
+- `--status` accepts `active` (reopen), `fixed` (resolve), `wont-fix`,
+  `closed`, `by-design` and `pending`. The PATCH carries only the status.
+- The pull request must be active and the thread must not be deleted;
+  otherwise the command refuses with `invalid_transition` before the PATCH.
+- Replying never changes a thread's status. Resolve or reopen explicitly.
+- A lost response is `write_outcome_unknown`; read the thread and check its
+  status before repeating.
+
 ## Selecting branches
 
 `list-branches` returns branches under `refs/heads/` only:

@@ -8,6 +8,7 @@ use rusty_azure_devops::domain::pull_request::{
     ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
     PullRequestToolResult, ReactivatePullRequestParams, ReplyPullRequestCommentParams, Repository,
     ReviewComment, Thread, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -200,6 +201,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
     ("reply-pull-request-comment", "reply_pull_request_comment"),
     ("update-pull-request-comment", "update_pull_request_comment"),
     ("delete-pull-request-comment", "delete_pull_request_comment"),
+    ("update-pull-request-thread", "update_pull_request_thread"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -948,6 +950,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<DeletePullRequestCommentParams>(),
             tool_output_schema::<PullRequestToolResult<CommentAck>>(),
         ),
+        (
+            "update_pull_request_thread",
+            tool_input_schema::<UpdatePullRequestThreadParams>(),
+            tool_output_schema::<PullRequestToolResult<Thread>>(),
+        ),
     ]
 }
 
@@ -1112,6 +1119,18 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                 "tombstone_retained": true
             }),
         ),
+        (
+            "update_pull_request_thread",
+            json!({
+                "id": 9,
+                "status": "fixed",
+                "comments": [{
+                    "id": 1,
+                    "parent_comment_id": 0,
+                    "content": "Looks good"
+                }]
+            }),
+        ),
     ]
 }
 
@@ -1144,6 +1163,7 @@ fn pull_request_schemas_have_an_object_root_and_an_ok_discriminator() {
                 | "reply_pull_request_comment"
                 | "update_pull_request_comment"
                 | "delete_pull_request_comment"
+                | "update_pull_request_thread"
         );
         let mut success = json!({
             "ok": true,
@@ -1606,6 +1626,45 @@ fn pull_request_inputs_publish_runtime_bounds_and_required_selectors() {
             "pull_request_id": 42,
             "thread_id": 9,
             "comment_id": 0
+        })
+    ));
+
+    let thread = root_schema::<UpdatePullRequestThreadParams>();
+    assert_eq!(
+        thread["required"],
+        json!([
+            "project",
+            "repository",
+            "pull_request_id",
+            "thread_id",
+            "status"
+        ])
+    );
+    for status in [
+        "active", "fixed", "wontFix", "closed", "byDesign", "pending",
+    ] {
+        assert!(
+            jsonschema::is_valid(
+                &thread,
+                &json!({
+                    "project": "Delivery",
+                    "repository": "web",
+                    "pull_request_id": 42,
+                    "thread_id": 9,
+                    "status": status
+                })
+            ),
+            "{status}"
+        );
+    }
+    assert!(!jsonschema::is_valid(
+        &thread,
+        &json!({
+            "project": "Delivery",
+            "repository": "web",
+            "pull_request_id": 42,
+            "thread_id": 9,
+            "status": "bogus"
         })
     ));
 }

@@ -678,6 +678,15 @@ pub struct CommentTarget<'a> {
     pub thread_id: i64,
 }
 
+/// The addressed review thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadTarget<'a> {
+    pub project_id: &'a str,
+    pub repository_id: &'a str,
+    pub pull_request_id: i64,
+    pub thread_id: i64,
+}
+
 /// Public port for the Git pull request surface.
 #[async_trait]
 pub trait PullRequestClient: Send + Sync {
@@ -772,6 +781,15 @@ pub trait PullRequestClient: Send + Sync {
         repository_id: &str,
         pull_request_id: i64,
         content: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestThread>, PrClientError>;
+
+    /// Change the status of a review thread. The request is dispatched at
+    /// most once.
+    async fn update_pull_request_thread(
+        &self,
+        target: &ThreadTarget<'_>,
+        status: &str,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequestThread>, PrClientError>;
 
@@ -1477,6 +1495,52 @@ impl PullRequestClient for AzurePullRequestClient {
                 self.api.major_minor(),
             )
             .with_json(body);
+        let written: PrMutation<ThreadRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(record) if record.id > 0 => {
+                match PullRequestThread::try_from(record) {
+                    Ok(thread) => PrMutation::Applied(thread),
+                    Err(_) => PrMutation::AppliedWithoutResult,
+                }
+            }
+            _ => PrMutation::AppliedWithoutResult,
+        })
+    }
+
+    async fn update_pull_request_thread(
+        &self,
+        target: &ThreadTarget<'_>,
+        status: &str,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequestThread>, PrClientError> {
+        if !matches!(
+            status,
+            "active" | "fixed" | "wontFix" | "closed" | "byDesign" | "pending"
+        ) {
+            return Err(PrClientError::invalid_argument(
+                "status must be one of active, fixed, wontFix, closed, byDesign or pending",
+            )
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        if target.thread_id <= 0 {
+            return Err(PrClientError::invalid_argument(
+                "thread_id must be positive",
+            ));
+        }
+        let mut segments = threads_segments(
+            target.project_id,
+            target.repository_id,
+            target.pull_request_id,
+        )?;
+        segments.push(target.thread_id.to_string());
+        let dispatch = self
+            .dispatch(
+                "update_pull_request_thread",
+                Method::PATCH,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(serde_json::json!({"status": status}));
         let written: PrMutation<ThreadRecord> = self.http.write(&dispatch, deadline).await?;
         Ok(match written {
             PrMutation::Applied(record) if record.id > 0 => {

@@ -136,6 +136,7 @@ fn pull_request_commands_are_discoverable_in_help() {
         "reply-pull-request-comment",
         "update-pull-request-comment",
         "delete-pull-request-comment",
+        "update-pull-request-thread",
     ] {
         let line = help
             .lines()
@@ -1319,4 +1320,82 @@ async fn comment_commands_share_the_envelope_and_require_confirmation() {
             .iter()
             .all(|request| request.method != wiremock::http::Method::DELETE)
     );
+}
+
+#[tokio::test]
+async fn update_thread_transitions_and_rejects_unknown_status() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(pull_request_body(42, REPO_A)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(thread_body(9, "Root")))
+        .mount(&server)
+        .await;
+    for status in ["fixed", "active"] {
+        let mut body = thread_body(9, "Root");
+        body["status"] = json!(status);
+        Mock::given(method("PATCH"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+            )))
+            .and(query_param("api-version", "6.0"))
+            .and(wiremock::matchers::body_json(json!({"status": status})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+
+    for (status, expected) in [("fixed", "fixed"), ("active", "active")] {
+        let result = run(
+            &server,
+            &[
+                "update-pull-request-thread",
+                "--project",
+                "Delivery",
+                "--repository",
+                "Web App",
+                "--pull-request-id",
+                "42",
+                "--thread-id",
+                "9",
+                "--status",
+                status,
+                "--json",
+            ],
+        );
+        assert_eq!(result.status, Some(0), "stderr: {}", result.stderr);
+        let envelope = json(&result.stdout);
+        assert_eq!(envelope["write_outcome"], "applied");
+        assert_eq!(envelope["data"]["status"], expected);
+    }
+
+    let bogus = run(
+        &server,
+        &[
+            "update-pull-request-thread",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--thread-id",
+            "9",
+            "--status",
+            "bogus",
+        ],
+    );
+    assert_eq!(bogus.status, Some(2));
 }

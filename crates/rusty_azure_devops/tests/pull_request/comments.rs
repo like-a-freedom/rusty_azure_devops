@@ -200,6 +200,10 @@ async fn reply_once() {
     assert_eq!(body["parentCommentId"], 7);
     assert_eq!(body["content"], "Thanks");
     assert_eq!(body["commentType"], "text");
+    assert!(
+        body.get("status").is_none(),
+        "a reply never changes the thread status: {body}"
+    );
     let lost_reply_posts = count(&server, wiremock::http::Method::POST).await;
     assert_eq!(lost_reply_posts, 1);
 

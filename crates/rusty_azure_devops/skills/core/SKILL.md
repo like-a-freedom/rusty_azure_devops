@@ -21,6 +21,7 @@ description: "Use ado-cli to work with Azure DevOps work items, saved queries, d
 | Abandon or reactivate a pull request | `ado-cli abandon-pull-request --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --confirm` |
 | Read or start review threads | `ado-cli list-pull-request-threads --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --json` |
 | Reply to or moderate review comments | `ado-cli reply-pull-request-comment --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --thread-id <THREAD> --parent-comment-id <COMMENT> --content <TEXT>` |
+| Resolve or reopen a thread | `ado-cli update-pull-request-thread --project <PROJECT> --repository <REPOSITORY> --pull-request-id <ID> --thread-id <THREAD> --status fixed` |
 
 Load only the reference you need with `ado-cli skills get core --ref references/<file>.md`.
 

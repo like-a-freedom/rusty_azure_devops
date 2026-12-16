@@ -13,9 +13,10 @@ use super::{NonNullableSchema, PrError, PullRequestIdentity};
 pub const MAX_COMMENT_CHARS: usize = 10_000;
 
 /// Status filter for `list_pull_request_threads`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub enum ThreadStatusFilter {
+pub enum ThreadStatus {
+    #[default]
     Active,
     Fixed,
     WontFix,
@@ -24,7 +25,7 @@ pub enum ThreadStatusFilter {
     Pending,
 }
 
-impl ThreadStatusFilter {
+impl ThreadStatus {
     /// The status token as Azure DevOps reports it.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -118,8 +119,8 @@ pub struct ListPullRequestThreadsParams {
     #[schemars(range(min = 1, max = 2147483647))]
     pub pull_request_id: u32,
     /// Keep only threads in this status; omit to return every status.
-    #[schemars(with = "NonNullableSchema<ThreadStatusFilter>")]
-    pub status: Option<ThreadStatusFilter>,
+    #[schemars(with = "NonNullableSchema<ThreadStatus>")]
+    pub status: Option<ThreadStatus>,
     /// Include fully deleted threads. `false` by default.
     #[schemars(with = "NonNullableSchema<bool>")]
     pub include_deleted: Option<bool>,
@@ -168,6 +169,26 @@ pub struct CreatePullRequestThreadParams {
     pub content: String,
 }
 
+/// Parameters of `update_pull_request_thread`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatePullRequestThreadParams {
+    /// Project name or GUID.
+    #[schemars(length(min = 1, max = 128))]
+    pub project: String,
+    /// Repository name or GUID.
+    #[schemars(length(min = 1, max = 128))]
+    pub repository: String,
+    /// Pull request ID.
+    #[schemars(range(min = 1, max = 2147483647))]
+    pub pull_request_id: u32,
+    /// Thread ID.
+    #[schemars(range(min = 1, max = 2147483647))]
+    pub thread_id: u32,
+    /// New thread status.
+    pub status: ThreadStatus,
+}
+
 /// Validate a review thread ID.
 pub(crate) fn validated_thread_id(value: u32) -> Result<u32, PrError> {
     if value == 0 {
@@ -214,8 +235,8 @@ mod tests {
 
     #[test]
     fn thread_status_tokens_match_upstream() {
-        assert_eq!(ThreadStatusFilter::WontFix.as_str(), "wontFix");
-        assert_eq!(ThreadStatusFilter::ByDesign.as_str(), "byDesign");
+        assert_eq!(ThreadStatus::WontFix.as_str(), "wontFix");
+        assert_eq!(ThreadStatus::ByDesign.as_str(), "byDesign");
         assert_eq!(
             validated_thread_id(0).unwrap_err().reason,
             crate::domain::pull_request::PrReason::InvalidInput

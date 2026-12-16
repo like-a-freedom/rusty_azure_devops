@@ -355,7 +355,7 @@ async fn resolve_scope(
     Ok((resolved.project.id, resolved.repository.id))
 }
 
-async fn require_active_pull_request(
+pub(super) async fn require_active_pull_request(
     client: &Arc<dyn PullRequestClient>,
     project_id: &str,
     repository_id: &str,
@@ -376,7 +376,7 @@ async fn require_active_pull_request(
     Ok(())
 }
 
-async fn load_thread(
+pub(super) async fn load_thread(
     client: &Arc<dyn PullRequestClient>,
     project_id: &str,
     repository_id: &str,

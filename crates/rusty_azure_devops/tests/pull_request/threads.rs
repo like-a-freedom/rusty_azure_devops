@@ -2,7 +2,7 @@
 
 use rusty_azure_devops::domain::pull_request::{
     CreatePullRequestThreadParams, GetPullRequestThreadParams, ListPullRequestThreadsParams,
-    PrReason, PrWriteOutcome, ThreadStatusFilter,
+    PrReason, PrWriteOutcome, ThreadStatus, UpdatePullRequestThreadParams,
 };
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
@@ -224,7 +224,7 @@ async fn list_hides_deleted_threads_and_content() {
 
     let fixed = operations
         .list_pull_request_threads(ListPullRequestThreadsParams {
-            status: Some(ThreadStatusFilter::Fixed),
+            status: Some(ThreadStatus::Fixed),
             ..list_params(42)
         })
         .await
@@ -505,5 +505,144 @@ async fn invalid_thread_inputs_never_reach_the_backend() {
             .await
             .unwrap_or_default()
             .is_empty()
+    );
+}
+
+fn transition_params(status: ThreadStatus) -> UpdatePullRequestThreadParams {
+    UpdatePullRequestThreadParams {
+        project: "Delivery".to_string(),
+        repository: "web".to_string(),
+        pull_request_id: 42,
+        thread_id: 9,
+        status,
+    }
+}
+
+#[tokio::test]
+async fn thread_transition() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread(
+        &server,
+        9,
+        thread(
+            9,
+            "active",
+            false,
+            vec![comment(1, 0, "Root", "text", false)],
+        ),
+    )
+    .await;
+    let cases = [
+        (ThreadStatus::Fixed, "fixed"),
+        (ThreadStatus::Active, "active"),
+        (ThreadStatus::WontFix, "wontFix"),
+        (ThreadStatus::Closed, "closed"),
+        (ThreadStatus::ByDesign, "byDesign"),
+        (ThreadStatus::Pending, "pending"),
+    ];
+    for (_, token) in cases {
+        Mock::given(method("PATCH"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/threads/9"
+            )))
+            .and(query_param("api-version", "7.1"))
+            .and(wiremock::matchers::body_json(json!({"status": token})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(thread(
+                9,
+                token,
+                false,
+                vec![comment(1, 0, "Root", "text", false)],
+            )))
+            .mount(&server)
+            .await;
+    }
+
+    let operations = operations(&server, "7.1");
+    for (status, token) in cases {
+        let written = operations
+            .update_pull_request_thread(transition_params(status))
+            .await
+            .expect("transition");
+        assert_eq!(written.write_outcome, PrWriteOutcome::Applied);
+        assert_eq!(written.data.id, 9);
+        assert_eq!(written.data.status.as_deref(), Some(token));
+    }
+
+    let requests = server.received_requests().await.unwrap_or_default();
+    let bodies: Vec<Value> = requests
+        .iter()
+        .filter(|request| request.method == wiremock::http::Method::PATCH)
+        .map(|request| serde_json::from_slice(&request.body).expect("json body"))
+        .collect();
+    assert_eq!(bodies.len(), 6);
+    assert_eq!(bodies[0], json!({"status": "fixed"}));
+    assert_eq!(bodies[1], json!({"status": "active"}));
+    assert!(
+        bodies
+            .iter()
+            .all(|body| body.as_object().is_some_and(|object| object.len() == 1)),
+        "the thread PATCH carries only status: {bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn deleted_thread_cannot_transition() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "active").await;
+    mount_thread(
+        &server,
+        9,
+        thread(
+            9,
+            "active",
+            true,
+            vec![comment(1, 0, "Root", "text", false)],
+        ),
+    )
+    .await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request_thread(transition_params(ThreadStatus::Fixed))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::InvalidTransition);
+    assert_eq!(
+        error.write_outcome.map(PrWriteOutcome::as_str),
+        Some("not_applied")
+    );
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .all(|request| request.method != wiremock::http::Method::PATCH)
+    );
+}
+
+#[tokio::test]
+async fn inactive_pull_request_cannot_transition() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pull_request(&server, "completed").await;
+
+    let error = operations(&server, "7.1")
+        .update_pull_request_thread(transition_params(ThreadStatus::Fixed))
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::InvalidTransition);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .all(|request| request.method != wiremock::http::Method::PATCH)
     );
 }

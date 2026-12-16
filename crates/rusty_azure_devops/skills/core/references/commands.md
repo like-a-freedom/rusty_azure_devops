@@ -41,6 +41,7 @@ ado-cli create-pull-request-thread --project P --repository R --pull-request-id 
 ado-cli reply-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --parent-comment-id 1 --content C
 ado-cli update-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --comment-id 8 --content C
 ado-cli delete-pull-request-comment --project P --repository R --pull-request-id 42 --thread-id 9 --comment-id 8 --confirm
+ado-cli update-pull-request-thread --project P --repository R --pull-request-id 42 --thread-id 9 --status fixed
 ado-cli skills get core
 ado-cli help skills
 
@@ -306,6 +307,17 @@ Moderate comments inside a review thread of an active pull request.
 - Ownership is resolved through `connectionData`; when the authenticated user
   cannot be read the command refuses with `identity_unavailable` before any
   write.
+
+### `ado-cli update-pull-request-thread`
+
+Resolve, reopen or retag a review thread.
+
+- `--status` accepts `active` (reopen), `fixed` (resolve), `wont-fix`,
+  `closed`, `by-design` or `pending`. Any other value is a usage error
+  (exit 2).
+- The PATCH carries only `status`. The pull request must be active; a deleted
+  thread is refused with `invalid_transition`. A lost response is
+  `write_outcome_unknown`; read the thread before repeating.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

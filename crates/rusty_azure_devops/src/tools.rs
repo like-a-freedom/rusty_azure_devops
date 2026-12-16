@@ -13,7 +13,8 @@ use crate::domain::pull_request::{
     DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
     ListBranchesParams, ListPullRequestThreadsParams, ListPullRequestsParams,
     ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
-    ReplyPullRequestCommentParams, UpdatePullRequestCommentParams, UpdatePullRequestParams, Write,
+    ReplyPullRequestCommentParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams, Write,
 };
 use crate::domain::*;
 use crate::operations::{
@@ -61,6 +62,7 @@ pub enum Tool {
     ReplyPullRequestComment,
     UpdatePullRequestComment,
     DeletePullRequestComment,
+    UpdatePullRequestThread,
 }
 
 impl Tool {
@@ -101,6 +103,7 @@ impl Tool {
         Tool::ReplyPullRequestComment,
         Tool::UpdatePullRequestComment,
         Tool::DeletePullRequestComment,
+        Tool::UpdatePullRequestThread,
     ];
 
     /// Tool names as a comma-separated string.
@@ -150,6 +153,7 @@ impl Tool {
             Tool::ReplyPullRequestComment => "reply_pull_request_comment",
             Tool::UpdatePullRequestComment => "update_pull_request_comment",
             Tool::DeletePullRequestComment => "delete_pull_request_comment",
+            Tool::UpdatePullRequestThread => "update_pull_request_thread",
         }
     }
 }
@@ -990,6 +994,24 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.delete_pull_request_comment(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "update_pull_request_thread",
+        description = "Resolve, reopen or otherwise change the status of a review thread (active, fixed, wontFix, closed, byDesign, pending). The PATCH sends only status and requires an active pull request; a deleted thread is refused. The write is sent once.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Thread>>(),
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+    )]
+    pub(crate) async fn update_pull_request_thread(
+        &self,
+        params: Parameters<PullRequestParameters<UpdatePullRequestThreadParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.update_pull_request_thread(params)
             })
             .await,
         ))

@@ -12,8 +12,8 @@ use rusty_azure_devops::domain::pull_request::{
     DeletePullRequestCommentParams, GetPullRequestParams, GetPullRequestThreadParams,
     ListBranchesParams, ListPullRequestThreadsParams, ListPullRequestsParams,
     ListRepositoriesParams, PullRequestStatusFilter, ReactivatePullRequestParams,
-    ReplyPullRequestCommentParams, ThreadStatusFilter, UpdatePullRequestCommentParams,
-    UpdatePullRequestParams,
+    ReplyPullRequestCommentParams, ThreadStatus, UpdatePullRequestCommentParams,
+    UpdatePullRequestParams, UpdatePullRequestThreadParams,
 };
 use rusty_azure_devops::{
     CommandError, DashboardOperations, LoginParams, build_create_work_item_params, config::Config,
@@ -934,6 +934,29 @@ enum Command {
         confirm: bool,
     },
 
+    /// Pull requests: resolve, reopen or retag a review thread.
+    UpdatePullRequestThread {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Thread ID.
+        #[arg(long)]
+        thread_id: u32,
+
+        /// New thread status: active, fixed, wont-fix, closed, by-design or pending.
+        #[arg(long, value_enum)]
+        status: CliThreadStatus,
+    },
+
     /// Find and read built-in usage guides.
     Skills {
         #[command(subcommand)]
@@ -1330,7 +1353,7 @@ enum CliThreadStatus {
     Pending,
 }
 
-impl From<CliThreadStatus> for ThreadStatusFilter {
+impl From<CliThreadStatus> for ThreadStatus {
     fn from(status: CliThreadStatus) -> Self {
         match status {
             CliThreadStatus::Active => Self::Active,
@@ -1360,6 +1383,7 @@ fn is_pull_request_command(command: &Command) -> bool {
             | Command::ReplyPullRequestComment { .. }
             | Command::UpdatePullRequestComment { .. }
             | Command::DeletePullRequestComment { .. }
+            | Command::UpdatePullRequestThread { .. }
     )
 }
 
@@ -2068,7 +2092,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         project,
                         repository,
                         pull_request_id,
-                        status: status.map(ThreadStatusFilter::from),
+                        status: status.map(ThreadStatus::from),
                         include_deleted: include_deleted.then_some(true),
                         limit,
                         cursor,
@@ -2183,6 +2207,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::comment_deleted,
+            );
+        }
+        Command::UpdatePullRequestThread {
+            project,
+            repository,
+            pull_request_id,
+            thread_id,
+            status,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .update_pull_request_thread(UpdatePullRequestThreadParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        thread_id,
+                        status: ThreadStatus::from(status),
+                    })
+                    .await,
+                cli.json,
+                pull_request::thread_created,
             );
         }
     }
