@@ -1,6 +1,6 @@
 # SRS — rusty_azure_devops
 
-**Updated:** 2026-12-01
+**Updated:** 2026-12-16
 
 ## 1. Project overview
 
@@ -15,6 +15,8 @@
 - Operations are limited by the authenticated user's Azure DevOps permissions.
 
 ## 2. Goals and scope
+
+Proposed extension — [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019-pull-request-boundary.md). The published tool inventory below remains unchanged until implementation.
 
 - Provide a convenient MCP interface and CLI for Azure DevOps Work Item and dashboard operations.
 - Support external automations and agents through MCP stdio, and direct human/agent workflows through `ado-cli`.
