@@ -47,6 +47,7 @@ const EXPECTED_TOOLS: &[&str] = &[
     "add_comment",
     "add_dashboard_widget",
     "add_pull_request_reviewer",
+    "complete_pull_request",
     "create_dashboard",
     "create_pull_request",
     "create_pull_request_thread",
@@ -126,6 +127,10 @@ impl Harness {
     /// Same, but specific mocks are mounted before the permissive catch-all so
     /// a test can serve one route with a real payload.
     async fn start_with(specific: Vec<Mock>) -> Self {
+        Self::start_with_env(specific, &[]).await
+    }
+
+    async fn start_with_env(specific: Vec<Mock>, extra_env: &[(&str, &str)]) -> Self {
         let mock = MockServer::start().await;
         // Specific routes first: wiremock evaluates mocks in mount order.
         for route in specific {
@@ -161,7 +166,11 @@ impl Harness {
             .env("RUST_LOG", "error")
             .env("HOME", &home)
             .env("USERPROFILE", &home)
-            .env_remove("ADO_CA_CERT")
+            .env_remove("ADO_CA_CERT");
+        for (key, value) in extra_env {
+            command.env(key, value);
+        }
+        command
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1113,6 +1122,7 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("get_pull_request_checks", true, false),
         ("set_pull_request_draft", false, false),
         ("set_pull_request_auto_complete", false, true),
+        ("complete_pull_request", false, true),
     ] {
         let descriptor = tools
             .iter()
@@ -1633,4 +1643,70 @@ async fn dashboard_crud_runs_over_legacy_and_modern_stdio() {
 
         harness.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn unsupported_git_profile_keeps_all_51_tools_discoverable_and_original_tools_working() {
+    let mut harness = Harness::start_with_env(Vec::new(), &[("ADO_API_VERSION", "5.0")]).await;
+    let init = harness.initialize_legacy("2025-06-18").await;
+    assert_ok(&init, "initialize");
+
+    let list = harness.request("tools/list", json!({})).await;
+    let result = assert_ok(&list, "tools/list");
+    let tools = result["tools"].as_array().expect("tools array");
+    assert_eq!(
+        tools.len(),
+        51,
+        "all 21 original + 30 PR tools stay discoverable"
+    );
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    for original in [
+        "get_status",
+        "list_projects",
+        "get_work_item",
+        "create_work_item",
+        "update_work_item",
+        "manage_work_item_link",
+        "search_work_items",
+        "get_workitem_comments",
+        "get_query_results",
+        "add_comment",
+        "list_teams",
+        "list_dashboards",
+        "get_dashboard",
+        "create_dashboard",
+        "update_dashboard",
+        "delete_dashboard",
+        "list_dashboard_widget_types",
+        "get_dashboard_widget",
+        "add_dashboard_widget",
+        "update_dashboard_widget",
+        "delete_dashboard_widget",
+    ] {
+        assert!(
+            names.contains(&original),
+            "missing original tool {original}"
+        );
+    }
+
+    let pr_err = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "list_repositories",
+                "arguments": { "project": "Delivery" }
+            }),
+        )
+        .await;
+    let pr_result = assert_ok(&pr_err, "list_repositories");
+    assert_eq!(pr_result["isError"], true);
+    assert_eq!(
+        pr_result["structuredContent"]["reason"],
+        "unsupported_api_version"
+    );
+
+    harness.shutdown().await;
 }

@@ -2546,3 +2546,115 @@ async fn set_pull_request_draft_and_auto_complete_cli_parity() {
     assert_eq!(disabled_json["data"]["enabled"], false);
     assert!(disabled_json["data"].get("auto_complete_set_by").is_none());
 }
+
+#[tokio::test]
+async fn complete_pull_request_cli_parity() {
+    let server = MockServer::start().await;
+    project_route(&server).await;
+    repositories_route(&server).await;
+    let tgt = "2222222222222222222222222222222222222222";
+    let mut ready_pr = pull_request_body(42, REPO_A);
+    ready_pr["isDraft"] = json!(false);
+    ready_pr["mergeStatus"] = json!("succeeded");
+    ready_pr["lastMergeSourceCommit"] = json!({"commitId": OBJECT_ID});
+    ready_pr["lastMergeTargetCommit"] = json!({"commitId": tgt});
+
+    let mut queued_pr = ready_pr.clone();
+    queued_pr["mergeStatus"] = json!("queued");
+
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ready_pr))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "value": [
+                { "name": "refs/heads/feature/login", "objectId": OBJECT_ID },
+                { "name": "refs/heads/main", "objectId": tgt }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/policy/evaluations")))
+        .and(query_param("api-version", "6.0-preview.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .and(query_param("api-version", "6.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(queued_pr))
+        .mount(&server)
+        .await;
+
+    // Missing --confirm exits 3.
+    let missing_confirm = run(
+        &server,
+        &[
+            "complete-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--strategy",
+            "squash",
+            "--expected-source-commit",
+            OBJECT_ID,
+            "--json",
+        ],
+    );
+    assert_eq!(missing_confirm.status, Some(3));
+    assert_eq!(
+        json(&missing_confirm.stderr)["reason"],
+        "confirmation_required"
+    );
+
+    // Confirmed completion returns pending state and write_outcome=applied.
+    let completed = run(
+        &server,
+        &[
+            "complete-pull-request",
+            "--project",
+            "Delivery",
+            "--repository",
+            "Web App",
+            "--pull-request-id",
+            "42",
+            "--strategy",
+            "squash",
+            "--expected-source-commit",
+            OBJECT_ID,
+            "--merge-message",
+            "Merge PR 42",
+            "--confirm",
+            "--json",
+        ],
+    );
+    assert_eq!(completed.status, Some(0), "stderr: {}", completed.stderr);
+    let parsed = json(&completed.stdout);
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["write_outcome"], "applied");
+    assert_eq!(parsed["data"]["state"], "pending");
+    assert_eq!(parsed["data"]["expected_source_commit"], OBJECT_ID);
+}

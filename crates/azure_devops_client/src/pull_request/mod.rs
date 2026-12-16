@@ -799,6 +799,13 @@ pub struct PullRequestAutoCompletePatch {
     pub completion_options: Option<PullRequestCompletionOptionsPatch>,
 }
 
+/// Request payload for completing a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletePullRequest {
+    pub expected_source_commit: String,
+    pub completion_options: PullRequestCompletionOptionsPatch,
+}
+
 /// Fields to change on an existing pull request. Only `Some` fields are sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PullRequestPatch {
@@ -909,6 +916,18 @@ pub trait PullRequestClient: Send + Sync {
         repository_id: &str,
         pull_request_id: i64,
         patch: &PullRequestPatch,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequest>, PrClientError>;
+
+    /// Complete a pull request with explicit source commit and completion
+    /// options (never deleting source branches, transitioning WorkItems, or
+    /// bypassing policies). The request is dispatched at most once.
+    async fn complete_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        request: &CompletePullRequest,
         deadline: PrRequestDeadline,
     ) -> Result<PrMutation<PullRequest>, PrClientError>;
 
@@ -1816,6 +1835,95 @@ impl PullRequestClient for AzurePullRequestClient {
                 self.api.major_minor(),
             )
             .with_json(serde_json::Value::Object(body));
+        let written: PrMutation<PullRequestRecord> = self.http.write(&dispatch, deadline).await?;
+        Ok(match written {
+            PrMutation::Applied(record) if record.pull_request_id > 0 => {
+                match PullRequest::try_from(record) {
+                    Ok(pull_request) => PrMutation::Applied(pull_request),
+                    Err(_) => PrMutation::AppliedWithoutResult,
+                }
+            }
+            _ => PrMutation::AppliedWithoutResult,
+        })
+    }
+
+    async fn complete_pull_request(
+        &self,
+        project_id: &str,
+        repository_id: &str,
+        pull_request_id: i64,
+        request: &CompletePullRequest,
+        deadline: PrRequestDeadline,
+    ) -> Result<PrMutation<PullRequest>, PrClientError> {
+        let project_id = guid(project_id, "project_id")
+            .map_err(|err| err.with_write_outcome(Some(PrWriteOutcome::NotApplied)))?;
+        let repository_id = guid(repository_id, "repository_id")
+            .map_err(|err| err.with_write_outcome(Some(PrWriteOutcome::NotApplied)))?;
+        if pull_request_id <= 0 {
+            return Err(
+                PrClientError::invalid_argument("pull_request_id must be positive")
+                    .with_write_outcome(Some(PrWriteOutcome::NotApplied)),
+            );
+        }
+        let expected_commit = request.expected_source_commit.trim();
+        if expected_commit.len() != 40 || !expected_commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(PrClientError::invalid_argument(
+                "expected_source_commit must be a 40-character hexadecimal SHA-1",
+            )
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        let opts = &request.completion_options;
+        if opts.delete_source_branch || opts.transition_work_items || opts.bypass_policy {
+            return Err(PrClientError::invalid_argument(
+                "branch deletion, WorkItem transitions, and policy bypass must remain disabled",
+            )
+            .with_write_outcome(Some(PrWriteOutcome::NotApplied)));
+        }
+        let mut completion_options = serde_json::Map::new();
+        completion_options.insert(
+            "mergeStrategy".to_string(),
+            serde_json::Value::String(opts.merge_strategy.clone()),
+        );
+        if let Some(message) = &opts.merge_commit_message {
+            completion_options.insert(
+                "mergeCommitMessage".to_string(),
+                serde_json::Value::String(message.clone()),
+            );
+        }
+        completion_options.insert(
+            "deleteSourceBranch".to_string(),
+            serde_json::Value::Bool(false),
+        );
+        completion_options.insert(
+            "transitionWorkItems".to_string(),
+            serde_json::Value::Bool(false),
+        );
+        completion_options.insert("bypassPolicy".to_string(), serde_json::Value::Bool(false));
+
+        let body = serde_json::json!({
+            "status": "completed",
+            "lastMergeSourceCommit": {
+                "commitId": expected_commit.to_ascii_lowercase()
+            },
+            "completionOptions": serde_json::Value::Object(completion_options),
+        });
+        let segments = vec![
+            project_id,
+            "_apis".to_string(),
+            "git".to_string(),
+            "repositories".to_string(),
+            repository_id,
+            "pullrequests".to_string(),
+            pull_request_id.to_string(),
+        ];
+        let dispatch = self
+            .dispatch(
+                "complete_pull_request",
+                Method::PATCH,
+                segments,
+                self.api.major_minor(),
+            )
+            .with_json(body);
         let written: PrMutation<PullRequestRecord> = self.http.write(&dispatch, deadline).await?;
         Ok(match written {
             PrMutation::Applied(record) if record.pull_request_id > 0 => {

@@ -222,6 +222,13 @@ FR-27: Draft publishing and auto-complete configuration
 - `set_pull_request_auto_complete` requires `confirm: true` (exit 3 in CLI otherwise) in both enable and disable modes. Enabling requires `strategy` (`noFastForward` | `squash` | `rebase` | `rebaseMerge`), `expected_source_commit`, caller identity (`connectionData`), a published (`is_draft: false`) active PR, and live head verification (`verify_head_with_deadline`), and writes `autoCompleteSetBy` plus `completionOptions` with `deleteSourceBranch: false`, `transitionWorkItems: false`, and `bypassPolicy: false`. Disabling forbids `strategy` and `expected_source_commit`, clears `autoCompleteSetBy` via the nil GUID encoding, and both modes read back the pull request to confirm the effective identity or its absence (`write_result_unavailable` with `write_outcome: applied` if readback fails) while warning that enabled auto-complete can merge future pushes once policies pass.
 - Acceptance: loopback fixtures across 6.0/7.0/7.1 cover `auto_complete_identity` (`{"isDraft":false}`, `enabled_by == caller`, `disabled_by.is_none()`), draft-while-armed and inactive refusals, confirmation/validation/head-staleness guards, unsupported clear encoding, applied-but-readback-failed, nil-GUID clear readback, and CLI/MCP parity.
 
+FR-28: Verified pull request completion
+- Increment 17 of the pull request extension (plan task T17): `complete_pull_request` / `ado-cli complete-pull-request` returning `Write<CompletionReceipt>`.
+- Requires `confirm: true` (exit 3 in CLI otherwise), an active published (`is_draft: false`) pull request with `auto_complete_set_by` absent, clean merge readiness (`no_known_blockers` from `evaluate_checks`; mapping `blocked` to `merge_conflict`/`policy_blocked` and `unknown`/`pending` to `checks_incomplete`), and a fresh pre-PATCH source head check (`verify_head_with_deadline` last).
+- Sends a single `PATCH` with `status: "completed"`, `lastMergeSourceCommit.commitId`, `completionOptions.mergeStrategy` (`noFastForward` | `squash` | `rebase` | `rebaseMerge`), optional `mergeCommitMessage`, and `deleteSourceBranch: false`, `transitionWorkItems: false`, `bypassPolicy: false`.
+- Never polls after the `PATCH`: returns `state: pending` for queued/in-progress merges, `completed` when synchronously completed, or `failed` on merge failure; callers reconcile asynchronously via `get_pull_request`.
+- Acceptance: loopback fixtures across 6.0/7.0/7.1 cover `completion_is_async` (403 policy gap -> 0 PATCHes, `lastMergeSourceCommit.commitId == expected`, `state == "pending"`), all four merge strategies with unsafe options forced false, confirmation/auto-complete/conflict/stale-last-head refusals, `pending -> completed` and `pending -> failed` reconciliation via separate GETs, lost acknowledgement (`write_outcome: unknown`), and CLI/MCP parity.
+
 ## 5. Non-functional requirements (NFR)
 
 NFR-1: Testability and adapter boundaries
@@ -282,7 +289,7 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 
 ## 7. MCP transport and tool contracts
 
-The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 39 published tools. Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
+The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 51 published tools (21 Work Item/project/query/comment/dashboard tools plus 30 pull request tools). Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
 
 Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
 
@@ -305,7 +312,7 @@ have landed: reconcile by reading the target, never by repeating the write.
 
 ## 7c. Pull request tool contracts
 
-The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `vote_pull_request`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`, `get_pull_request_checks`, `set_pull_request_draft`, `set_pull_request_auto_complete`) use
+The published pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`, `get_pull_request_diff`, `list_pull_request_reviewers`, `add_pull_request_reviewer`, `remove_pull_request_reviewer`, `vote_pull_request`, `list_pull_request_work_items`, `link_pull_request_work_item`, `unlink_pull_request_work_item`, `get_pull_request_checks`, `set_pull_request_draft`, `set_pull_request_auto_complete`, `complete_pull_request`) use
 `PullRequestToolResult<T>` for their output schema and the parameter DTOs for
 their input schemas. Both roots are objects; success and refusal are
 discriminated by `ok`. Inputs are closed to unknown properties and optional
@@ -376,7 +383,12 @@ Automated tests use unit fakes, `wiremock` HTTP servers, sanitized fixtures, CLI
 
 A Server 2020 session exercised dashboard and widget CRUD. The dashboard client also contains API-profile fixtures for 7.0 and 7.1, but fixtures and wire tests are not live-server acceptance. Server 2022/API 7.0 acceptance, Codex CLI host compatibility, and portal rendering are deferred. Query Tile settings therefore remain opaque; the implementation does not claim that a successful REST write renders as expected in the portal.
 
-Pull request operations so far are verified by loopback HTTP fixtures, including API-profile request shapes for 6.0/7.0/7.1; no live-server or on-prem E2E acceptance has been recorded for them.
+Pull request operations across PR-1 through PR-5 (all 30 tools) are verified by loopback HTTP fixtures across API profiles `6.0`, `7.0`, and `7.1` (fixture-tested only; no live-server or on-prem E2E acceptance has been recorded yet):
+- PR-1 (Discovery & authoring): `6.0` fixture-tested, `7.0` fixture-tested, `7.1` fixture-tested.
+- PR-2 (Discussion & comment moderation): `6.0` fixture-tested, `7.0` fixture-tested, `7.1` fixture-tested.
+- PR-3 (Commits, iterations, inline anchors & bounded diffs): `6.0` fixture-tested (with `supportsIterations: false` refusal tested as `unsupported_operation`), `7.0` fixture-tested, `7.1` fixture-tested.
+- PR-4 (Reviewers, WorkItem artifact links & authenticated voting): `6.0` fixture-tested, `7.0` fixture-tested, `7.1` fixture-tested.
+- PR-5 (Readiness checks, draft publishing, auto-complete & completion): `6.0` fixture-tested, `7.0` fixture-tested, `7.1` fixture-tested (unverified clear encoding gated as `unsupported_operation`).
 
 Windows CLI CI acceptance is deferred. Performance testing is not part of the project checks.
 

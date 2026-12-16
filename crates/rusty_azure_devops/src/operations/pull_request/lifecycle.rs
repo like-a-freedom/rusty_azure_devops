@@ -1,20 +1,24 @@
 //! Lifecycle use cases: `abandon_pull_request`, `reactivate_pull_request`,
-//! `set_pull_request_draft` and `set_pull_request_auto_complete`.
+//! `set_pull_request_draft`, `set_pull_request_auto_complete` and
+//! `complete_pull_request`.
 
 use std::sync::Arc;
 
 use azure_devops_client::pull_request::{
-    PrClientErrorKind, PrMutation, PrRequestDeadline, PullRequestAutoCompletePatch,
-    PullRequestClient, PullRequestCompletionOptionsPatch, PullRequestPatch,
+    CompletePullRequest, PrClientErrorKind, PrMutation, PrRequestDeadline,
+    PullRequestAutoCompletePatch, PullRequestClient, PullRequestCompletionOptionsPatch,
+    PullRequestPatch,
 };
 
+use super::checks::evaluate_checks;
 use super::comments::authenticated_guid;
 use super::queries::detail;
 use super::{PullRequestOperations, resolve_project, resolve_repository};
 
 use crate::domain::pull_request::{
-    AbandonPullRequestParams, AutoCompleteState, CommitId, PrError, PrReason, PrWriteOutcome,
-    PullRequest, ReactivatePullRequestParams, SetPullRequestAutoCompleteParams,
+    AbandonPullRequestParams, AutoCompleteState, CommitId, CompletePullRequestParams,
+    CompletionReceipt, CompletionState, PrError, PrReason, PrWriteOutcome, PullRequest,
+    ReactivatePullRequestParams, ReadinessState, SetPullRequestAutoCompleteParams,
     SetPullRequestDraftParams, Write, observed_commit_id, validated_pull_request_id,
     validated_selector,
 };
@@ -523,6 +527,246 @@ impl PullRequestOperations {
         .await
     }
 
+    /// Complete a published active pull request after verifying confirmation,
+    /// disabled auto-complete, clean merge readiness (`no_known_blockers`),
+    /// and a fresh source head check immediately prior to dispatching one PATCH.
+    pub async fn complete_pull_request(
+        &self,
+        params: CompletePullRequestParams,
+    ) -> Result<Write<CompletionReceipt>, PrError> {
+        self.with_operation("complete_pull_request", |deadline| async move {
+            let not_applied = |error: PrError| error.with_write_outcome(PrWriteOutcome::NotApplied);
+            let project_selector =
+                validated_selector(&params.project, "project").map_err(not_applied)?;
+            let repository_selector =
+                validated_selector(&params.repository, "repository").map_err(not_applied)?;
+            let pull_request_id =
+                validated_pull_request_id(params.pull_request_id).map_err(not_applied)?;
+            let expected_commit =
+                CommitId::parse(&params.expected_source_commit, "expected_source_commit")
+                    .map_err(not_applied)?;
+            let merge_message = match params.merge_message {
+                Some(message) => {
+                    if message.trim().is_empty() {
+                        return Err(not_applied(PrError::invalid_input(
+                            "merge_message",
+                            "must not be blank when provided",
+                        )));
+                    }
+                    if message.chars().count() > 4000 {
+                        return Err(not_applied(PrError::invalid_input(
+                            "merge_message",
+                            "must be at most 4000 characters",
+                        )));
+                    }
+                    Some(message)
+                }
+                None => None,
+            };
+            if params.confirm != Some(true) {
+                return Err(not_applied(PrError::new(
+                    PrReason::ConfirmationRequired,
+                    "completing a pull request requires confirm=true",
+                )));
+            }
+
+            let client = self.client().map_err(not_applied)?;
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
+
+            let current = client
+                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
+                .await
+                .map_err(PrError::from)
+                .map_err(not_applied)?;
+            let current = detail(current, &project_id, &repository_id).map_err(not_applied)?;
+            if current.status.as_deref() != Some("active") {
+                return Err(not_applied(PrError::new(
+                    PrReason::InvalidTransition,
+                    "only an active pull request can be completed",
+                )));
+            }
+            match current.is_draft {
+                Some(false) => {}
+                Some(true) => {
+                    return Err(not_applied(
+                        PrError::new(
+                            PrReason::InvalidTransition,
+                            "cannot complete a draft pull request",
+                        )
+                        .with_hint(
+                            "Publish the pull request first with set_pull_request_draft --draft=false.",
+                        ),
+                    ));
+                }
+                None => {
+                    return Err(not_applied(PrError::new(
+                        PrReason::ScopeUnverified,
+                        "pull request did not report isDraft before completion",
+                    )));
+                }
+            }
+            if current.auto_complete_set_by.is_some() {
+                return Err(not_applied(
+                    PrError::new(
+                        PrReason::InvalidTransition,
+                        "cannot complete a pull request manually while auto-complete is enabled",
+                    )
+                    .with_hint(
+                        "Disable auto-complete explicitly with set_pull_request_auto_complete before completing manually.",
+                    ),
+                ));
+            }
+
+            let checks = evaluate_checks(
+                client,
+                &project_id,
+                &repository_id,
+                pull_request_id,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
+            match checks.readiness.state {
+                ReadinessState::NoKnownBlockers => {}
+                ReadinessState::Blocked => {
+                    let detail_msg = if checks.readiness.blockers.is_empty() {
+                        "merge readiness is blocked".to_string()
+                    } else {
+                        checks.readiness.blockers.join("; ")
+                    };
+                    let reason = if checks.merge_status.as_deref() == Some("conflicts") {
+                        PrReason::MergeConflict
+                    } else {
+                        PrReason::PolicyBlocked
+                    };
+                    return Err(not_applied(PrError::new(reason, detail_msg)));
+                }
+                ReadinessState::Unknown => {
+                    let detail_msg = if checks.readiness.unknowns.is_empty() {
+                        "merge readiness is unknown; required check evidence is incomplete"
+                            .to_string()
+                    } else {
+                        checks.readiness.unknowns.join("; ")
+                    };
+                    return Err(not_applied(PrError::new(
+                        PrReason::ChecksIncomplete,
+                        detail_msg,
+                    )));
+                }
+                ReadinessState::Pending => {
+                    let detail_msg = if checks.readiness.pending.is_empty() {
+                        "required checks are still pending".to_string()
+                    } else {
+                        checks.readiness.pending.join("; ")
+                    };
+                    return Err(not_applied(PrError::new(
+                        PrReason::ChecksIncomplete,
+                        detail_msg,
+                    )));
+                }
+            }
+
+            // Re-check live PR and source branch head immediately before dispatching PATCH.
+            let latest_record = client
+                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
+                .await
+                .map_err(PrError::from)
+                .map_err(not_applied)?;
+            let latest = detail(latest_record, &project_id, &repository_id).map_err(not_applied)?;
+            if latest.status.as_deref() != Some("active")
+                || latest.is_draft != Some(false)
+                || latest.auto_complete_set_by.is_some()
+            {
+                return Err(not_applied(PrError::new(
+                    PrReason::InvalidTransition,
+                    "pull request state changed before completion could be dispatched",
+                )));
+            }
+            self.verify_head_with_deadline(&project_id, &latest, &expected_commit, deadline.clone())
+                .await
+                .map_err(not_applied)?;
+
+            let request = CompletePullRequest {
+                expected_source_commit: expected_commit.as_str().to_string(),
+                completion_options: PullRequestCompletionOptionsPatch {
+                    merge_strategy: params.strategy.as_str().to_string(),
+                    merge_commit_message: merge_message,
+                    delete_source_branch: false,
+                    transition_work_items: false,
+                    bypass_policy: false,
+                },
+            };
+
+            match client
+                .complete_pull_request(
+                    &project_id,
+                    &repository_id,
+                    pull_request_id,
+                    &request,
+                    deadline,
+                )
+                .await
+            {
+                Ok(PrMutation::Applied(updated)) => {
+                    let updated = detail(updated, &project_id, &repository_id)
+                        .map_err(|error| error.with_write_outcome(PrWriteOutcome::Applied))?;
+                    if updated.pull_request_id as i64 != pull_request_id {
+                        return Err(PrError::new(
+                            PrReason::UpstreamRejected,
+                            "Azure DevOps described a different pull request than the one completed",
+                        )
+                        .with_write_outcome(PrWriteOutcome::Applied));
+                    }
+                    let (state, note) = classify_completion(&updated);
+                    Ok(Write::applied(CompletionReceipt {
+                        pull_request_id: updated.pull_request_id,
+                        expected_source_commit: expected_commit.as_str().to_string(),
+                        state,
+                        pr_status: updated.status.clone(),
+                        merge_status: updated.merge_status.clone(),
+                        merge_commit_id: updated.merge_commit_id.clone(),
+                        note,
+                        pull_request: updated,
+                    }))
+                }
+                Ok(PrMutation::AppliedWithoutResult) => Err(PrError::new(
+                    PrReason::WriteResultUnavailable,
+                    "Azure DevOps accepted completion but did not describe the pull request",
+                )
+                .with_hint(format!(
+                    "Read pull request #{pull_request_id} with get_pull_request to verify whether the merge completed or failed."
+                ))
+                .with_write_outcome(PrWriteOutcome::Applied)),
+                Err(error) if error.kind() == PrClientErrorKind::Conflict => Err(not_applied(
+                    PrError::new(
+                        PrReason::RevisionConflict,
+                        "Azure DevOps reports that the pull request changed since it was read",
+                    ),
+                )),
+                Err(error) => {
+                    let unknown = error.write_outcome()
+                        == Some(azure_devops_client::pull_request::PrWriteOutcome::Unknown);
+                    let mapped = PrError::from(error);
+                    Err(if unknown {
+                        mapped.with_hint(format!(
+                            "Do not repeat completion blindly. Read pull request #{pull_request_id} with get_pull_request to check its status and mergeStatus."
+                        ))
+                    } else {
+                        mapped
+                    })
+                }
+            }
+        })
+        .await
+    }
+
     /// Verify that both the pull request's last merge source commit and the
     /// live source branch head match `expected`.
     #[allow(dead_code)]
@@ -698,5 +942,27 @@ async fn transition(
                 mapped
             })
         }
+    }
+}
+
+fn classify_completion(pr: &PullRequest) -> (CompletionState, Option<String>) {
+    if pr.status.as_deref() == Some("completed") {
+        return (CompletionState::Completed, None);
+    }
+    match pr.merge_status.as_deref() {
+        Some("conflicts") | Some("rejectedByPolicy") | Some("failure") => (
+            CompletionState::Failed,
+            Some(format!(
+                "Pull request completion failed with mergeStatus={}. Reconcile with get_pull_request.",
+                pr.merge_status.as_deref().unwrap_or("unknown")
+            )),
+        ),
+        _ => (
+            CompletionState::Pending,
+            Some(
+                "Completion was accepted and is merging asynchronously. Reconcile with get_pull_request without polling indefinitely."
+                    .to_string(),
+            ),
+        ),
     }
 }

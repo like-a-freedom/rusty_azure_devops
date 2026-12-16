@@ -3,18 +3,18 @@ use serde_json::{Value, json};
 
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, AutoCompleteState, Branch, Change,
-    Checks, CommentAck, Commit, CreatePullRequestParams, CreatePullRequestThreadParams,
-    DeletePullRequestCommentParams, FileDiff, GetPullRequestChecksParams, GetPullRequestDiffParams,
-    GetPullRequestParams, GetPullRequestThreadParams, Iteration, LinkPullRequestWorkItemParams,
-    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
-    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
-    ListPullRequestWorkItemsParams, ListPullRequestsParams, ListRepositoriesParams, Page,
-    PullRequest, PullRequestSummary, PullRequestToolResult, ReactivatePullRequestParams,
-    RelationState, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, Repository,
-    ReviewComment, Reviewer, ReviewerAck, SetPullRequestAutoCompleteParams,
-    SetPullRequestDraftParams, Thread, UnlinkPullRequestWorkItemParams,
-    UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
-    VotePullRequestParams, VoteReceipt, WorkItemRef,
+    Checks, CommentAck, Commit, CompletePullRequestParams, CompletionReceipt,
+    CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
+    FileDiff, GetPullRequestChecksParams, GetPullRequestDiffParams, GetPullRequestParams,
+    GetPullRequestThreadParams, Iteration, LinkPullRequestWorkItemParams, ListBranchesParams,
+    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
+    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
+    ListPullRequestsParams, ListRepositoriesParams, Page, PullRequest, PullRequestSummary,
+    PullRequestToolResult, ReactivatePullRequestParams, RelationState,
+    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams, Repository, ReviewComment,
+    Reviewer, ReviewerAck, SetPullRequestAutoCompleteParams, SetPullRequestDraftParams, Thread,
+    UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
+    UpdatePullRequestThreadParams, VotePullRequestParams, VoteReceipt, WorkItemRef,
 };
 use rusty_azure_devops::{
     AddDashboardWidgetParams, AddDashboardWidgetResult, CreateDashboardParams,
@@ -237,6 +237,7 @@ const CLI_TO_TOOL: &[(&str, &str)] = &[
         "set-pull-request-auto-complete",
         "set_pull_request_auto_complete",
     ),
+    ("complete-pull-request", "complete_pull_request"),
 ];
 
 /// CLI-only commands with no MCP tool mirror. If a Tool variant ever
@@ -1060,6 +1061,11 @@ fn pull_request_schemas() -> Vec<(&'static str, Value, Value)> {
             tool_input_schema::<SetPullRequestAutoCompleteParams>(),
             tool_output_schema::<PullRequestToolResult<AutoCompleteState>>(),
         ),
+        (
+            "complete_pull_request",
+            tool_input_schema::<CompletePullRequestParams>(),
+            tool_output_schema::<PullRequestToolResult<CompletionReceipt>>(),
+        ),
     ]
 }
 
@@ -1423,6 +1429,26 @@ fn pull_request_result_data_examples() -> Vec<(&'static str, Value)> {
                     "title": "Change",
                     "status": "active",
                     "is_draft": false,
+                    "reviewers": []
+                }
+            }),
+        ),
+        (
+            "complete_pull_request",
+            json!({
+                "pull_request_id": 7,
+                "expected_source_commit": object_id,
+                "state": "pending",
+                "pr_status": "active",
+                "merge_status": "queued",
+                "note": "Completion was accepted and is merging asynchronously. Reconcile with get_pull_request without polling indefinitely.",
+                "pull_request": {
+                    "pull_request_id": 7,
+                    "repository": {"id": repository_id, "name": "web"},
+                    "title": "Change",
+                    "status": "active",
+                    "is_draft": false,
+                    "merge_status": "queued",
                     "reviewers": []
                 }
             }),

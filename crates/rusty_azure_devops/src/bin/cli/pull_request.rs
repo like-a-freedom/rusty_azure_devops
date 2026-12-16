@@ -3,10 +3,10 @@
 
 use rusty_azure_devops::CommandError;
 use rusty_azure_devops::domain::pull_request::{
-    AutoCompleteState, Branch, Change, Checks, CommentAck, Commit, FileDiff, Iteration, Page,
-    PrError, PullRequest, PullRequestIdentity, PullRequestSummary, PullRequestToolResult,
-    RelationState, Repository, ReviewComment, Reviewer, ReviewerAck, Thread, VoteReceipt,
-    WorkItemRef, Write,
+    AutoCompleteState, Branch, Change, Checks, CommentAck, Commit, CompletionReceipt, FileDiff,
+    Iteration, Page, PrError, PullRequest, PullRequestIdentity, PullRequestSummary,
+    PullRequestToolResult, RelationState, Repository, ReviewComment, Reviewer, ReviewerAck, Thread,
+    VoteReceipt, WorkItemRef, Write,
 };
 use rusty_azure_devops::{escape_terminal, escape_terminal_inline};
 
@@ -586,6 +586,29 @@ pub(crate) fn auto_complete_state(written: &Write<AutoCompleteState>) {
         println!("  strategy: {}", escape_terminal_inline(strategy));
     }
     if let Some(note) = &state.future_push_note {
+        println!("  note: {}", escape_terminal_inline(note));
+    }
+}
+
+pub(crate) fn completion_receipt(written: &Write<CompletionReceipt>) {
+    println!("Write outcome: {}", written.write_outcome.as_str());
+    let receipt = &written.data;
+    println!(
+        "PR #{} completion: {} (head {})",
+        receipt.pull_request_id,
+        receipt.state.as_str(),
+        escape_terminal_inline(&receipt.expected_source_commit)
+    );
+    if let Some(status) = &receipt.pr_status {
+        println!("  status: {}", escape_terminal_inline(status));
+    }
+    if let Some(merge_status) = &receipt.merge_status {
+        println!("  merge status: {}", escape_terminal_inline(merge_status));
+    }
+    if let Some(commit_id) = &receipt.merge_commit_id {
+        println!("  merge commit: {}", escape_terminal_inline(commit_id));
+    }
+    if let Some(note) = &receipt.note {
         println!("  note: {}", escape_terminal_inline(note));
     }
 }

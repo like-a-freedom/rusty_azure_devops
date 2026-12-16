@@ -5,8 +5,8 @@ dashboard surface but use their own bounded REST client, API profile and
 permissions. This reference covers repository and branch discovery, pull
 request search, inspection, creation, metadata edits, lifecycle, review threads,
 comment moderation, revision history, inline anchors, revision diffs, reviewer
-assignments, Work Item links, voting, merge checks, draft publishing and
-auto-complete; the final increment extends it with completion.
+assignments, Work Item links, voting, merge checks, draft publishing,
+auto-complete and pull request completion.
 
 The commands below are the operations the `list_repositories`,
 `list_branches`, `list_pull_requests`, `get_pull_request`,
@@ -21,7 +21,8 @@ The commands below are the operations the `list_repositories`,
 `remove_pull_request_reviewer`, `vote_pull_request`,
 `list_pull_request_work_items`, `link_pull_request_work_item`,
 `unlink_pull_request_work_item`, `get_pull_request_checks`,
-`set_pull_request_draft` and `set_pull_request_auto_complete` tools expose.
+`set_pull_request_draft`, `set_pull_request_auto_complete` and
+`complete_pull_request` tools expose.
 
 ## Before anything else
 
@@ -342,6 +343,28 @@ ado-cli set-pull-request-auto-complete --project 'Delivery' --repository 'Web Ap
   pushes to the source branch and can merge the pull request automatically as
   soon as all required policies pass. Disable auto-complete explicitly before
   pushing experimental commits.
+
+## Completing a pull request
+
+```bash
+ado-cli get-pull-request-checks --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --json
+ado-cli complete-pull-request --project 'Delivery' --repository 'Web App' \
+  --pull-request-id 42 --strategy squash \
+  --expected-source-commit '<40-HEX-SHA1>' --confirm --json
+```
+
+- Completion requires `--confirm` (exit 3 otherwise), an active published pull
+  request with auto-complete turned off, `state: no_known_blockers` from checks,
+  and a fresh source-head match immediately before the single PATCH.
+- Branch deletion, Work Item transitions, and policy bypass are always
+  disabled (`false`). There is no `--force` flag.
+- An accepted completion can execute asynchronously on Azure DevOps and return
+  `state: pending` without polling. Reconcile later with `get-pull-request`
+  to observe `status: completed` (with `merge_commit_id`) or a merge failure
+  (`merge_status: conflicts` / `rejectedByPolicy` / `failure`).
+- After `write_outcome_unknown`, do **not** repeat `complete-pull-request`:
+  read the pull request with `get-pull-request` first.
 
 ## Selecting branches
 

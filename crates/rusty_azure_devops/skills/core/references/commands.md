@@ -56,6 +56,7 @@ ado-cli unlink-pull-request-work-item --project P --repository R --pull-request-
 ado-cli get-pull-request-checks --project P --repository R --pull-request-id 42
 ado-cli set-pull-request-draft --project P --repository R --pull-request-id 42 --draft false
 ado-cli set-pull-request-auto-complete --project P --repository R --pull-request-id 42 --enabled true --strategy squash --expected-source-commit 0123456789abcdef0123456789abcdef01234567 --confirm
+ado-cli complete-pull-request --project P --repository R --pull-request-id 42 --strategy squash --expected-source-commit 0123456789abcdef0123456789abcdef01234567 --confirm
 ado-cli skills get core
 ado-cli help skills
 
@@ -446,6 +447,20 @@ auto-complete for the authenticated caller.
 - Both modes read back the pull request to verify `auto_complete_set_by` (and
   absence on disable). When enabled, auto-complete can merge **future pushes**
   to the source branch automatically once all policies pass.
+
+### `ado-cli complete-pull-request`
+
+Complete a published active pull request with auto-complete disabled.
+
+- Requires `--confirm` (exit 3 otherwise), `--strategy` (`noFastForward`,
+  `squash`, `rebase`, `rebaseMerge`), and `--expected-source-commit`, plus
+  optional `--merge-message`.
+- Verifies `no_known_blockers` via `get-pull-request-checks` (`policy_blocked`,
+  `merge_conflict`, or `checks_incomplete` otherwise) and re-checks the live
+  source head right before dispatching one PATCH.
+- Never deletes source branches, transitions WorkItems, bypasses policies, or
+  polls indefinitely; an accepted asynchronous merge returns `state: pending`
+  to reconcile via `ado-cli get-pull-request`.
 
 All discovery, read, authoring, lifecycle and discussion commands use the shared envelope. Their reason tokens include
 `invalid_input`, `configuration_error`, `unauthenticated`, `access_denied`,

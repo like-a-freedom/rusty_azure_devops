@@ -1,0 +1,565 @@
+{
+  "$defs": {
+    "CompletionReceipt": {
+      "description": "Result of completing a pull request.",
+      "properties": {
+        "expected_source_commit": {
+          "type": "string"
+        },
+        "merge_commit_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "merge_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pr_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pull_request": {
+          "$ref": "#/$defs/PullRequest"
+        },
+        "pull_request_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/CompletionState"
+        }
+      },
+      "required": [
+        "pull_request_id",
+        "expected_source_commit",
+        "state",
+        "pull_request"
+      ],
+      "type": "object"
+    },
+    "CompletionState": {
+      "description": "Outcome of an accepted pull request completion request.",
+      "oneOf": [
+        {
+          "const": "pending",
+          "description": "Completion was accepted and Azure DevOps is merging asynchronously.",
+          "type": "string"
+        },
+        {
+          "const": "completed",
+          "description": "Pull request reached `completed` status.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "Asynchronous merge failed (conflicts, policy rejection, or merge failure).",
+          "type": "string"
+        }
+      ]
+    },
+    "PrReason": {
+      "description": "Stable failure tokens shared by the CLI envelope and the MCP result.",
+      "oneOf": [
+        {
+          "const": "invalid_input",
+          "description": "A field or flag the local contract rejects.",
+          "type": "string"
+        },
+        {
+          "const": "configuration_error",
+          "description": "Endpoint, credential or configuration problem.",
+          "type": "string"
+        },
+        {
+          "const": "unauthenticated",
+          "description": "The token was rejected.",
+          "type": "string"
+        },
+        {
+          "const": "access_denied",
+          "description": "The token is valid but not allowed here.",
+          "type": "string"
+        },
+        {
+          "const": "not_found",
+          "description": "The object is not visible in the addressed scope.",
+          "type": "string"
+        },
+        {
+          "const": "scope_unverified",
+          "description": "The object does not belong to the scope the caller asked for.",
+          "type": "string"
+        },
+        {
+          "const": "confirmation_required",
+          "description": "The caller must repeat explicit confirmation.",
+          "type": "string"
+        },
+        {
+          "const": "revision_conflict",
+          "description": "A revision the write was based on is no longer current.",
+          "type": "string"
+        },
+        {
+          "const": "revision_unavailable",
+          "description": "The object reports no revision, so it cannot be edited safely.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_api_version",
+          "description": "The configured REST profile is not one this build speaks.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_operation",
+          "description": "The profile cannot support the operation safely.",
+          "type": "string"
+        },
+        {
+          "const": "upstream_rejected",
+          "description": "Azure DevOps rejected the request.",
+          "type": "string"
+        },
+        {
+          "const": "upstream_unavailable",
+          "description": "Azure DevOps is unreachable or failing.",
+          "type": "string"
+        },
+        {
+          "const": "throttled",
+          "description": "Azure DevOps asked the caller to slow down.",
+          "type": "string"
+        },
+        {
+          "const": "response_too_large",
+          "description": "The upstream response is larger than supported.",
+          "type": "string"
+        },
+        {
+          "const": "write_outcome_unknown",
+          "description": "The write may or may not have been applied.",
+          "type": "string"
+        },
+        {
+          "const": "write_result_unavailable",
+          "description": "The write was applied but Azure DevOps did not describe the result.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate_pull_request",
+          "description": "An active pull request already exists for the branch pair.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_transition",
+          "description": "The requested lifecycle transition is not valid from the current state.",
+          "type": "string"
+        },
+        {
+          "const": "stale_source",
+          "description": "The source head moved since the caller observed it.",
+          "type": "string"
+        },
+        {
+          "const": "stale_anchor",
+          "description": "The inline anchor no longer matches the reviewed revision.",
+          "type": "string"
+        },
+        {
+          "const": "identity_unavailable",
+          "description": "The authenticated identity could not be resolved.",
+          "type": "string"
+        },
+        {
+          "const": "ambiguous_relation",
+          "description": "More than one matching link makes the target unsafe to edit.",
+          "type": "string"
+        },
+        {
+          "const": "policy_blocked",
+          "description": "A policy blocks the requested operation.",
+          "type": "string"
+        },
+        {
+          "const": "checks_incomplete",
+          "description": "Required checks are still running or incomplete.",
+          "type": "string"
+        },
+        {
+          "const": "merge_conflict",
+          "description": "The merge has conflicts that need a new source commit.",
+          "type": "string"
+        }
+      ]
+    },
+    "PrWriteOutcome": {
+      "description": "Whether a failed write was stored.",
+      "oneOf": [
+        {
+          "const": "not_applied",
+          "description": "The request was refused before or by the server, so nothing changed.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The request may or may not have been applied.",
+          "type": "string"
+        },
+        {
+          "const": "applied",
+          "description": "Azure DevOps acknowledged the change.",
+          "type": "string"
+        }
+      ]
+    },
+    "PullRequest": {
+      "description": "A pull request with its full description and review state.",
+      "properties": {
+        "auto_complete_set_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The identity that enabled auto-complete, when it is enabled."
+        },
+        "closed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closed_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completion_options": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestCompletionOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PullRequestIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "creation_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "The complete description as literal Markdown text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fork_source_repository_id": {
+          "description": "Source repository GUID when the pull request comes from a fork.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_draft": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "merge_commit_id": {
+          "description": "Full SHA-1 of the merge commit, once completed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "merge_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pull_request_id": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepositoryReference"
+        },
+        "reviewers": {
+          "items": {
+            "$ref": "#/$defs/PullRequestReviewer"
+          },
+          "type": "array"
+        },
+        "source_commit_id": {
+          "description": "Full SHA-1 of the last merge source commit, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ref_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_commit_id": {
+          "description": "Full SHA-1 of the last merge target commit, when known.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_ref_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "web_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pull_request_id",
+        "repository",
+        "reviewers"
+      ],
+      "type": "object"
+    },
+    "PullRequestCompletionOptions": {
+      "description": "Completion options recorded on a pull request.",
+      "properties": {
+        "bypass_policy": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "delete_source_branch": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "merge_strategy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "transition_work_items": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PullRequestIdentity": {
+      "description": "A person or group attached to a pull request.",
+      "properties": {
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Identity GUID.",
+          "type": "string"
+        },
+        "unique_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PullRequestReviewer": {
+      "description": "A reviewer entry embedded in a pull request.",
+      "properties": {
+        "has_declined": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "identity": {
+          "$ref": "#/$defs/PullRequestIdentity"
+        },
+        "is_container": {
+          "description": "`true` when the reviewer is a group.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "is_required": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "vote": {
+          "description": "Recorded vote: 10, 5, 0, -5 or -10.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "identity",
+        "vote"
+      ],
+      "type": "object"
+    },
+    "RepositoryReference": {
+      "description": "A project or repository identity reference.",
+      "properties": {
+        "id": {
+          "description": "Canonical repository GUID.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Repository name, when upstream reported one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "oneOf": [
+    {
+      "properties": {
+        "detail": false,
+        "hint": false,
+        "ok": {
+          "const": true
+        },
+        "reason": false,
+        "retry_after_seconds": false
+      },
+      "required": [
+        "data"
+      ]
+    },
+    {
+      "properties": {
+        "data": false,
+        "ok": {
+          "const": false
+        }
+      },
+      "required": [
+        "reason",
+        "detail",
+        "hint"
+      ]
+    }
+  ],
+  "properties": {
+    "data": {
+      "$ref": "#/$defs/CompletionReceipt"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "hint": {
+      "type": "string"
+    },
+    "ok": {
+      "description": "`true` for a success, `false` for a refused operation.",
+      "type": "boolean"
+    },
+    "reason": {
+      "$ref": "#/$defs/PrReason"
+    },
+    "retry_after_seconds": {
+      "description": "Present when Azure DevOps sent a usable `Retry-After`.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "write_outcome": {
+      "$ref": "#/$defs/PrWriteOutcome",
+      "description": "Present for mutations, on success and on refusal."
+    }
+  },
+  "required": [
+    "ok"
+  ],
+  "type": "object"
+}

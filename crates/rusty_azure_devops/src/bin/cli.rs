@@ -9,13 +9,13 @@ mod pull_request;
 
 use rusty_azure_devops::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, Anchor, AnchorSide,
-    CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
-    GetPullRequestChecksParams, GetPullRequestDiffParams, GetPullRequestParams,
-    GetPullRequestThreadParams, LinkPullRequestWorkItemParams, ListBranchesParams,
-    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
-    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
-    ListPullRequestsParams, ListRepositoriesParams, MergeStrategy, PrError, PrWriteOutcome,
-    PullRequestStatusFilter, PullRequestVote, ReactivatePullRequestParams,
+    CompletePullRequestParams, CreatePullRequestParams, CreatePullRequestThreadParams,
+    DeletePullRequestCommentParams, GetPullRequestChecksParams, GetPullRequestDiffParams,
+    GetPullRequestParams, GetPullRequestThreadParams, LinkPullRequestWorkItemParams,
+    ListBranchesParams, ListPullRequestChangesParams, ListPullRequestCommitsParams,
+    ListPullRequestIterationsParams, ListPullRequestReviewersParams, ListPullRequestThreadsParams,
+    ListPullRequestWorkItemsParams, ListPullRequestsParams, ListRepositoriesParams, MergeStrategy,
+    PrError, PrWriteOutcome, PullRequestStatusFilter, PullRequestVote, ReactivatePullRequestParams,
     RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
     SetPullRequestAutoCompleteParams, SetPullRequestDraftParams, ThreadStatus,
     UnlinkPullRequestWorkItemParams, UpdatePullRequestCommentParams, UpdatePullRequestParams,
@@ -1322,6 +1322,37 @@ enum Command {
         expected_source_commit: Option<String>,
 
         /// Confirm configuring pull request auto-complete.
+        #[arg(long)]
+        confirm: bool,
+    },
+
+    /// Pull requests: complete a verified, published active pull request.
+    CompletePullRequest {
+        /// Project name or GUID.
+        #[arg(long)]
+        project: String,
+
+        /// Repository name or GUID.
+        #[arg(long)]
+        repository: String,
+
+        /// Pull request ID.
+        #[arg(long)]
+        pull_request_id: u32,
+
+        /// Merge strategy.
+        #[arg(long, value_enum)]
+        strategy: CliMergeStrategy,
+
+        /// Expected 40-character hexadecimal SHA-1 commit ID of the source head.
+        #[arg(long)]
+        expected_source_commit: String,
+
+        /// Optional merge commit message.
+        #[arg(long)]
+        merge_message: Option<String>,
+
+        /// Confirm completing the pull request.
         #[arg(long)]
         confirm: bool,
     },
@@ -3050,6 +3081,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await,
                 cli.json,
                 pull_request::auto_complete_state,
+            );
+        }
+        Command::CompletePullRequest {
+            project,
+            repository,
+            pull_request_id,
+            strategy,
+            expected_source_commit,
+            merge_message,
+            confirm,
+        } => {
+            pull_request::report_write(
+                pull_requests
+                    .complete_pull_request(CompletePullRequestParams {
+                        project,
+                        repository,
+                        pull_request_id,
+                        strategy: strategy.into(),
+                        expected_source_commit,
+                        merge_message,
+                        confirm: confirm.then_some(true),
+                    })
+                    .await,
+                cli.json,
+                pull_request::completion_receipt,
             );
         }
     }

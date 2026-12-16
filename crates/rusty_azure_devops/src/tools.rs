@@ -9,14 +9,14 @@ use std::borrow::Cow;
 use std::future::Future;
 
 use crate::domain::pull_request::{
-    AbandonPullRequestParams, AddPullRequestReviewerParams, CreatePullRequestParams,
-    CreatePullRequestThreadParams, DeletePullRequestCommentParams, GetPullRequestChecksParams,
-    GetPullRequestDiffParams, GetPullRequestParams, GetPullRequestThreadParams,
-    LinkPullRequestWorkItemParams, ListBranchesParams, ListPullRequestChangesParams,
-    ListPullRequestCommitsParams, ListPullRequestIterationsParams, ListPullRequestReviewersParams,
-    ListPullRequestThreadsParams, ListPullRequestWorkItemsParams, ListPullRequestsParams,
-    ListRepositoriesParams, PrError, PullRequestToolResult, ReactivatePullRequestParams,
-    RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
+    AbandonPullRequestParams, AddPullRequestReviewerParams, CompletePullRequestParams,
+    CreatePullRequestParams, CreatePullRequestThreadParams, DeletePullRequestCommentParams,
+    GetPullRequestChecksParams, GetPullRequestDiffParams, GetPullRequestParams,
+    GetPullRequestThreadParams, LinkPullRequestWorkItemParams, ListBranchesParams,
+    ListPullRequestChangesParams, ListPullRequestCommitsParams, ListPullRequestIterationsParams,
+    ListPullRequestReviewersParams, ListPullRequestThreadsParams, ListPullRequestWorkItemsParams,
+    ListPullRequestsParams, ListRepositoriesParams, PrError, PullRequestToolResult,
+    ReactivatePullRequestParams, RemovePullRequestReviewerParams, ReplyPullRequestCommentParams,
     SetPullRequestAutoCompleteParams, SetPullRequestDraftParams, UnlinkPullRequestWorkItemParams,
     UpdatePullRequestCommentParams, UpdatePullRequestParams, UpdatePullRequestThreadParams,
     VotePullRequestParams, Write,
@@ -82,6 +82,7 @@ pub enum Tool {
     GetPullRequestChecks,
     SetPullRequestDraft,
     SetPullRequestAutoComplete,
+    CompletePullRequest,
 }
 
 impl Tool {
@@ -137,6 +138,7 @@ impl Tool {
         Tool::GetPullRequestChecks,
         Tool::SetPullRequestDraft,
         Tool::SetPullRequestAutoComplete,
+        Tool::CompletePullRequest,
     ];
 
     /// Tool names as a comma-separated string.
@@ -201,6 +203,7 @@ impl Tool {
             Tool::GetPullRequestChecks => "get_pull_request_checks",
             Tool::SetPullRequestDraft => "set_pull_request_draft",
             Tool::SetPullRequestAutoComplete => "set_pull_request_auto_complete",
+            Tool::CompletePullRequest => "complete_pull_request",
         }
     }
 }
@@ -1311,6 +1314,24 @@ impl AdoMcpHandler {
         Ok(pull_request_written_result(
             pull_request_call(params.0.0, |params| {
                 self.pull_requests.set_pull_request_auto_complete(params)
+            })
+            .await,
+        ))
+    }
+
+    #[tool(
+        name = "complete_pull_request",
+        description = "Complete a published active pull request with auto-complete disabled after explicit confirm=true, clean merge readiness (no_known_blockers), and verified expected_source_commit. Never deletes source branches, transitions WorkItems, bypasses policies, or polls indefinitely; reconcile pending merges with get_pull_request.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::CompletionReceipt>>(),
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = true)
+    )]
+    pub(crate) async fn complete_pull_request(
+        &self,
+        params: Parameters<PullRequestParameters<CompletePullRequestParams>>,
+    ) -> Result<CallToolResult, String> {
+        Ok(pull_request_written_result(
+            pull_request_call(params.0.0, |params| {
+                self.pull_requests.complete_pull_request(params)
             })
             .await,
         ))

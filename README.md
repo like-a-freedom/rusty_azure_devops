@@ -81,6 +81,7 @@ Two binaries ship from `rusty_azure_devops`:
 | `get_pull_request_checks` | `ado-cli get-pull-request-checks` | Evaluate merge readiness, policies, statuses and live head stability |
 | `set_pull_request_draft` | `ado-cli set-pull-request-draft` | Publish a draft pull request or convert an active pull request back to draft |
 | `set_pull_request_auto_complete` | `ado-cli set-pull-request-auto-complete` | Enable or disable auto-complete for the authenticated user and verify on readback |
+| `complete_pull_request` | `ado-cli complete-pull-request` | Complete a verified published active pull request without polling or branch deletion |
 
 The dashboard tools share one result envelope: `{"ok":true,"data":…}` on
 success and `{"ok":false,"reason","detail","hint","write_outcome"?,
