@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- MCP Skills discovery and five task references. CLI users can load one reference with `skills get --ref`.
+- Stdio checks for tool names, argument validation, effect annotations and structured errors.
+- Loopback tests for SDK routes, comment pagination and guarded relation changes.
+
+### Changed
+
+- All 51 tools reject unknown top-level arguments. WorkItem failures include a reason and recovery hint.
+- `WorkItemOperations::create_work_item` returns `CreateWorkItemError`. A failed follow-up comment preserves the created ID.
+- SDK writes stop after an ambiguous response. Reads verify returned identities and report incomplete discussions.
+- The in-memory adapter checks revisions and persists updates atomically.
+
+### Fixed
+
+- Route comments to the creation project. Remove duplicate organization and empty SDK path segments.
+- Preserve full hyperlink URLs and reject ambiguous removals. Warn if a confirmed change has no current readback.
+- Keep upstream response values out of CLI and MCP errors. Classify rejected field values as invalid input.
+- Keep stdio streams separate in the Compose example.
+
 ## [0.9.0] - 2026-12-16
 
 ### Added

@@ -1,30 +1,13 @@
-## Summary
+## Change
 
-<!-- Brief description of the change. -->
+Describe the user-visible result, related issue and any migration steps.
 
-## Related issues
+## Verification
 
-<!-- Link related issues: Fixes #123, Closes #456 -->
+- [ ] A regression test covers the changed behavior.
+- [ ] Format, locked workspace tests and Clippy pass. See [Contributing](../CONTRIBUTING.md).
+- [ ] I checked affected CLI commands, MCP schemas, annotations and embedded references.
+- [ ] The specification, examples, changelog and relevant decisions match this change.
 
-## Type of change
-
-- [ ] Bug fix (non-breaking change that fixes an issue)
-- [ ] New feature (non-breaking change that adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to change)
-- [ ] Documentation update
-- [ ] Refactor (no functional change)
-- [ ] CI / tooling
-
-## Checklist
-
-- [ ] `cargo fmt --all -- --check` produces no changes
-- [ ] `cargo clippy --all-targets --all-features -- -D warnings` passes
-- [ ] `cargo test --workspace` passes locally
-- [ ] Documentation updated (README, CONTEXT.md, SPEC.md, ADRs) where applicable
-- [ ] New behaviour covered by tests
-- [ ] ADRs added or updated for architectural decisions
-- [ ] Agent skills updated if CLI behaviour changed (see the table in `AGENTS.md`)
-
-## Notes
-
-<!-- Anything reviewers should pay attention to. -->
+List the profiles tested. Distinguish loopback fixtures from live checks.
+Mention any remaining risk or checks you could not run.

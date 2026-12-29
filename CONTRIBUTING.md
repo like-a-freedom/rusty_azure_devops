@@ -1,78 +1,58 @@
 # Contributing
 
-Thanks for your interest in `rusty_azure_devops`.
+Start with the [glossary](CONTEXT.md) and [specification](docs/SPEC.md).
+Use stable Rust with the 2024 edition. CI runs standard Cargo. In a checkout
+with the local `cargo gc` wrapper, insert `gc` after `cargo` for direct
+build, test, format, run and lint commands.
 
-## Development setup
+## Make a change
 
-You need Rust stable and Cargo.
+1. Create a branch from `main`. Link the issue or describe the problem.
+2. Write a failing test at the boundary that exposes the behavior.
+3. Implement the change and refactor once the test passes.
+4. Update examples, contracts, embedded guides and [decisions](docs/adr/README.md)
+   affected by the change. Record user-visible changes in the changelog.
+5. Run the checks. Open a focused pull request with verification evidence.
+   Call out breaking changes, migration steps and untested environments.
 
 ```sh
-git clone https://github.com/like-a-freedom/rusty_azure_devops.git
-cd rusty_azure_devops
-
-# Run tests
-cargo test --workspace
-
-# Format and lint (both must pass before you push)
-cargo fmt --all
-cargo clippy --all-targets --all-features -- -D warnings
+cargo fmt --all -- --check
+cargo test --workspace --locked
+cargo clippy --all-targets --all-features --locked -- -D warnings
 ```
 
-## Pull request process
+## Choose a test boundary
 
-1. **Open an issue first** for anything non-trivial. Describe the problem, the approach, and the trade-offs.
-2. Fork the repo and branch from `main` with a `feat/` or `fix/` prefix.
-3. Keep commits focused. Use the imperative mood in the subject line: `Add`, `Fix`, `Update`, `Remove`.
-4. Run `cargo test --workspace` and `cargo clippy --all-targets --all-features -- -D warnings` locally.
-5. Update the documentation: `README.md`, `CONTEXT.md`, `docs/SPEC.md`, and the relevant ADR.
-6. Add an ADR under `docs/adr/` with status `proposed` for any architectural decision. After review and merge, mark it `accepted`.
-7. Reference the related issue in the PR description (`Fixes #123`).
-8. CI must be green: fmt, clippy, tests, and coverage.
+- Put unit tests beside the module. Use `InMemoryAzureClient` for state and
+  revision checks. Inject the dashboard or Git port for those domains.
+- Put SDK and REST fixtures in `crates/azure_devops_client/tests/`. Use a
+  loopback server and synthetic credentials. Verify the path, request count,
+  body and result. Include the case where a write loses its response.
+- Put CLI and MCP subprocess tests in `crates/rusty_azure_devops/tests/`.
+  Verify stdout, stderr, exit status, schema and actual backend calls.
+- Live Azure DevOps tests require an explicit request and disposable targets.
+  Follow [AGENTS.md](AGENTS.md) for the manual procedure. Keep private data
+  out of fixtures and report the profiles you actually tested.
 
-## Code style
+## Maintain the contracts
 
-- Follow the patterns already in the codebase.
-- Run `cargo fmt` before committing.
-- Warnings are errors in CI. `cargo clippy --all-targets --all-features -- -D warnings` has to pass.
-- Document public functions and modules with `///` doc comments.
-- Prefer `Result` and `?` over `unwrap()` and `expect()` in production code. Tests are exempt.
-- Avoid `unsafe`. If you need it, document the safety invariants in a `# Safety:` section.
-- Keep functions focused and small, and testable in isolation.
+`azure_devops_client` owns the ports and transports. `rusty_azure_devops`
+owns shared domain types, operations, bootstrap and the two adapters.
+Keep business rules in operations and wire formats in adapters.
 
-## Testing
+When a tool changes, update `Tool`, the handler, the CLI command map and the
+typed contracts. Regenerate schemas from the workspace root. Review the diff
+and run the tests again without the environment variable.
 
-- Unit tests live beside the code in `#[cfg(test)] mod tests` blocks.
-- Integration tests live in `crates/*/tests/` and in `tests/` at the workspace root.
-- For Azure SDK calls, use the trait abstraction with `InMemoryAzureClient` as the test double.
-- For HTTP-level testing, use `wiremock`, already a dev-dependency of `azure_devops_client`.
+```sh
+REGEN_SCHEMAS=1 cargo test -p rusty_azure_devops --test schema_validation
+cargo test -p rusty_azure_devops --test schema_validation --test mcp_stdio --test skill_content
+```
 
-## Agent skills are part of the product
+The CLI catalog lives in [skills](crates/rusty_azure_devops/skills/).
+MCP serves [a separate guide](crates/rusty_azure_devops/mcp-skills/azure-devops/SKILL.md).
+Keep each entry point short and link to details. Inspect a shipped reference
+with `ado-cli skills get core --ref references/commands.md`.
 
-`ado-cli skills` serves usage guides that ship inside the binary. A skill is a
-shipped artifact, not documentation, so a change to CLI behaviour has to land
-with the matching skill edit. `AGENTS.md` carries the table that says which
-skill to update for which change.
-
-Two guards keep the skills honest: one checks the skill's command map against
-the CLI's command list, and one pins the skills' factual claims to the
-implementation.
-
-## Project structure
-
-- `crates/azure_devops_client/` — library crate: trait, SDK adapter, resilience, error types
-- `crates/rusty_azure_devops/` — binary crate: MCP server (`ado-mcp`), CLI (`ado-cli`), tool definitions, shared service layer
-- `crates/rusty_azure_devops/skills/` — the agent usage guides embedded in the binary
-- `docs/adr/` — Architecture Decision Records
-- `docs/schemas/` — JSON schemas for the MCP tool contracts
-- `docs/SPEC.md` — software requirements specification
-- `CONTEXT.md` — domain glossary with the canonical terms
-- `AGENTS.md` — agent-facing development guidelines
-
-## Reporting issues
-
-Use GitHub Issues. For security issues, see [SECURITY.md](SECURITY.md).
-
-## License
-
-By contributing, you agree that your contributions are licensed under the
-[MIT License](LICENSE).
+Report vulnerabilities [privately](SECURITY.md). Contributions use the
+[MIT license](LICENSE).

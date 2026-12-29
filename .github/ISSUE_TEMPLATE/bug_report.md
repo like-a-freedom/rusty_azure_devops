@@ -5,32 +5,18 @@ title: "[Bug] "
 labels: "bug"
 ---
 
-## Describe the bug
+## Expected and observed behavior
 
-A clear and concise description of what the bug is.
+Describe what you tried, the expected result and the observed error or reason.
+Report security issues through a private advisory.
 
-## To reproduce
+## Reproduction
 
-```sh
-# Minimal command that triggers the bug
-ado-cli ...
-```
-
-## Expected behavior
-
-What you expected to happen.
-
-## Actual behavior
-
-What actually happens, including any error output.
+Provide a minimal CLI command or MCP request with synthetic values.
+Remove tokens, internal URLs, identities and private payloads.
+For a write, include the observed outcome and any readback. Avoid repeating it.
 
 ## Environment
 
-- Version (commit hash or release tag):
-- OS (Linux / macOS / Windows + version):
-- Rust toolchain (`rustc --version`):
-- Target: cloud Azure DevOps Services or on-prem TFS (which version)?
-
-## Logs
-
-If relevant, set `RUST_LOG=debug` and include the relevant output (redact any tokens).
+Include the binary version or commit, operating system, Azure DevOps Services
+or Server version, API profile and MCP host or CLI command.

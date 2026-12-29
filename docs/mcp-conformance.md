@@ -16,6 +16,8 @@ DevOps deployment.
 | Definitions | Published schemas permitted missing IDs, titles, update data and incomplete saved-query selectors. | The schema and dispatch tests cover invalid inputs and valid alternatives. Descriptions distinguish WIQL from saved queries, WorkItem from PR discussions, and explain write recovery. |
 | Results | Ten tools returned text-only failures despite the project's structured error contract. | The original success shapes remain intact. Failure JSON in text and structured content agrees with the published schemas. A nonexistent tool yields JSON-RPC -32602. |
 | Partial writes | A failed follow-up comment lost the ID of an already-created WorkItem. | Both adapters report the ID and stop the sequence. MCP reports `comment_unconfirmed`. Rust callers of `WorkItemOperations::create_work_item` now receive `CreateWorkItemError`, distinguishing creation from comment failure. |
+| Reconciliation | A partial discussion or stale Relation snapshot could appear complete. | Both profiles follow comment tokens and reject incomplete pages. An old readback leaves the applied-write warning visible. |
+| Error details | SDK errors exposed upstream values. | CLI and stdio tests use synthetic markers to detect leaks. Rejected field values map to `invalid_input`. |
 | Annotations | Ten descriptors lacked hints. Four PR state changes were marked additive. | All four hints are explicit for all 51 tools. There are 24 reads, 9 additive writes and 18 potentially destructive writes. All contact an external service. |
 | Progressive disclosure | Discovery repeated the inventory. CLI guides existed, but MCP could not serve them. The CLI entry point repeated command recipes. | Discovery points to one MCP guide. Five references cover the 51 tools. The CLI guides link to separately loadable references. |
 
@@ -45,8 +47,8 @@ contracts.
 Run locally from the workspace root with no real token or VPN.
 
 ```sh
-cargo gc test --workspace --locked
-cargo gc clippy --all-targets --all-features --locked -- -D warnings
-cargo gc fmt --all -- --check
+cargo test --workspace --locked
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo fmt --all -- --check
 git diff --check
 ```

@@ -18,17 +18,8 @@
 .env
 .env.*
 
-# Tests and fixtures (not needed at runtime)
-/tests
-/tests/**
-
-# Examples and local dev helpers
-/examples
-
-# Node files if present
-node_modules
-
-# Do not include Dockerfile or Docker context build scripts
-# (we need the Dockerfile to build)
-
+config.yaml
+**/config.yaml
+**/tests
+docs/superpowers
 AGENTS.md

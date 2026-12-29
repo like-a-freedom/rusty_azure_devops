@@ -5,22 +5,16 @@ title: "[Feature] "
 labels: "enhancement"
 ---
 
-## Problem
+## Workflow
 
-What problem does this solve? Is there a workaround today?
+What are you trying to accomplish? How do you handle it today?
 
-## Proposed solution
+## Proposed behavior
 
-Describe the desired behavior. If it's a new MCP tool, include:
-- Tool name (snake_case)
-- Parameters (name, type, required/optional)
-- Return shape
-- One example call
+Show an example CLI command or MCP call with synthetic values. Include
+required inputs, expected output and any changes to Azure DevOps data.
+Describe confirmation, conflict handling and Server or Services differences.
 
-## Alternatives considered
+## Alternatives
 
-What other approaches did you consider, and why this one?
-
-## On-prem vs cloud
-
-Does this work differently for on-prem TFS vs Azure DevOps Services?
+Which existing commands or tools did you consider? What is missing?

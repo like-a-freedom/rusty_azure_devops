@@ -1,8 +1,9 @@
 # Dashboard REST fixtures
 
-Sanitized response fixtures for the dashboard client. Read by
-`tests/dashboard_integration.rs` and by the operations tests in
-`crates/rusty_azure_devops`.
+The [dashboard integration tests](../../dashboard_integration.rs) and application
+tests read these sanitized responses. They check wire formats. See the
+[verification record](../../../../../docs/SPEC.md#10-verification-status)
+for the scope of live testing.
 
 ## Rules
 

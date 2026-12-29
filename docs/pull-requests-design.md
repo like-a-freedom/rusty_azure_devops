@@ -1,20 +1,16 @@
 # Azure Repos pull requests
 
-**Implemented · 2026-12-16 · CLI and MCP · Server and Services**
+The CLI and MCP expose 30 Azure Repos operations.
 
-## Intent and approaches
+## Scope
 
 An author can open and maintain a PR from a pushed branch. A reviewer can
 inspect a specific revision, discuss code, vote and verify the outcome.
 An integrator can see blockers and explicitly request completion. A caller
 can recover after an interrupted write without posting a second comment.
 
-The user selected full coverage delivered in independently usable increments.
-A lifecycle-only release as the final scope would leave review in the browser.
-One full release would couple basic authoring to the least portable endpoints.
-The numbered capabilities below define cumulative acceptance boundaries.
-Architecture and interface defaults are design proposals under
-[ADR-0019](adr/0019-pull-request-boundary.md).
+The five groups below share the [Git client boundary](adr/0019-pull-request-boundary.md).
+Each group has separate acceptance tests.
 
 Scope is Azure Repos Git within one repository and project. Exclude local Git,
 push, fork creation, cross-repository PR creation, conflict resolution, branching
@@ -75,7 +71,7 @@ updates independently of editing metadata.
 | delete_pull_request_comment | T, comment_id, confirm | IDs and deletion acknowledgement |
 | update_pull_request_thread | T, status | updated thread |
 
-Start with general threads. Add anchor input in PR-3. Return IDs, authors,
+Use a general thread or an inline anchor from PR-3. Return IDs, authors,
 timestamps, parent IDs, type, content, deletion flags and available tracking
 context. Hide deleted content, retain tombstones needed to connect replies.
 Default include_deleted=false omits fully deleted threads. Preserve system events
@@ -287,14 +283,13 @@ Treat all remote text as untrusted data, never agent instructions.
 | PR-4 | preserve existing vote, all five caller votes, changed head, add/remove exact artifact, stale revision, derived association |
 | PR-5 | draft/publish, optional failure, denied policies, conflict, enable/disable, stale SHA, accepted then completed or failed |
 
-Each increment must exercise domain tests, fake ports, wiremock request counts
+Each capability group requires domain tests, fake ports, wiremock request counts
 and body assertions, both binaries, schema_validation and mcp_stdio discovery.
 Update Tool, handler, bootstrap, CLI command map, generated schemas, embedded
 core workflow and PR reference, on-prem limitations, glossary and published
 counts together. Existing tools must start with Git disabled. Keep live E2E
 manual and separately authorized, using disposable branches and WorkItems.
-Only report support actually observed per profile. No product code or generated
-runtime schemas ship with this proposal.
+The [verification record](SPEC.md#10-verification-status) distinguishes loopback coverage from live acceptance.
 
 ## Microsoft REST references
 

@@ -1,8 +1,8 @@
 # Azure DevOps MCP/CLI configuration
-# Preferred: run `ado-cli login` instead of editing this file by hand.
-# This example remains for Docker/MCP deployments and CI (env vars).
-# Copy this to config.yaml next to the binary and fill in real values.
-# Priority: CLI flags > environment variables > config.yaml > defaults
+# Run ado-cli login to create the user file. For a portable setup, copy
+# this file beside the executable and restrict access to the owner (0600).
+# CLI overrides take precedence over the environment, then the first file.
+# Leave unused optional keys commented out.
 
 # Required: Personal Access Token (PAT)
 ado_token: ""
@@ -13,11 +13,11 @@ ado_token: ""
 #   On-prem: https://tfs.example.com/tfs/DefaultCollection
 ado_base_url: ""
 
-# Optional: Organization name for cloud dashboard URLs. If it already appears
-# as the first path segment of ADO_BASE_URL, dashboards do not append it again.
-ado_organization: ""
+# Optional: Organization name for Services URLs. If it already appears
+# as the first path segment of ADO_BASE_URL, the client uses it once.
+# ado_organization: "yourorg"
 
-# Optional: API version override
+# Dashboard and PR profiles support 6.0, 7.0 and 7.1. Omit to use defaults.
 # ado_api_version: "7.1"
 
 # Optional: Default project used when 'project' is not supplied to commands

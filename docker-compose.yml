@@ -3,18 +3,16 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/<your-org>/rusty-azure-devops:latest
-    container_name: ado-mcp
+    image: ghcr.io/like-a-freedom/rusty-azure-devops:latest
     stdin_open: true
-    tty: true
+    tty: false
     environment:
-      RUST_LOG: ${RUST_LOG:-info}
-      # For production, both ADO_TOKEN and ADO_BASE_URL must be set; the container will exit with an error if they are missing.
-      ADO_TOKEN: ${ADO_TOKEN:-""}
-      ADO_BASE_URL: ${ADO_BASE_URL:-""}
-      ADO_DEFAULT_PROJECT: ${ADO_DEFAULT_PROJECT:-""}
-      ADO_API_VERSION: ${ADO_API_VERSION:-""}
-    restart: unless-stopped
+      - ADO_TOKEN
+      - ADO_BASE_URL
+      - ADO_DEFAULT_PROJECT
+      - ADO_ORGANIZATION
+      - ADO_API_VERSION
+      - RUST_LOG
     logging:
       driver: "json-file"
       options:
