@@ -92,7 +92,7 @@ impl Skill {
     /// never be ambiguous. There is no filesystem here, so `..` traversal
     /// is impossible.
     pub fn file(&self, path: &str) -> Result<&SkillFile, SkillsError> {
-        let wanted = path.strip_prefix("./").unwrap_or(path);
+        let wanted = path.trim_prefix("./");
         self.files
             .iter()
             .find(|file| file.path == wanted)
@@ -340,8 +340,8 @@ mod tests {
             location: CatalogLocation::Embedded,
         };
         let err = catalog.get("nope").unwrap_err();
-        assert!(
-            matches!(err, SkillsError::SkillNotFound { ref name } if name == "nope"),
+        std::assert_matches!(
+            err, SkillsError::SkillNotFound { ref name } if name == "nope",
             "{err:?}"
         );
     }
@@ -351,7 +351,7 @@ mod tests {
         let catalog = embedded_catalog().expect("embedded catalog assembles");
         let names: Vec<&str> = catalog.skills.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["core", "on-prem"]);
-        assert!(matches!(catalog.location, CatalogLocation::Embedded));
+        std::assert_matches!(catalog.location, CatalogLocation::Embedded);
     }
 
     #[test]
@@ -372,8 +372,8 @@ mod tests {
         std::fs::write(dir.join("mine/SKILL.md"), "no frontmatter here\n").unwrap();
         let source = DirectorySource::new(dir.clone()).unwrap();
         let err = build_catalog(&source, CatalogLocation::Embedded).unwrap_err();
-        assert!(
-            matches!(err, SkillsError::Invalid { ref name, .. } if name == "mine"),
+        std::assert_matches!(
+            err, SkillsError::Invalid { ref name, .. } if name == "mine",
             "{err:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -390,8 +390,8 @@ mod tests {
         .unwrap();
         let source = DirectorySource::new(dir.clone()).unwrap();
         let err = build_catalog(&source, CatalogLocation::Embedded).unwrap_err();
-        assert!(
-            matches!(err, SkillsError::Invalid { ref name, .. } if name == "mine"),
+        std::assert_matches!(
+            err, SkillsError::Invalid { ref name, .. } if name == "mine",
             "{err:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -403,8 +403,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("mine")).unwrap();
         let source = DirectorySource::new(dir.clone()).unwrap();
         let err = build_catalog(&source, CatalogLocation::Embedded).unwrap_err();
-        assert!(
-            matches!(err, SkillsError::Invalid { ref name, .. } if name == "mine"),
+        std::assert_matches!(
+            err, SkillsError::Invalid { ref name, .. } if name == "mine",
             "an empty skill directory is as unusable as one without a SKILL.md: {err:?}"
         );
         std::fs::remove_dir_all(&dir).ok();

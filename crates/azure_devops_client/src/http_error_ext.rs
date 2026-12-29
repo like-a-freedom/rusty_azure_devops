@@ -45,8 +45,5 @@ fn precondition_failed_is_a_revision_conflict() {
         },
         "revision changed",
     );
-    assert!(matches!(
-        error.into_azure(),
-        AzureError::Http(HttpError::Conflict)
-    ));
+    std::assert_matches!(error.into_azure(), AzureError::Http(HttpError::Conflict));
 }

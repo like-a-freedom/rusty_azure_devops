@@ -86,8 +86,7 @@ impl SkillSource for DirectorySource {
             }
             let name = path
                 .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+                .map_or_default(|n| n.to_string_lossy().to_string());
             if !is_hidden_segment(&name) {
                 names.push(name);
             }
@@ -162,8 +161,7 @@ fn collect_dir(
         let path = entry.path();
         let relative = path
             .strip_prefix(root)
-            .map(|p| normalize_separators(&p.to_string_lossy()))
-            .unwrap_or_default();
+            .map_or_default(|p| normalize_separators(&p.to_string_lossy()));
         if is_hidden_segment(&relative) {
             continue;
         }

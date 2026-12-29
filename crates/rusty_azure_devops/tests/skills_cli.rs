@@ -14,8 +14,7 @@ fn ado_cli() -> Command {
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default()
+            .map_or_default(|d| d.as_nanos())
     ));
     std::fs::create_dir_all(&home).ok();
     cmd.env("HOME", &home)

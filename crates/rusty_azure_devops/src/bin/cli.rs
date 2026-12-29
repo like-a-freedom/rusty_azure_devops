@@ -1409,9 +1409,8 @@ async fn dispatch_before_credentials(cli: Cli) -> Result<(), Box<dyn std::error:
 /// the network, `ADO_TOKEN`, or `config.yaml`.
 fn dispatch_skills(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let json = cli.json;
-    let command = match cli.command {
-        Command::Skills { command } => command,
-        _ => unreachable!("dispatch_skills called for a non-skills command"),
+    let Command::Skills { command } = cli.command else {
+        unreachable!("dispatch_skills called for a non-skills command");
     };
 
     let catalog = match rusty_azure_devops::skills::catalog() {

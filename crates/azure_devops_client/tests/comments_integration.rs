@@ -74,10 +74,10 @@ async fn add_comment_not_found_does_not_write_history() {
         text: "hello".into(),
         created_at: None,
     };
-    assert!(matches!(
+    std::assert_matches!(
         client.add_comment(42, &comment).await,
         Err(azure_devops_client::AzureError::Http(
             azure_devops_client::HttpError::NotFound
         ))
-    ));
+    );
 }

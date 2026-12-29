@@ -1,7 +1,7 @@
 # Contributing
 
 Start with the [glossary](CONTEXT.md) and [specification](docs/SPEC.md).
-Use stable Rust with the 2024 edition. CI runs standard Cargo. In a checkout
+Use Rust 1.100 or later with the 2024 edition. CI runs standard Cargo. In a checkout
 with the local `cargo gc` wrapper, insert `gc` after `cargo` for direct
 build, test, format, run and lint commands.
 

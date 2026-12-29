@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn parse_work_item_id_string() {
         let id = parse_work_item_id("abc");
-        assert!(matches!(id, WorkItemId::Str(_)));
+        std::assert_matches!(id, WorkItemId::Str(_));
     }
 
     #[test]

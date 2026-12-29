@@ -240,14 +240,13 @@ pub(crate) fn require_matching_revision(
         )
         .into());
     };
-    if expected != observed {
-        return Err(DashboardError::new(
+    (expected == observed).ok_or_else(|| {
+        DashboardError::new(
             DashboardReason::RevisionConflict,
             format!("{resource} changed after the supplied revision was read"),
         )
-        .into());
-    }
-    Ok(())
+        .into()
+    })
 }
 
 fn prompt_confirm_name(preview: &str) -> Result<String, CommandError> {
@@ -609,9 +608,10 @@ pub(crate) fn widget_added(result: &AddDashboardWidgetResult, uses_default_setti
     if uses_default_settings {
         println!("This widget may require configuration in Azure DevOps.");
     }
-    let team_arg = widget.scope.team_id().map_or_else(String::new, |team_id| {
-        format!(" --team-id {}", escape_terminal_inline(team_id))
-    });
+    let team_arg = widget
+        .scope
+        .team_id()
+        .map_or_default(|team_id| format!(" --team-id {}", escape_terminal_inline(team_id)));
     println!(
         "Next: ado-cli get-dashboard {} --project-id {} --scope {}{team_arg} --json",
         escape_terminal_inline(&widget.dashboard_id),
@@ -692,13 +692,13 @@ mod tests {
             },
             clear_settings: true,
         };
-        assert!(matches!(
+        std::assert_matches!(
             args.for_update().await,
             Ok(Some(UpdateWidgetConfiguration::Opaque {
                 settings: WidgetSettingsInput::Null(()),
                 ..
             }))
-        ));
+        );
     }
 
     #[tokio::test]

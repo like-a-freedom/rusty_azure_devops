@@ -57,8 +57,9 @@ async fn concurrent_removal_conflicts_without_deleting_successor() {
     let result = service(&server)
         .manage_work_item_link(params("remove"))
         .await;
-    assert!(
-        matches!(result, Err(AzureError::Http(HttpError::Conflict))),
+    std::assert_matches!(
+        result,
+        Err(AzureError::Http(HttpError::Conflict)),
         "stale removal must return a typed conflict: {result:?}"
     );
     assert!(
@@ -217,10 +218,7 @@ async fn removal_requires_a_valid_revision_from_the_requested_work_item() {
             requests.iter().all(|r| r.method == "GET"),
             "dispatched using id={id}, rev={rev}"
         );
-        assert!(matches!(
-            result,
-            Err(AzureError::Http(HttpError::Decode(_)))
-        ));
+        std::assert_matches!(result, Err(AzureError::Http(HttpError::Decode(_))));
     }
 }
 

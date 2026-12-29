@@ -178,10 +178,7 @@ mod tests {
             },
             "resource gone",
         );
-        assert!(matches!(
-            err.into_azure(),
-            AzureError::Http(HttpError::NotFound)
-        ));
+        std::assert_matches!(err.into_azure(), AzureError::Http(HttpError::NotFound));
     }
 
     #[test]
@@ -194,10 +191,7 @@ mod tests {
             },
             "rev mismatch",
         );
-        assert!(matches!(
-            err.into_azure(),
-            AzureError::Http(HttpError::Conflict)
-        ));
+        std::assert_matches!(err.into_azure(), AzureError::Http(HttpError::Conflict));
     }
 
     #[test]
@@ -208,20 +202,14 @@ mod tests {
             ErrorKind::DataConversion,
             "missing field `fields` at line 1 column 32",
         );
-        assert!(matches!(
-            err.into_azure(),
-            AzureError::Http(HttpError::Decode(_))
-        ));
+        std::assert_matches!(err.into_azure(), AzureError::Http(HttpError::Decode(_)));
     }
 
     #[test]
     fn http_error_connection_classifies_as_transport() {
         let io = std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "no route");
         let err = SdkError::new(ErrorKind::Connection, io);
-        assert!(matches!(
-            err.into_azure(),
-            AzureError::Http(HttpError::Transport(_))
-        ));
+        std::assert_matches!(err.into_azure(), AzureError::Http(HttpError::Transport(_)));
     }
 
     #[test]

@@ -29,10 +29,7 @@ pub(crate) struct ConnectionDataRecord {
 pub(crate) fn identity_from_connection_data(
     record: ConnectionDataRecord,
 ) -> Result<IdentityId, PrClientError> {
-    let id = record
-        .authenticated_user
-        .map(|user| user.id)
-        .unwrap_or_default();
+    let id = record.authenticated_user.map_or_default(|user| user.id);
     let id = id.trim();
     if id.is_empty() {
         return Err(PrClientError::new(

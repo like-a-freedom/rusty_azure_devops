@@ -363,7 +363,7 @@ impl AzureDevOpsClient for AzureSdkClient {
             let projects: Vec<Project> = val
                 .get("value")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
+                .map_or_default(|arr| {
                     arr.iter()
                         .map(|p| Project {
                             id: p
@@ -378,8 +378,7 @@ impl AzureDevOpsClient for AzureSdkClient {
                                 .to_string(),
                         })
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             return Ok(projects);
         }
         let org = self.effective_org();
@@ -901,8 +900,9 @@ mod tests {
             .unwrap_err()
             .into();
         let (err, retry) = classify_sdk_error(parse_err);
-        assert!(
-            matches!(err, AzureError::Http(crate::HttpError::Decode(_))),
+        std::assert_matches!(
+            err,
+            AzureError::Http(crate::HttpError::Decode(_)),
             "expected Decode variant, got {err:?}"
         );
         assert!(retry, "Decode must signal retry-with-empty-project");
@@ -919,10 +919,7 @@ mod tests {
             "missing",
         );
         let (err_404, retry_404) = classify_sdk_error(not_found);
-        assert!(matches!(
-            err_404,
-            AzureError::Http(crate::HttpError::NotFound)
-        ));
+        std::assert_matches!(err_404, AzureError::Http(crate::HttpError::NotFound));
         assert!(
             !retry_404,
             "404 must not trigger the empty-project retry path"
@@ -937,10 +934,7 @@ mod tests {
             "rev mismatch",
         );
         let (err_409, _) = classify_sdk_error(conflict);
-        assert!(matches!(
-            err_409,
-            AzureError::Http(crate::HttpError::Conflict)
-        ));
+        std::assert_matches!(err_409, AzureError::Http(crate::HttpError::Conflict));
     }
 
     #[test]
@@ -1049,7 +1043,9 @@ mod regression_tests {
                         break;
                     }
                     bytes.extend_from_slice(&buffer[..n]);
-                    if let Some(header_end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                    if let Some(header_end) =
+                        bytes.array_windows::<4>().position(|w| w == b"\r\n\r\n")
+                    {
                         let headers = String::from_utf8_lossy(&bytes[..header_end]);
                         let length = headers
                             .lines()
@@ -1080,10 +1076,10 @@ mod regression_tests {
         let result = client
             .create_work_item("Demo", "Task", &serde_json::json!([]))
             .await;
-        assert!(matches!(
+        std::assert_matches!(
             result,
             Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
-        ));
+        );
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
         task.abort();
     }
@@ -1098,10 +1094,10 @@ mod regression_tests {
         let result = client
             .update_work_item(42, &serde_json::json!([]), None)
             .await;
-        assert!(matches!(
+        std::assert_matches!(
             result,
             Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
-        ));
+        );
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
         task.abort();
     }
@@ -1124,10 +1120,10 @@ mod regression_tests {
             created_at: None,
         };
         let result = client.add_comment(42, &comment).await;
-        assert!(matches!(
+        std::assert_matches!(
             result,
             Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
-        ));
+        );
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
         task.abort();
     }
@@ -1160,12 +1156,12 @@ mod regression_tests {
         let client = AzureSdkClient::builder(mock.uri(), "fake-pat", "org")
             .build()
             .unwrap();
-        assert!(matches!(
+        std::assert_matches!(
             client
                 .create_work_item("Demo", "Task", &serde_json::json!([]))
                 .await,
             Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
-        ));
+        );
     }
 
     #[tokio::test]
@@ -1207,10 +1203,10 @@ mod regression_tests {
             text: "hello".into(),
             created_at: None,
         };
-        assert!(matches!(
+        std::assert_matches!(
             client.add_comment(42, &comment).await,
             Err(AzureError::Http(HttpError::Fallback { .. }))
-        ));
+        );
         assert_eq!(mock.received_requests().await.unwrap().len(), 1);
     }
 
@@ -1241,10 +1237,10 @@ mod regression_tests {
             text: "hello".into(),
             created_at: None,
         };
-        assert!(matches!(
+        std::assert_matches!(
             client.add_comment(42, &comment).await,
             Err(AzureError::Http(HttpError::NotFound))
-        ));
+        );
     }
 
     #[tokio::test]
@@ -1325,8 +1321,9 @@ mod regression_tests {
                 .get_work_item(id, None, None)
                 .await
                 .expect_err("out-of-range work item IDs must be rejected before the request");
-            assert!(
-                matches!(error, AzureError::Http(HttpError::Decode(_))),
+            std::assert_matches!(
+                error,
+                AzureError::Http(HttpError::Decode(_)),
                 "expected an ID validation error, got {error:?}"
             );
         }

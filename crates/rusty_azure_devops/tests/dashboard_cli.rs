@@ -54,8 +54,8 @@ fn run(server: &MockServer, args: &[&str]) -> Run {
         .expect("run ado-cli");
     Run {
         status: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        stdout: String::from_utf8_lossy_owned(output.stdout),
+        stderr: String::from_utf8_lossy_owned(output.stderr),
     }
 }
 
@@ -137,8 +137,8 @@ async fn run_in_pty(server: &MockServer, args: &[&str], input: &[u8]) -> Run {
     let stderr_bytes = stderr_reader.await.expect("join stderr reader");
     Run {
         status: status.code(),
-        stdout: String::from_utf8_lossy(&stdout_bytes).to_string(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).to_string(),
+        stdout: String::from_utf8_lossy_owned(stdout_bytes),
+        stderr: String::from_utf8_lossy_owned(stderr_bytes),
     }
 }
 
@@ -168,8 +168,8 @@ async fn run_in_pty_without_input(server: &MockServer, args: &[&str]) -> Run {
         .expect("wait for pseudo-terminal CLI");
     Run {
         status: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        stdout: String::from_utf8_lossy_owned(output.stdout),
+        stderr: String::from_utf8_lossy_owned(output.stderr),
     }
 }
 
@@ -894,14 +894,12 @@ async fn list_teams_refuses_a_continuation_past_the_supported_offset() {
         })))
         .mount(&server)
         .await;
-    let teams: Vec<Value> = (0..26)
-        .map(|index| {
-            json!({
-                "id": format!("10000000-0000-4000-8000-{index:012}"),
-                "name": format!("Team {index}")
-            })
+    let teams: Vec<Value> = Vec::from_fn(26, |index| {
+        json!({
+            "id": format!("10000000-0000-4000-8000-{index:012}"),
+            "name": format!("Team {index}")
         })
-        .collect();
+    });
     Mock::given(method("GET"))
         .and(path(format!("/_apis/projects/{PROJECT}/teams")))
         .and(query_param("$top", "26"))

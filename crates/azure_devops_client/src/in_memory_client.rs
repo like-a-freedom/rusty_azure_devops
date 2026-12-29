@@ -105,9 +105,8 @@ impl InMemoryAzureClient {
     ) {
         if let Some(arr) = patch.as_array() {
             for op in arr.iter() {
-                let op_name = match op.get("op").and_then(|v| v.as_str()) {
-                    Some(n) => n,
-                    None => continue,
+                let Some(op_name) = op.get("op").and_then(|v| v.as_str()) else {
+                    continue;
                 };
                 match op_name {
                     "add" | "replace" => {
@@ -417,10 +416,7 @@ mod tests {
             .update_work_item(123, &stale_patch, Some(1))
             .await
             .unwrap_err();
-        assert!(matches!(
-            error,
-            AzureError::Http(crate::HttpError::Conflict)
-        ));
+        std::assert_matches!(error, AzureError::Http(crate::HttpError::Conflict));
         let read = client.get_work_item(123, None, None).await.unwrap();
         assert_eq!(read.fields, updated.fields);
         assert_eq!(read.rev, updated.rev);
@@ -448,10 +444,7 @@ mod tests {
             (Ok(updated), Err(error)) | (Err(error), Ok(updated)) => (updated, error),
             other => panic!("expected one success and one conflict, got {other:?}"),
         };
-        assert!(matches!(
-            error,
-            AzureError::Http(crate::HttpError::Conflict)
-        ));
+        std::assert_matches!(error, AzureError::Http(crate::HttpError::Conflict));
         let read = client.get_work_item(123, None, None).await.unwrap();
         assert_eq!(read.fields, updated.fields);
         assert_eq!(read.rev, Some(2));
@@ -468,7 +461,7 @@ mod tests {
             .update_work_item(1, &serde_json::json!([]), None)
             .await
             .unwrap_err();
-        assert!(matches!(err, AzureError::Http(HttpError::Conflict)));
+        std::assert_matches!(err, AzureError::Http(HttpError::Conflict));
     }
 
     #[tokio::test]

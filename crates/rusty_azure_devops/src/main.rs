@@ -40,9 +40,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let modules = create_modules(&config).map_err(|e| {
+    let modules = create_modules(&config).inspect_err(|e| {
         tracing::error!(error=%e, "failed to create modules");
-        e
     })?;
     let handler = AdoMcpHandler::new(
         modules.work_items,

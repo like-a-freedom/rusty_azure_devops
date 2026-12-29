@@ -13,7 +13,7 @@ projects, queries, comments, dashboards, widgets and Azure Repos pull requests.
 Download the binaries and their SHA-256 files from
 [Releases](https://github.com/like-a-freedom/rusty_azure_devops/releases).
 Verify each checksum. Put the executables on your PATH. To build both from
-a checkout with stable Rust, run the following command.
+a checkout with Rust 1.100 or later, run the following command.
 
 ```sh
 cargo build --locked --release -p rusty_azure_devops

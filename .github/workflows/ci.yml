@@ -43,12 +43,12 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        env:
+          CARGO_BUILD_WARNINGS: deny
+        run: cargo clippy --all-targets --all-features --locked
 
       - name: Run tests
-        run: cargo test --all --no-fail-fast
-
-
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Install cargo-llvm-cov
         if: runner.os == 'Linux'

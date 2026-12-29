@@ -9,12 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- MCP Skills discovery and five task references. CLI users can load one reference with `skills get --ref`.
+- MCP Skills discovery and five task references. CLI users can load one reference with `skills get core --ref references/commands.md`.
 - Stdio checks for tool names, argument validation, effect annotations and structured errors.
 - Loopback tests for SDK routes, comment pagination and guarded relation changes.
 
 ### Changed
 
+- Both crates now require Rust 1.100 or later. CI enforces warning-free builds through Cargo.
 - All 51 tools reject unknown top-level arguments. WorkItem failures include a reason and recovery hint.
 - `WorkItemOperations::create_work_item` returns `CreateWorkItemError`. A failed follow-up comment preserves the created ID.
 - SDK writes stop after an ambiguous response. Reads verify returned identities and report incomplete discussions.

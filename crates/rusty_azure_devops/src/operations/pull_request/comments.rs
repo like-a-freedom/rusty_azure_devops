@@ -429,13 +429,12 @@ fn require_author(comment: &ReviewComment, identity: &str) -> Result<(), PrError
         .as_ref()
         .map(|author| author.id.as_str())
         .unwrap_or("");
-    if !author.eq_ignore_ascii_case(identity) {
-        return Err(PrError::new(
+    author.eq_ignore_ascii_case(identity).ok_or_else(|| {
+        PrError::new(
             PrReason::AccessDenied,
             "only the authenticated author can modify this comment",
-        ));
-    }
-    Ok(())
+        )
+    })
 }
 
 async fn readback_after_delete(

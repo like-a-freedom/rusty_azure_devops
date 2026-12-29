@@ -93,11 +93,9 @@ async fn invalid_write_identity_is_ambiguous_and_never_replayed() {
         } else {
             client.update_work_item(42, &patch, None).await
         };
-        assert!(
-            matches!(
-                result,
-                Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
-            ),
+        std::assert_matches!(
+            result,
+            Err(AzureError::Http(HttpError::WriteOutcomeUnknown)),
             "{result:?}"
         );
     }

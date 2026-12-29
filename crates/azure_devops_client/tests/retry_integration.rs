@@ -87,10 +87,10 @@ async fn retry_stops_when_transient_failure_becomes_not_found() {
         .build()
         .expect("loopback HTTP mock endpoint");
     let res = client.list_projects().await;
-    assert!(matches!(
+    std::assert_matches!(
         res,
         Err(azure_devops_client::AzureError::Http(
             azure_devops_client::HttpError::NotFound
         ))
-    ));
+    );
 }

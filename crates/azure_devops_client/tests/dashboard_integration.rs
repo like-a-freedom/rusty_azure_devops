@@ -80,8 +80,7 @@ async fn dispatch_count(server: &MockServer) -> usize {
     server
         .received_requests()
         .await
-        .map(|requests| requests.len())
-        .unwrap_or_default()
+        .map_or_default(|requests| requests.len())
 }
 
 async fn server_with_delayed_body(delay: Duration) -> (String, tokio::task::JoinHandle<()>) {
@@ -917,7 +916,7 @@ async fn throttled_read_reports_retry_after_without_exceeding_the_deadline() {
         .await
         .expect_err("429");
     assert_eq!(error.kind(), DashboardClientErrorKind::Throttled);
-    assert_eq!(error.retry_after(), Some(Duration::from_secs(3600)));
+    assert_eq!(error.retry_after(), Some(Duration::from_hours(1)));
     assert_eq!(
         dispatch_count(&server).await,
         1,
@@ -1127,7 +1126,7 @@ async fn widget_patch_body_keeps_addressing_facts_and_chosen_fields() {
         )
         .await
         .expect("patch");
-    assert!(matches!(applied, Mutation::Applied(_)));
+    std::assert_matches!(applied, Mutation::Applied(_));
     server.verify().await;
 
     let requests = server.received_requests().await.expect("requests");

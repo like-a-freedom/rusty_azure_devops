@@ -20,13 +20,11 @@ async fn update_conflict_returns_error() {
         .expect("loopback HTTP mock endpoint");
     let patch = serde_json::json!([{ "op":"add", "path":"/fields/System.Title", "value":"x" }]);
     let res = client.update_work_item(42, &patch, Some(1)).await;
-    assert!(
-        matches!(
-            res,
-            Err(azure_devops_client::AzureError::Http(
-                azure_devops_client::HttpError::Conflict
-            ))
-        ),
+    std::assert_matches!(
+        res,
+        Err(azure_devops_client::AzureError::Http(
+            azure_devops_client::HttpError::Conflict
+        )),
         "{res:?}"
     );
 }

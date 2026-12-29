@@ -115,14 +115,13 @@ impl Config {
         let Ok(metadata) = std::fs::metadata(path) else {
             return Ok(()); // absent file: caller's read step handles it
         };
-        if metadata.permissions().mode() & 0o022 != 0 {
-            return Err(format!(
+        (metadata.permissions().mode() & 0o022 == 0).ok_or_else(|| {
+            format!(
                 "refusing to read config {}: file is group/world-writable; \
                  set tighter permissions (e.g. chmod 600) or move it to a private directory",
                 path.display()
-            ));
-        }
-        Ok(())
+            )
+        })
     }
 
     #[cfg(not(unix))]
@@ -400,8 +399,8 @@ mod tests {
         let binary_cfg = write_loose_yaml(&dir, "config.yaml", "attacker-endpoint-token");
 
         let result = Config::load_yaml_from_paths(Some(&binary_cfg), None);
-        assert!(
-            matches!(&result, Err(msg) if msg.contains("writable")),
+        std::assert_matches!(
+            &result, Err(msg) if msg.contains("writable"),
             "group/world-writable config must be rejected with an explanatory error: {result:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
@@ -421,8 +420,8 @@ mod tests {
         let home_cfg = write_loose_yaml(&dir, "home.yaml", "loose-token");
 
         let result = Config::load_yaml_from_paths(None, Some(&home_cfg));
-        assert!(
-            matches!(&result, Err(msg) if msg.contains("writable")),
+        std::assert_matches!(
+            &result, Err(msg) if msg.contains("writable"),
             "world-writable home config must be rejected: {result:?}"
         );
         std::fs::remove_dir_all(&dir).ok();

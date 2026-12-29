@@ -1100,7 +1100,6 @@ impl DashboardOperations {
         };
         if dashboard.scope_kind.is_some() {
             return (observed_scope(scope.project_id(), dashboard)? == *scope)
-                .then_some(())
                 .ok_or_else(scope_mismatch);
         }
 
@@ -1127,9 +1126,7 @@ impl DashboardOperations {
                     dashboard.id
                 ))
             })?;
-        (observed_scope(scope.project_id(), entry)? == *scope)
-            .then_some(())
-            .ok_or_else(scope_mismatch)
+        (observed_scope(scope.project_id(), entry)? == *scope).ok_or_else(scope_mismatch)
     }
 
     /// The complete widget collection of a dashboard.
@@ -1430,23 +1427,15 @@ fn layout_conflict(position: Position, size: Size) -> DashboardError {
 }
 
 fn validate_position(position: Position) -> Result<(), DashboardError> {
-    if !position_is_valid(position) {
-        return Err(DashboardError::invalid_input(
-            "position",
-            "row and column must be between 0 and 999",
-        ));
-    }
-    Ok(())
+    position_is_valid(position).ok_or_else(|| {
+        DashboardError::invalid_input("position", "row and column must be between 0 and 999")
+    })
 }
 
 fn validate_size(size: Size) -> Result<(), DashboardError> {
-    if !size_is_valid(size) {
-        return Err(DashboardError::invalid_input(
-            "size",
-            "rows and columns must be between 1 and 1000",
-        ));
-    }
-    Ok(())
+    size_is_valid(size).ok_or_else(|| {
+        DashboardError::invalid_input("size", "rows and columns must be between 1 and 1000")
+    })
 }
 
 fn validate_settings(settings: &str) -> Result<(), DashboardError> {
@@ -2493,16 +2482,14 @@ mod tests {
     // -- mutation tests ------------------------------------------------------
 
     fn many_widgets(count: usize) -> Vec<WidgetRecord> {
-        (0..count)
-            .map(|index| {
-                wire_widget(
-                    &format!("10000000-0000-4000-8000-{index:012x}"),
-                    &format!("Widget {index}"),
-                    Some((index as i32, 0)),
-                    Some("3"),
-                )
-            })
-            .collect()
+        Vec::from_fn(count, |index| {
+            wire_widget(
+                &format!("10000000-0000-4000-8000-{index:012x}"),
+                &format!("Widget {index}"),
+                Some((index as i32, 0)),
+                Some("3"),
+            )
+        })
     }
 
     /// A team scope is verified with Core before the POST, so a mistyped team

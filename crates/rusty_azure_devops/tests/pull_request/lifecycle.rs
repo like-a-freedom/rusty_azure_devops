@@ -414,8 +414,7 @@ async fn auto_complete_identity() {
         .data
         .auto_complete_set_by
         .as_ref()
-        .map(|id| id.id.clone())
-        .unwrap_or_default();
+        .map_or_default(|id| id.id.clone());
 
     let disabled = ops
         .set_pull_request_auto_complete(SetPullRequestAutoCompleteParams {

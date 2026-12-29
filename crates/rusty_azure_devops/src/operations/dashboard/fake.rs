@@ -284,8 +284,7 @@ impl DashboardClient for FakeDashboardClient {
         let value = widgets
             .iter()
             .find(|(id, _)| id.eq_ignore_ascii_case(dashboard_id))
-            .map(|(_, items)| items.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, items)| items.clone());
         Ok(value)
     }
 

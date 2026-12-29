@@ -321,7 +321,7 @@ fn render_diff_with_headers(
     if old.contains(&0) || new.contains(&0) {
         return FileDiffContent::omitted("binary");
     }
-    let (Ok(old_str), Ok(new_str)) = (std::str::from_utf8(old), std::str::from_utf8(new)) else {
+    let (Ok(old_str), Ok(new_str)) = (str::from_utf8(old), str::from_utf8(new)) else {
         return FileDiffContent::omitted("non_utf8");
     };
     if is_lfs_pointer(old_str) || is_lfs_pointer(new_str) {

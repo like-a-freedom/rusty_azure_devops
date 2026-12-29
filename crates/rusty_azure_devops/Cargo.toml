@@ -3,6 +3,7 @@ name = "rusty_azure_devops"
 description = "MCP server and CLI for Azure DevOps Services and Server work items, projects, queries, comments, dashboards, widgets, and pull requests."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true

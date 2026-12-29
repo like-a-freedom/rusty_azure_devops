@@ -100,8 +100,7 @@ impl WorkItemOperations {
             || p.fields
                 .extra
                 .as_ref()
-                .map(|m| m.contains_key("System.Title"))
-                .unwrap_or(false);
+                .is_some_and(|m| m.contains_key("System.Title"));
         if !has_title {
             return Err(AzureError::Http(HttpError::decode(
                 "missing required field System.Title",

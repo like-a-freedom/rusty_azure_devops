@@ -160,7 +160,7 @@ pub(crate) fn work_item_http_builder() -> reqwest::ClientBuilder {
         .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
+        .read_timeout(Duration::from_mins(1))
 }
 
 /// Production on-prem fallback for reads and Comment writes.
@@ -467,7 +467,7 @@ mod tests {
     #[tokio::test]
     async fn noop_fallback_returns_not_implemented() {
         let result = NoOpFallback.get("_apis/projects").await;
-        assert!(matches!(result, Err(AzureError::NotImplemented)));
+        std::assert_matches!(result, Err(AzureError::NotImplemented));
     }
 
     #[test]

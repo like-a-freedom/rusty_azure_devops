@@ -811,10 +811,7 @@ async fn skill_discovery_exposes_metadata_then_one_verified_file_at_a_time() {
         let result = assert_ok(response, "skill metadata");
         assert_eq!(result["resultType"], "complete");
         assert!(result["ttlMs"].is_u64());
-        assert!(matches!(
-            result["cacheScope"].as_str(),
-            Some("public" | "private")
-        ));
+        std::assert_matches!(result["cacheScope"].as_str(), Some("public" | "private"));
         assert!(!result.to_string().contains("---\\n"));
     }
     let skill = &get["result"]["skill"];

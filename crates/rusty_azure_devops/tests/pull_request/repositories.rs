@@ -134,16 +134,14 @@ async fn request_timeout_uses_budget_remaining_after_gate_wait() {
 }
 
 fn branch_fixtures(count: usize, prefix: &str) -> Vec<serde_json::Value> {
-    (0..count)
-        .map(|index| {
-            let name = format!("refs/heads/{prefix}b-{index:03}");
-            let mut id = String::from("0123456789abcdef0123456789abcdef01234567");
-            // Vary the last character so every object id stays a valid SHA-1.
-            let suffix = format!("{index:03x}");
-            id.replace_range(37..40, &suffix);
-            json!({"name": name, "objectId": id})
-        })
-        .collect()
+    Vec::from_fn(count, |index| {
+        let name = format!("refs/heads/{prefix}b-{index:03}");
+        let mut id = String::from("0123456789abcdef0123456789abcdef01234567");
+        // Vary the last character so every object id stays a valid SHA-1.
+        let suffix = format!("{index:03x}");
+        id.replace_range(37..40, &suffix);
+        json!({"name": name, "objectId": id})
+    })
 }
 
 #[tokio::test]

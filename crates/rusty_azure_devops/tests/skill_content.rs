@@ -52,7 +52,7 @@ fn documented_reason_tokens_match_the_error_envelope() {
     let commands = core_reference("references/commands.md");
 
     // The token list, as the skill states it.
-    let listed: Vec<String> = commands
+    let listed: std::collections::BTreeSet<_> = commands
         .split("stable token:")
         .nth(1)
         .expect("the skill lists the stable reason tokens")
@@ -61,36 +61,21 @@ fn documented_reason_tokens_match_the_error_envelope() {
         .expect("the token list ends at a sentence")
         .split(',')
         .filter_map(|token| token.split('`').nth(1))
-        .map(str::to_string)
         .collect();
-    assert!(
-        listed.len() >= 7,
-        "expected the skill to list every reason token, got {listed:?}"
-    );
-
-    for token in &listed {
-        // `CommandError` stores its reason as a `&'static str`, so the
-        // token read out of the skill has to outlive the call. Leaking it
-        // is fine for a test.
-        let reason: &'static str = Box::leak(token.clone().into_boxed_str());
+    let cases = [
+        ("missing_value", 1),
+        ("confirmation_required", 3),
+        ("validation_failed", 1),
+        ("not_logged_in", 1),
+        ("io_error", 1),
+        ("skill_not_found", 1),
+        ("reference_not_found", 1),
+    ];
+    assert_eq!(listed, cases.iter().map(|(reason, _)| *reason).collect());
+    for (reason, expected) in cases {
         let error = CommandError::new(reason, String::new(), String::new());
-        let expected = if token == "confirmation_required" {
-            3
-        } else {
-            1
-        };
-        assert_eq!(
-            error.exit_code, expected,
-            "the skill must state the right exit code for {token}"
-        );
+        assert_eq!(error.exit_code, expected, "wrong exit code for {reason}");
     }
-
-    // The two tokens the skills module itself can emit.
-    assert!(listed.iter().any(|t| t == "skill_not_found"), "{listed:?}");
-    assert!(
-        listed.iter().any(|t| t == "reference_not_found"),
-        "{listed:?}"
-    );
 
     // The table must agree with the code about the confirmation code.
     assert!(
@@ -340,8 +325,7 @@ fn every_documented_command_line_parses() {
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default()
+            .map_or_default(|d| d.as_nanos())
     ));
     std::fs::create_dir_all(&home).expect("temp HOME");
 

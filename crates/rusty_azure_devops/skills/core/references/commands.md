@@ -85,8 +85,9 @@ For automation, prefer the environment variable or `--token-stdin` over
 
 ## JSON output
 
-`--json` shapes the **runtime** errors: they go to stderr as
-`{"ok":false,"reason","detail","hint"}` and stdout stays empty. The `reason`
+For `login`, `logout` and `skills`, `--json` writes operational errors to
+stderr. The error object contains `ok: false`, `reason`, `detail` and `hint`.
+Stdout stays empty. The `reason`
 is a stable token: `missing_value`, `confirmation_required`,
 `validation_failed`, `not_logged_in`, `io_error`, `skill_not_found`,
 `reference_not_found`. The exit code is 1, except `confirmation_required`,
@@ -99,10 +100,10 @@ stderr with exit code 2, with or without `--json`.
 
 Success output uses `{"ok":true,...}` for the CLI-only commands (`login`,
 `logout`, `skills`). The WorkItem commands that mirror an MCP tool return the
-bare result object.
+bare result object. A WorkItem failure can write plain text to stderr even
+with `--json`. Check the exit code before parsing stdout.
 
-The dashboard and pull request commands are the exception: their `--json`
-output is the shared envelope `{"ok":true,"data":...}` on stdout and, for a
+Dashboard and pull request commands with `--json` use `{"ok":true,"data":...}` on stdout and, for a
 refusal, `{"ok":false,"reason","detail","hint","write_outcome"?,
 "retry_after_seconds"?}` on stderr with an empty stdout. That is the same
 object the MCP tools return, so an agent can use one parser for both. `write_outcome` is `not_applied`,

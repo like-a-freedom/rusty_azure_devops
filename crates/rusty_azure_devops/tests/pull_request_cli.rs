@@ -54,8 +54,8 @@ fn run_with_env(server: &MockServer, args: &[&str], envs: &[(&str, &str)]) -> Ru
     let output = command.output().expect("run ado-cli");
     Run {
         status: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-        stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+        stdout: String::from_utf8_lossy_owned(output.stdout),
+        stderr: String::from_utf8_lossy_owned(output.stderr),
     }
 }
 
