@@ -4,14 +4,9 @@ use rmcp::model::{
     CallToolResult, GetSkillRequestParams, GetSkillResult, ListResourcesResult, ListSkillsResult,
     PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
 };
-use rmcp::{ErrorData, RoleServer, service::RequestContext};
-
-use rmcp::{tool, tool_handler, tool_router};
-use schemars::{JsonSchema, Schema, SchemaGenerator};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
-use std::borrow::Cow;
-use std::future::Future;
+use rmcp::{ErrorData, RoleServer, service::RequestContext, tool, tool_handler, tool_router};
+use schemars::JsonSchema;
+use serde::Serialize;
 
 use crate::domain::pull_request::{
     AbandonPullRequestParams, AddPullRequestReviewerParams, CompletePullRequestParams,
@@ -32,7 +27,12 @@ use crate::operations::{
     QueryOperations, WorkItemOperations,
 };
 
+mod arguments;
 mod skills;
+mod work_item;
+
+use arguments::{Arguments, DashboardParameters, PullRequestParameters};
+pub use work_item::{WorkItemFailure, WorkItemToolResult};
 
 /// Single source of truth for MCP tool names. The parity test in
 /// `tests/schema_validation.rs` asserts that every CLI command maps to a
@@ -239,79 +239,6 @@ fn envelope_json<T: Serialize>(envelope: DashboardToolResult<T>) -> serde_json::
     })
 }
 
-/// Capture dashboard DTO decoding failures so they can use the same structured
-/// result envelope as domain validation errors. The schema remains the DTO's
-/// schema, so the public MCP contract is unchanged.
-struct DashboardParameters<T>(Result<T, DashboardError>);
-
-fn reject_implicit_nulls(value: &serde_json::Value, path: &str) -> Result<(), DashboardError> {
-    match value {
-        serde_json::Value::Null if path.ends_with(".configuration.settings") => Ok(()),
-        serde_json::Value::Null => Err(DashboardError::invalid_input(
-            path,
-            "must be omitted instead of null",
-        )),
-        serde_json::Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                reject_implicit_nulls(item, &format!("{path}[{index}]"))?;
-            }
-            Ok(())
-        }
-        serde_json::Value::Object(fields) => {
-            for (name, value) in fields {
-                reject_implicit_nulls(value, &format!("{path}.{name}"))?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
-impl<'de, T> Deserialize<'de> for DashboardParameters<T>
-where
-    T: DeserializeOwned,
-{
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let params = reject_implicit_nulls(&value, "arguments").and_then(|()| {
-            serde_json::from_value(value).map_err(|error| {
-                DashboardError::invalid_input(
-                    "arguments",
-                    format!("cannot decode arguments: {error}"),
-                )
-            })
-        });
-        Ok(Self(params))
-    }
-}
-
-impl<T: JsonSchema> JsonSchema for DashboardParameters<T> {
-    fn schema_name() -> Cow<'static, str> {
-        T::schema_name()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        T::json_schema(generator)
-    }
-}
-
-async fn dashboard_call<T, R, F, Fut>(
-    params: Result<T, DashboardError>,
-    operation: F,
-) -> Result<R, DashboardError>
-where
-    F: FnOnce(T) -> Fut,
-    Fut: Future<Output = Result<R, DashboardError>>,
-{
-    match params {
-        Ok(params) => operation(params).await,
-        Err(error) => Err(error),
-    }
-}
-
 fn pull_request_result<T: Serialize + JsonSchema>(result: Result<T, PrError>) -> CallToolResult {
     match result {
         Ok(data) => CallToolResult::structured(pull_request_envelope_json(
@@ -347,74 +274,6 @@ fn pull_request_envelope_json<T: Serialize>(
             "hint": "Read the target to verify its state before attempting another write.",
         })
     })
-}
-
-/// Capture pull request DTO decoding failures so they use the shared
-/// structured refusal envelope while keeping the DTO's schema.
-struct PullRequestParameters<T>(Result<T, PrError>);
-
-fn reject_pull_request_nulls(value: &serde_json::Value, path: &str) -> Result<(), PrError> {
-    match value {
-        serde_json::Value::Null => Err(PrError::invalid_input(
-            path,
-            "must be omitted instead of null",
-        )),
-        serde_json::Value::Array(items) => {
-            for (index, item) in items.iter().enumerate() {
-                reject_pull_request_nulls(item, &format!("{path}[{index}]"))?;
-            }
-            Ok(())
-        }
-        serde_json::Value::Object(fields) => {
-            for (name, value) in fields {
-                reject_pull_request_nulls(value, &format!("{path}.{name}"))?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
-impl<'de, T> Deserialize<'de> for PullRequestParameters<T>
-where
-    T: DeserializeOwned,
-{
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let params = reject_pull_request_nulls(&value, "arguments").and_then(|()| {
-            serde_json::from_value(value).map_err(|error| {
-                PrError::invalid_input("arguments", format!("cannot decode arguments: {error}"))
-            })
-        });
-        Ok(Self(params))
-    }
-}
-
-impl<T: JsonSchema> JsonSchema for PullRequestParameters<T> {
-    fn schema_name() -> Cow<'static, str> {
-        T::schema_name()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        T::json_schema(generator)
-    }
-}
-
-async fn pull_request_call<T, R, F, Fut>(
-    params: Result<T, PrError>,
-    operation: F,
-) -> Result<R, PrError>
-where
-    F: FnOnce(T) -> Fut,
-    Fut: Future<Output = Result<R, PrError>>,
-{
-    match params {
-        Ok(params) => operation(params).await,
-        Err(error) => Err(error),
-    }
 }
 
 #[derive(Clone)]
@@ -458,6 +317,7 @@ impl AdoMcpHandler {
     #[tool(
         name = "get_status",
         description = "Check connectivity, project count, and the configured default project.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<StatusResult>>(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -467,19 +327,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn get_status(
         &self,
-        params: Parameters<GetStatusParams>,
-    ) -> Result<Json<StatusResult>, String> {
-        Ok(Json(
-            self.projects
-                .get_status(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<GetStatusParams>>,
+    ) -> Result<Json<StatusResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.projects.get_status(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "list_projects",
         description = "List Azure DevOps projects with optional pagination.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<ListProjectsResult>>(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -489,19 +349,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn list_projects(
         &self,
-        params: Parameters<ListProjectsParams>,
-    ) -> Result<Json<ListProjectsResult>, String> {
-        Ok(Json(
-            self.projects
-                .list_projects(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<ListProjectsParams>>,
+    ) -> Result<Json<ListProjectsResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.projects.list_projects(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "create_work_item",
-        description = "Create a work item with fields including System.Title, optional relations and follow-up comments. After an uncertain outcome, use search_work_items before retrying.",
+        description = "Create a work item with fields including System.Title, optional relations and follow-up comments. If a comment fails, keep the returned work_item_id. For an uncertain creation, use search_work_items before retrying.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<CreateWorkItemResult>>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -511,19 +371,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn create_work_item(
         &self,
-        params: Parameters<CreateWorkItemParams>,
-    ) -> Result<Json<CreateWorkItemResult>, String> {
-        Ok(Json(
-            self.work_items
-                .create_work_item(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<CreateWorkItemParams>>,
+    ) -> Result<Json<CreateWorkItemResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.work_items.create_work_item(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "update_work_item",
         description = "Apply JSON Patch or replace tags. Read the work item with get_work_item and pass its revision as expected_rev. After a conflict, read again before editing.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<GetWorkItemResult>>(),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -533,19 +393,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn update_work_item(
         &self,
-        params: Parameters<UpdateWorkItemParams>,
-    ) -> Result<Json<GetWorkItemResult>, String> {
-        Ok(Json(
-            self.work_items
-                .update_work_item(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<UpdateWorkItemParams>>,
+    ) -> Result<Json<GetWorkItemResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.work_items.update_work_item(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "manage_work_item_link",
         description = "Add or remove a relation from a work item to another work item or a URL.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<ManageWorkItemLinkResult>>(),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -555,19 +415,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn manage_work_item_link(
         &self,
-        params: Parameters<ManageWorkItemLinkParams>,
-    ) -> Result<Json<ManageWorkItemLinkResult>, String> {
-        Ok(Json(
-            self.links
-                .manage_work_item_link(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<ManageWorkItemLinkParams>>,
+    ) -> Result<Json<ManageWorkItemLinkResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.links.manage_work_item_link(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "search_work_items",
         description = "Find work items with ad hoc WIQL. Omitting wiql returns no matches. Request details for fields. For a saved query use get_query_results.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<SearchWorkItemsResult>>(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -577,19 +437,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn search_work_items(
         &self,
-        params: Parameters<SearchWorkItemsParams>,
-    ) -> Result<Json<SearchWorkItemsResult>, String> {
-        Ok(Json(
-            self.work_items
-                .search_work_items(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<SearchWorkItemsParams>>,
+    ) -> Result<Json<SearchWorkItemsResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.work_items.search_work_items(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "get_work_item",
         description = "Read a work item by ID. Request extra fields, relations, or discussion when needed.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<GetWorkItemResult>>(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -599,19 +459,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn get_work_item(
         &self,
-        params: Parameters<GetWorkItemParams>,
-    ) -> Result<Json<GetWorkItemResult>, String> {
-        Ok(Json(
-            self.work_items
-                .get_work_item(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<GetWorkItemParams>>,
+    ) -> Result<Json<GetWorkItemResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.work_items.get_work_item(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "get_workitem_comments",
         description = "Read work item discussion with authors and timestamps. For pull request review use list_pull_request_threads.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<GetWorkitemCommentsResult>>(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -621,19 +481,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn get_workitem_comments(
         &self,
-        params: Parameters<GetWorkitemCommentsParams>,
-    ) -> Result<Json<GetWorkitemCommentsResult>, String> {
-        Ok(Json(
-            self.comments
-                .get_workitem_comments(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<GetWorkitemCommentsParams>>,
+    ) -> Result<Json<GetWorkitemCommentsResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.comments.get_workitem_comments(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "get_query_results",
         description = "Run a saved query by URL or project and query_id. Page through IDs with offset and limit. For ad hoc WIQL use search_work_items.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<GetQueryResult>>(),
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -643,19 +503,19 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn get_query_results(
         &self,
-        params: Parameters<GetQueryParams>,
-    ) -> Result<Json<GetQueryResult>, String> {
-        Ok(Json(
-            self.queries
-                .get_query(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<GetQueryParams>>,
+    ) -> Result<Json<GetQueryResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.queries.get_query(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
         name = "add_comment",
         description = "Post one work item comment. On Server, an unsupported Comments route can fall back to System.History. After a lost response check get_workitem_comments and history before retrying.",
+        output_schema = rmcp::handler::server::tool::schema_for_output::<WorkItemToolResult<AddCommentResult>>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -665,14 +525,13 @@ impl AdoMcpHandler {
     )]
     pub(crate) async fn add_comment(
         &self,
-        params: Parameters<AddCommentParams>,
-    ) -> Result<Json<AddCommentResult>, String> {
-        Ok(Json(
-            self.comments
-                .add_comment(params.0)
-                .await
-                .map_err(|e| e.to_string())?,
-        ))
+        params: Parameters<Arguments<AddCommentParams>>,
+    ) -> Result<Json<AddCommentResult>, WorkItemFailure> {
+        params
+            .0
+            .call(|args| self.comments.add_comment(args))
+            .await
+            .map(Json)
     }
 
     #[tool(
@@ -686,7 +545,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<ListTeamsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| self.dashboards.list_teams(params)).await,
+            params
+                .0
+                .call(|params| self.dashboards.list_teams(params))
+                .await,
         ))
     }
 
@@ -701,7 +563,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<ListDashboardsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| self.dashboards.list_dashboards(params)).await,
+            params
+                .0
+                .call(|params| self.dashboards.list_dashboards(params))
+                .await,
         ))
     }
 
@@ -716,7 +581,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<GetDashboardParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| self.dashboards.get_dashboard(params)).await,
+            params
+                .0
+                .call(|params| self.dashboards.get_dashboard(params))
+                .await,
         ))
     }
 
@@ -731,10 +599,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<CreateDashboardParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.create_dashboard(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.create_dashboard(params))
+                .await,
         ))
     }
 
@@ -749,10 +617,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<UpdateDashboardParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.update_dashboard(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.update_dashboard(params))
+                .await,
         ))
     }
 
@@ -767,10 +635,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<DeleteDashboardParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.delete_dashboard(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.delete_dashboard(params))
+                .await,
         ))
     }
 
@@ -785,10 +653,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<ListDashboardWidgetTypesParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.list_dashboard_widget_types(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.list_dashboard_widget_types(params))
+                .await,
         ))
     }
 
@@ -803,10 +671,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<GetDashboardWidgetParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.get_dashboard_widget(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.get_dashboard_widget(params))
+                .await,
         ))
     }
 
@@ -821,10 +689,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<AddDashboardWidgetParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.add_dashboard_widget(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.add_dashboard_widget(params))
+                .await,
         ))
     }
 
@@ -839,10 +707,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<UpdateDashboardWidgetParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.update_dashboard_widget(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.update_dashboard_widget(params))
+                .await,
         ))
     }
 
@@ -857,10 +725,10 @@ impl AdoMcpHandler {
         params: Parameters<DashboardParameters<DeleteDashboardWidgetParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(dashboard_result(
-            dashboard_call(params.0.0, |params| {
-                self.dashboards.delete_dashboard_widget(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.dashboards.delete_dashboard_widget(params))
+                .await,
         ))
     }
 
@@ -875,10 +743,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListRepositoriesParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_repositories(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_repositories(params))
+                .await,
         ))
     }
 
@@ -893,10 +761,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListBranchesParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_branches(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_branches(params))
+                .await,
         ))
     }
 
@@ -911,10 +779,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_requests(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_requests(params))
+                .await,
         ))
     }
 
@@ -929,10 +797,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<GetPullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.get_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.get_pull_request(params))
+                .await,
         ))
     }
 
@@ -947,10 +815,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<CreatePullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.create_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.create_pull_request(params))
+                .await,
         ))
     }
 
@@ -965,10 +833,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<UpdatePullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.update_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.update_pull_request(params))
+                .await,
         ))
     }
 
@@ -983,10 +851,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<AbandonPullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.abandon_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.abandon_pull_request(params))
+                .await,
         ))
     }
 
@@ -1001,10 +869,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ReactivatePullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.reactivate_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.reactivate_pull_request(params))
+                .await,
         ))
     }
 
@@ -1019,10 +887,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestThreadsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_request_threads(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_request_threads(params))
+                .await,
         ))
     }
 
@@ -1037,10 +905,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<GetPullRequestThreadParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.get_pull_request_thread(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.get_pull_request_thread(params))
+                .await,
         ))
     }
 
@@ -1055,10 +923,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<CreatePullRequestThreadParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.create_pull_request_thread(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.create_pull_request_thread(params))
+                .await,
         ))
     }
 
@@ -1073,10 +941,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ReplyPullRequestCommentParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.reply_pull_request_comment(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.reply_pull_request_comment(params))
+                .await,
         ))
     }
 
@@ -1091,10 +959,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<UpdatePullRequestCommentParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.update_pull_request_comment(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.update_pull_request_comment(params))
+                .await,
         ))
     }
 
@@ -1109,10 +977,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<DeletePullRequestCommentParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.delete_pull_request_comment(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.delete_pull_request_comment(params))
+                .await,
         ))
     }
 
@@ -1127,10 +995,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<UpdatePullRequestThreadParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.update_pull_request_thread(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.update_pull_request_thread(params))
+                .await,
         ))
     }
 
@@ -1145,10 +1013,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestCommitsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_request_commits(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_request_commits(params))
+                .await,
         ))
     }
 
@@ -1163,10 +1031,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestIterationsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_request_iterations(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_request_iterations(params))
+                .await,
         ))
     }
 
@@ -1181,10 +1049,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestChangesParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_request_changes(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_request_changes(params))
+                .await,
         ))
     }
 
@@ -1199,10 +1067,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<GetPullRequestDiffParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.get_pull_request_diff(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.get_pull_request_diff(params))
+                .await,
         ))
     }
 
@@ -1217,10 +1085,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestReviewersParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_request_reviewers(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_request_reviewers(params))
+                .await,
         ))
     }
 
@@ -1235,10 +1103,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<AddPullRequestReviewerParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.add_pull_request_reviewer(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.add_pull_request_reviewer(params))
+                .await,
         ))
     }
 
@@ -1253,10 +1121,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<RemovePullRequestReviewerParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.remove_pull_request_reviewer(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.remove_pull_request_reviewer(params))
+                .await,
         ))
     }
 
@@ -1271,10 +1139,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<VotePullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.vote_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.vote_pull_request(params))
+                .await,
         ))
     }
 
@@ -1289,10 +1157,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<ListPullRequestWorkItemsParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.list_pull_request_work_items(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.list_pull_request_work_items(params))
+                .await,
         ))
     }
 
@@ -1307,10 +1175,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<LinkPullRequestWorkItemParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.link_pull_request_work_item(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.link_pull_request_work_item(params))
+                .await,
         ))
     }
 
@@ -1325,10 +1193,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<UnlinkPullRequestWorkItemParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.unlink_pull_request_work_item(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.unlink_pull_request_work_item(params))
+                .await,
         ))
     }
 
@@ -1343,10 +1211,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<GetPullRequestChecksParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.get_pull_request_checks(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.get_pull_request_checks(params))
+                .await,
         ))
     }
 
@@ -1361,10 +1229,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<SetPullRequestDraftParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.set_pull_request_draft(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.set_pull_request_draft(params))
+                .await,
         ))
     }
 
@@ -1379,10 +1247,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<SetPullRequestAutoCompleteParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.set_pull_request_auto_complete(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.set_pull_request_auto_complete(params))
+                .await,
         ))
     }
 
@@ -1397,10 +1265,10 @@ impl AdoMcpHandler {
         params: Parameters<PullRequestParameters<CompletePullRequestParams>>,
     ) -> Result<CallToolResult, String> {
         Ok(pull_request_written_result(
-            pull_request_call(params.0.0, |params| {
-                self.pull_requests.complete_pull_request(params)
-            })
-            .await,
+            params
+                .0
+                .call(|params| self.pull_requests.complete_pull_request(params))
+                .await,
         ))
     }
 }
@@ -1427,7 +1295,7 @@ impl rmcp::ServerHandler for AdoMcpHandler {
         request: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListSkillsResult, ErrorData> {
-        single_page(request)?;
+        rmcp::handler::server::common::reject_cursor(request.as_ref())?;
         Ok(ListSkillsResult::with_all_items(vec![
             skills::guide()?.manifest.clone(),
         ]))
@@ -1449,7 +1317,7 @@ impl rmcp::ServerHandler for AdoMcpHandler {
         request: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
-        single_page(request)?;
+        rmcp::handler::server::common::reject_cursor(request.as_ref())?;
         Ok(ListResourcesResult::with_all_items(vec![
             skills::guide()?.resource.clone(),
         ]))
@@ -1462,13 +1330,6 @@ impl rmcp::ServerHandler for AdoMcpHandler {
     ) -> Result<ReadResourceResponse, ErrorData> {
         skills::guide()?.read(&request.uri).map(Into::into)
     }
-}
-
-fn single_page(request: Option<PaginatedRequestParams>) -> Result<(), ErrorData> {
-    if request.and_then(|params| params.cursor).is_some() {
-        return Err(ErrorData::invalid_params("Unknown cursor", None));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1539,11 +1400,15 @@ mod tests {
         )
     }
 
+    fn valid<T>(value: T) -> Parameters<Arguments<T>> {
+        Parameters(Arguments(Ok(value)))
+    }
+
     #[tokio::test]
     async fn handler_basic_get_status() {
         let h = test_handler();
         let res = h
-            .get_status(Parameters(GetStatusParams {
+            .get_status(valid(GetStatusParams {
                 show_secrets: None,
                 include_projects: None,
             }))
@@ -1565,7 +1430,7 @@ mod tests {
             relations: None,
             comments: None,
         };
-        let res = h.create_work_item(Parameters(params)).await.unwrap();
+        let res = h.create_work_item(valid(params)).await.unwrap();
         assert_eq!(res.0.id, 123);
     }
 
@@ -1580,7 +1445,7 @@ mod tests {
             include_description: None,
             relations_format: None,
         };
-        let res = h.get_work_item(Parameters(params)).await.unwrap();
+        let res = h.get_work_item(valid(params)).await.unwrap();
         assert_eq!(res.0.id, 123);
         assert!(res.0.comments.is_some());
         let comments = res.0.comments.unwrap();
@@ -1599,7 +1464,7 @@ mod tests {
             include_description: None,
             relations_format: None,
         };
-        let res = h.get_work_item(Parameters(params)).await.unwrap();
+        let res = h.get_work_item(valid(params)).await.unwrap();
         assert_eq!(res.0.id, 123);
         assert!(res.0.comments.is_some());
         let comments = res.0.comments.unwrap();
@@ -1641,7 +1506,7 @@ mod tests {
             include_description: None,
             relations_format: None,
         };
-        let res = h.get_work_item(Parameters(params)).await.unwrap();
+        let res = h.get_work_item(valid(params)).await.unwrap();
         assert_eq!(res.0.id, 9349327);
     }
 
@@ -1651,7 +1516,7 @@ mod tests {
         let params = GetWorkitemCommentsParams {
             id: WorkItemId::Int(123),
         };
-        let res = h.get_workitem_comments(Parameters(params)).await.unwrap();
+        let res = h.get_workitem_comments(valid(params)).await.unwrap();
         assert_eq!(res.0.id, 123);
         assert_eq!(res.0.total, 1);
         assert_eq!(res.0.comments[0].text, "hello");
@@ -1668,7 +1533,7 @@ mod tests {
             link_type: Some("System.LinkTypes.Related".to_string()),
             attributes: None,
         };
-        let res = h.manage_work_item_link(Parameters(params)).await.unwrap();
+        let res = h.manage_work_item_link(valid(params)).await.unwrap();
         assert!(res.0.success);
         assert!(res.0.relations.is_some());
         let rels = res.0.relations.unwrap();
@@ -1681,7 +1546,7 @@ mod tests {
             link_type: None,
             attributes: None,
         };
-        let res2 = h.manage_work_item_link(Parameters(params2)).await.unwrap();
+        let res2 = h.manage_work_item_link(valid(params2)).await.unwrap();
         assert!(res2.0.success);
     }
 
@@ -1706,9 +1571,9 @@ mod tests {
             tags: None,
             expected_rev: None,
         };
-        let res = h.update_work_item(Parameters(params)).await;
+        let res = h.update_work_item(valid(params)).await;
         assert!(res.is_err());
-        let err = res.err().unwrap().to_string();
+        let err = res.err().unwrap().detail;
         assert!(err.contains("missing field `fields`"));
         assert!(err.contains("To add a relation to an existing work item"));
     }
@@ -1720,7 +1585,7 @@ mod tests {
             id: WorkItemId::Int(123),
             text: "handler test comment".into(),
         };
-        let res = h.add_comment(Parameters(params)).await.unwrap();
+        let res = h.add_comment(valid(params)).await.unwrap();
         assert_eq!(res.0.id, 123);
         assert_eq!(res.0.text, "handler test comment");
     }
@@ -1746,7 +1611,7 @@ mod tests {
                 link_type: Some(rel.to_string()),
                 attributes: None,
             };
-            let res = h.manage_work_item_link(Parameters(params)).await.unwrap();
+            let res = h.manage_work_item_link(valid(params)).await.unwrap();
             assert!(res.0.success, "add failed for rel {}", rel);
             let rels = res.0.relations.unwrap_or_default();
             assert!(
@@ -1764,7 +1629,7 @@ mod tests {
             link_type: None,
             attributes: None,
         };
-        let res2 = h.manage_work_item_link(Parameters(params2)).await.unwrap();
+        let res2 = h.manage_work_item_link(valid(params2)).await.unwrap();
         assert!(res2.0.success);
     }
 
@@ -1848,7 +1713,7 @@ mod tests {
             link_type: Some("System.LinkTypes.Remote.Related".to_string()),
             attributes: None,
         };
-        let res = h.manage_work_item_link(Parameters(params)).await.unwrap();
+        let res = h.manage_work_item_link(valid(params)).await.unwrap();
         assert!(res.0.success);
         let rels = res.0.relations.unwrap_or_default();
         assert!(
@@ -1865,9 +1730,9 @@ mod tests {
             link_type: Some("System.LinkTypes.Remote.Related".to_string()),
             attributes: None,
         };
-        let bad_res = h.manage_work_item_link(Parameters(bad_params)).await;
+        let bad_res = h.manage_work_item_link(valid(bad_params)).await;
         assert!(bad_res.is_err());
-        let bad_err = bad_res.err().unwrap();
+        let bad_err = bad_res.err().unwrap().detail;
         assert!(bad_err.contains("suspicious target URL"));
 
         let web_url = "https://example.com/docs/guide".to_string();
@@ -1878,7 +1743,7 @@ mod tests {
             link_type: Some("Hyperlink".to_string()),
             attributes: None,
         };
-        let res2 = h.manage_work_item_link(Parameters(params2)).await.unwrap();
+        let res2 = h.manage_work_item_link(valid(params2)).await.unwrap();
         assert!(res2.0.success);
         let rels2 = res2.0.relations.unwrap_or_default();
         assert!(
@@ -1909,9 +1774,9 @@ mod tests {
             attributes: None,
         };
 
-        let res = h.manage_work_item_link(Parameters(params)).await;
+        let res = h.manage_work_item_link(valid(params)).await;
         assert!(res.is_err());
-        let err = res.err().unwrap();
+        let err = res.err().unwrap().detail;
         assert!(err.contains("missing field `fields`"));
         assert!(err.contains("To add a relation to an existing work item"));
     }
@@ -1929,7 +1794,7 @@ mod tests {
             tags: None,
             expected_rev: None,
         };
-        let res = h.update_work_item(Parameters(params)).await.unwrap();
+        let res = h.update_work_item(valid(params)).await.unwrap();
         let tags_val = res
             .0
             .fields
@@ -1949,7 +1814,7 @@ mod tests {
             tags: None,
             expected_rev: None,
         };
-        let res2 = h.update_work_item(Parameters(params2)).await.unwrap();
+        let res2 = h.update_work_item(valid(params2)).await.unwrap();
         let tags_val2 = res2
             .0
             .fields
@@ -1980,7 +1845,7 @@ mod tests {
             relations: None,
             comments: None,
         };
-        let res = h.create_work_item(Parameters(params)).await.unwrap();
+        let res = h.create_work_item(valid(params)).await.unwrap();
         let est = res
             .0
             .fields
@@ -2000,7 +1865,7 @@ mod tests {
             tags: None,
             expected_rev: None,
         };
-        let res2 = h.update_work_item(Parameters(up_params)).await.unwrap();
+        let res2 = h.update_work_item(valid(up_params)).await.unwrap();
         let est2 = res2
             .0
             .fields
@@ -2020,7 +1885,7 @@ mod tests {
             tags: None,
             expected_rev: None,
         };
-        let res3 = h.update_work_item(Parameters(rm_params)).await.unwrap();
+        let res3 = h.update_work_item(valid(rm_params)).await.unwrap();
         let est3 = res3
             .0
             .fields
@@ -2038,7 +1903,7 @@ mod tests {
     async fn dashboard_tools_report_a_structured_refusal() {
         let h = test_handler();
         let result = h
-            .list_teams(Parameters(DashboardParameters(Ok(ListTeamsParams {
+            .list_teams(Parameters(Arguments(Ok(ListTeamsParams {
                 project: "Demo".into(),
                 offset: None,
                 limit: None,

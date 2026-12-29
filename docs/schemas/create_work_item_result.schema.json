@@ -1,5 +1,48 @@
 {
   "$defs": {
+    "CreateWorkItemResult": {
+      "properties": {
+        "fields": {
+          "$ref": "#/$defs/WorkItemFields"
+        },
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "relations": {
+          "items": {
+            "$ref": "#/$defs/RelationDto"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "enum": [
+        "invalid_input",
+        "comment_unconfirmed",
+        "revision_conflict",
+        "write_outcome_unknown",
+        "not_found",
+        "configuration_error",
+        "unsupported_operation",
+        "upstream_unavailable",
+        "operation_failed"
+      ],
+      "type": "string"
+    },
     "RelationAttributes": {
       "properties": {
         "comment": {
@@ -40,6 +83,39 @@
       ],
       "type": "object"
     },
+    "WorkItemFailure": {
+      "description": "A tool execution failure that clients can act on without parsing prose.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "ok": {
+          "const": false,
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        },
+        "work_item_id": {
+          "description": "Present when creation succeeded but a follow-up comment failed.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "reason",
+        "detail",
+        "hint"
+      ],
+      "type": "object"
+    },
     "WorkItemFields": {
       "additionalProperties": true,
       "properties": {
@@ -62,31 +138,13 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "properties": {
-    "fields": {
-      "$ref": "#/$defs/WorkItemFields"
+  "anyOf": [
+    {
+      "$ref": "#/$defs/CreateWorkItemResult"
     },
-    "id": {
-      "format": "int64",
-      "type": "integer"
-    },
-    "relations": {
-      "items": {
-        "$ref": "#/$defs/RelationDto"
-      },
-      "type": [
-        "array",
-        "null"
-      ]
-    },
-    "url": {
-      "type": "string"
+    {
+      "$ref": "#/$defs/WorkItemFailure"
     }
-  },
-  "required": [
-    "id",
-    "url",
-    "fields"
   ],
   "type": "object"
 }

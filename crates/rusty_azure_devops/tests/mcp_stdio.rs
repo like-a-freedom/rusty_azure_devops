@@ -355,8 +355,8 @@ fn assert_error<'a>(response: &'a Value, code: i64, context: &str) -> &'a Value 
     error
 }
 
-/// Baseline: a legacy host negotiates its own revision, sees the ten tools with
-/// the pre-upgrade read DTO, can call one, and gets only JSON-RPC on stdout.
+/// A legacy host negotiates its own revision, sees the complete tool surface,
+/// invokes a tool and receives only JSON-RPC on stdout.
 #[tokio::test]
 async fn legacy_list_and_status_over_stdio() {
     let mut harness = Harness::start().await;
@@ -487,6 +487,15 @@ async fn legacy_list_and_status_over_stdio() {
     let structured = call_result["structuredContent"]
         .as_object()
         .unwrap_or_else(|| panic!("get_status must return structured content: {call}"));
+    let status_tool = tools.iter().find(|t| t["name"] == "get_status").unwrap();
+    assert!(jsonschema::is_valid(
+        &status_tool["outputSchema"],
+        &call_result["structuredContent"]
+    ));
+    assert_eq!(
+        serde_json::from_str::<Value>(call_result["content"][0]["text"].as_str().unwrap()).unwrap(),
+        call_result["structuredContent"]
+    );
     assert_eq!(structured["status"], "ok");
     assert_eq!(
         structured["project_count"], 0,
@@ -2116,4 +2125,134 @@ async fn hosts_see_the_installed_server_identity_on_both_lifecycles() {
     }
     legacy.shutdown().await;
     modern.shutdown().await;
+}
+
+#[tokio::test]
+async fn tool_failures_have_schema_valid_structured_and_text_results() {
+    let mut harness = Harness::start_with_env(
+        vec![
+            Mock::given(method("PATCH"))
+                .respond_with(ResponseTemplate::new(412).set_body_string("private upstream body")),
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(503).set_body_string("private upstream body")),
+        ],
+        &[],
+    )
+    .await;
+    let meta = Harness::modern_meta();
+    let list = harness.request("tools/list", json!({"_meta":meta})).await;
+    let tools = assert_ok(&list, "tools/list")["tools"].as_array().unwrap();
+    let unknown = harness
+        .request(
+            "tools/call",
+            json!({"_meta":meta,"name":"unknown","arguments":{}}),
+        )
+        .await;
+    assert_error(&unknown, INVALID_PARAMS, "unknown tool");
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let reply = harness
+            .request(
+                "tools/call",
+                json!({"_meta":meta,"name":name,"arguments":{"unexpected_argument":true}}),
+            )
+            .await;
+        let result = assert_ok(&reply, name);
+        assert_eq!(result["isError"], true, "{name}");
+        let data = &result["structuredContent"];
+        assert_eq!(data["reason"], "invalid_input", "{name}: {result}");
+        assert!(
+            jsonschema::is_valid(&tool["outputSchema"], data),
+            "{name}: {result}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),
+            *data
+        );
+    }
+    assert_eq!(harness.backend_calls().await, 0);
+    for (name, args, reason) in [
+        (
+            "update_work_item",
+            json!({"id":42,"tags":"new","expected_rev":1}),
+            "revision_conflict",
+        ),
+        (
+            "create_work_item",
+            json!({"project":"Delivery","type":"Task","fields":{"System.Title":"Test"}}),
+            "write_outcome_unknown",
+        ),
+    ] {
+        let reply = harness
+            .request(
+                "tools/call",
+                json!({"_meta":meta,"name":name,"arguments":args}),
+            )
+            .await;
+        let result = assert_ok(&reply, name);
+        assert_eq!(result["isError"], true);
+        let data = &result["structuredContent"];
+        assert_eq!(data["reason"], reason, "{result}");
+        assert!(data["hint"].is_string());
+        assert!(!result.to_string().contains("private upstream body"));
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert!(jsonschema::is_valid(&tool["outputSchema"], data));
+    }
+    assert_eq!(harness.backend_calls().await, 2);
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_follow_up_comment_preserves_created_id_and_stops_the_sequence() {
+    let mut harness=Harness::start_with(vec![
+        Mock::given(method("POST")).and(path_regex("/comments$"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("private failure")),
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":42,"rev":1,"fields":{"System.Title":"Test"},"url":"https://example.test/workItems/42"
+        }))),
+    ]).await;
+    harness.initialize_legacy(NEWEST_WITH_INITIALIZE).await;
+    let reply=harness.request("tools/call",json!({
+        "name":"create_work_item",
+        "arguments":{"project":"Delivery","type":"Task","fields":{"System.Title":"Test"},"comments":[{"text":"first"},{"text":"second"}]}
+    })).await;
+    let result = assert_ok(&reply, "create followed by failed comment");
+    assert_eq!(result["isError"], true, "{result}");
+    let failure = &result["structuredContent"];
+    assert_eq!(failure["reason"], "comment_unconfirmed", "{failure}");
+    assert_eq!(failure["work_item_id"], 42);
+    assert!(failure["detail"].as_str().unwrap().contains("WorkItem 42"));
+    assert!(
+        failure["hint"]
+            .as_str()
+            .unwrap()
+            .contains("get_workitem_comments")
+    );
+    assert!(!result.to_string().contains("private failure"));
+    assert_eq!(harness.backend_calls().await, 2);
+    let output = work_item_cli(&harness.mock)
+        .args([
+            "create-work-item",
+            "--project",
+            "Delivery",
+            "--type",
+            "Task",
+            "--title",
+            "Test",
+            "--comment",
+            "first",
+            "--comment",
+            "second",
+        ])
+        .output()
+        .await
+        .unwrap();
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        message.contains("WorkItem 42") && message.contains("comment 1"),
+        "{message}"
+    );
+    assert_eq!(harness.backend_calls().await, 4);
+    harness.shutdown().await;
 }

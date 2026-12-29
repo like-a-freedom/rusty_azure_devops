@@ -13,7 +13,7 @@ pub use link::LinkOperations;
 pub use project::ProjectLookup;
 pub use pull_request::{FileDiffContent, PrScope, PullRequestOperations, render_diff};
 pub use query::QueryOperations;
-pub use work_item::WorkItemOperations;
+pub use work_item::{CreateWorkItemError, WorkItemOperations};
 
 #[derive(Debug, Clone, Default)]
 pub struct ServiceConfig {

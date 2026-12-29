@@ -116,6 +116,11 @@ For WorkItem and Comment writes, a `write outcome unknown` error means the
 server may have applied the change. Search for a new WorkItem or read the
 existing WorkItem and its discussion before retrying.
 
+If creation reports a WorkItem ID and an unconfirmed comment number, the
+WorkItem exists. Later comments were not attempted. Check the discussion
+with `ado-cli comments <ID>` and inspect System.History on Server. Post only
+missing comments. Never repeat the create to recover a comment.
+
 ## Command details
 
 ### `ado-cli status`

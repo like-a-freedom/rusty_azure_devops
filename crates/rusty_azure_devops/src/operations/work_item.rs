@@ -7,6 +7,49 @@ use crate::domain::*;
 use super::ServiceConfig;
 use super::helpers::{normalize_description_fields, rewrite_missing_fields_error};
 
+/// Distinguish an uncertain creation from a confirmed creation followed by
+/// a failed comment. Repeating the latter would duplicate the WorkItem.
+#[derive(Debug)]
+pub enum CreateWorkItemError {
+    Create(AzureError),
+    Comment {
+        work_item_id: i64,
+        number: usize,
+        source: AzureError,
+    },
+}
+
+impl From<AzureError> for CreateWorkItemError {
+    fn from(error: AzureError) -> Self {
+        Self::Create(error)
+    }
+}
+
+impl std::fmt::Display for CreateWorkItemError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Create(error) => error.fmt(f),
+            Self::Comment {
+                work_item_id,
+                number,
+                ..
+            } => write!(
+                f,
+                "WorkItem {work_item_id} was created. Could not confirm comment {number}. Check the discussion before posting missing comments. Do not repeat creation."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CreateWorkItemError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(match self {
+            Self::Create(error) => error,
+            Self::Comment { source, .. } => source,
+        })
+    }
+}
+
 /// Work item domain operations: create, update, get, search.
 /// Absorbs Patch Document construction, HTML-to-Markdown conversion,
 /// and comment handling (via separate CommentOperations module).
@@ -32,7 +75,7 @@ impl WorkItemOperations {
     pub async fn create_work_item(
         &self,
         p: CreateWorkItemParams,
-    ) -> Result<CreateWorkItemResult, AzureError> {
+    ) -> Result<CreateWorkItemResult, CreateWorkItemError> {
         let patch_doc = self.build_create_patch(&p)?;
         let wi = self
             .client
@@ -79,18 +122,22 @@ impl WorkItemOperations {
         &self,
         work_item_id: i64,
         comments: Vec<CommentDto>,
-    ) -> Result<(), AzureError> {
-        for c in comments {
+    ) -> Result<(), CreateWorkItemError> {
+        for (index, c) in comments.into_iter().enumerate() {
             let client_comment = Comment {
                 id: c.id,
                 author: c.author,
                 text: c.text,
                 created_at: c.created_at,
             };
-            let _ = self
-                .client
+            self.client
                 .add_comment(work_item_id, &client_comment)
-                .await?;
+                .await
+                .map_err(|source| CreateWorkItemError::Comment {
+                    work_item_id,
+                    number: index + 1,
+                    source,
+                })?;
         }
         Ok(())
     }

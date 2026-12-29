@@ -60,7 +60,7 @@ FR-2: Get Work Item
 - Acceptance: requested fields and supported expansions are returned; unsupported on-prem comments expansion has an actionable alternative.
 
 FR-3: Update Work Item
-- Description: `update_work_item` takes a JSON Patch (add/replace/remove/test operations, etc.) and an optional `expected_rev` parameter (a number). When `expected_rev` is set, the agent includes a `test` op on `/rev` in the JSON Patch for optimistic concurrency; a mismatch returns a `Conflict` error (409 or 412). When `expected_rev` is omitted, the PATCH runs without a preceding test, like a plain PATCH; passing `expected_rev` is recommended to avoid lost updates.
+- Description: `update_work_item` takes a JSON Patch (add/replace/remove/test operations, etc.) and an optional `expected_rev` parameter (a number). When `expected_rev` is set, the SDK adapter includes a `test` op on `/rev` in the JSON Patch for optimistic concurrency; a mismatch returns a `Conflict` error (409 or 412). When `expected_rev` is omitted, the PATCH runs without a preceding test, like a plain PATCH; passing `expected_rev` is recommended to avoid lost updates.
 - Implementation: PATCH `/workitems/{id}?api-version=...` with Content-Type `application/json-patch+json` and, when `expected_rev` is present, `test { "op":"test","path":"/rev","value":<expected_rev> }` as the first operation.
 - Acceptance: on success, the updated WI with an incremented revision is returned; on a rev mismatch, a `Conflict` requiring a fresh read.
 
@@ -301,6 +301,21 @@ Subprocess tests cover initialize, tool discovery, tool calls, and protocol-vers
 
 Reference: https://docs.rs/rmcp/3.15.0/rmcp/
 
+## 7a. WorkItem, project, query and comment tools
+
+Successful calls keep the original object at the root of `structuredContent`.
+Failures set `isError: true` and return `ok: false`, `reason`, `detail` and `hint`.
+The same JSON is available as text. Each output schema accepts either the
+success DTO or a failure. Argument decoding uses `invalid_input`. Operations
+can report `revision_conflict`, `not_found`, `configuration_error`,
+`unsupported_operation`, `upstream_unavailable`, `operation_failed` or
+`write_outcome_unknown`. Unknown tool names remain JSON-RPC errors.
+
+If a comment fails after creation, stop the sequence. Return
+`comment_unconfirmed` with the created `work_item_id` and the one-based
+comment position in the detail. The CLI reports the same ID and position on
+stderr and exits 1. Never create a second WorkItem to reconcile a comment.
+
 ## 7b. Dashboard tool contracts
 
 The eleven dashboard tools publish, per tool, an `inputSchema` generated from the
@@ -342,11 +357,11 @@ Examples (descriptive):
 
 `create_work_item` — input:
 ```json
-{ "project": "string", "type": "string", "fields": {"System.Title": "...", "Custom.Foo":"..."}, "relations": [...], "comments": [ { "author": "...", "text": "..." } ] }
+{ "project": "Demo", "type": "Task", "fields": {"System.Title": "Verify build"}, "comments": [{"text": "Ready for review"}] }
 ```
 output:
 ```json
-{ "id": 123, "url": "https://...", "fields": {...} }
+{ "id": 123, "url": "workitems/123", "fields": {"System.Title": "Verify build"} }
 ```
 
 Comments: MCP reads and writes comments through the Work Item Comments API (the preferred way). Behavior:

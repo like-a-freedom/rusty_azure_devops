@@ -36,30 +36,88 @@
         "created_at"
       ],
       "type": "object"
+    },
+    "GetWorkitemCommentsResult": {
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/CommentDto"
+          },
+          "type": "array"
+        },
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "comments",
+        "total"
+      ],
+      "type": "object"
+    },
+    "Reason": {
+      "enum": [
+        "invalid_input",
+        "comment_unconfirmed",
+        "revision_conflict",
+        "write_outcome_unknown",
+        "not_found",
+        "configuration_error",
+        "unsupported_operation",
+        "upstream_unavailable",
+        "operation_failed"
+      ],
+      "type": "string"
+    },
+    "WorkItemFailure": {
+      "description": "A tool execution failure that clients can act on without parsing prose.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "ok": {
+          "const": false,
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        },
+        "work_item_id": {
+          "description": "Present when creation succeeded but a follow-up comment failed.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "reason",
+        "detail",
+        "hint"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "properties": {
-    "comments": {
-      "items": {
-        "$ref": "#/$defs/CommentDto"
-      },
-      "type": "array"
+  "anyOf": [
+    {
+      "$ref": "#/$defs/GetWorkitemCommentsResult"
     },
-    "id": {
-      "format": "int64",
-      "type": "integer"
-    },
-    "total": {
-      "format": "uint",
-      "minimum": 0,
-      "type": "integer"
+    {
+      "$ref": "#/$defs/WorkItemFailure"
     }
-  },
-  "required": [
-    "id",
-    "comments",
-    "total"
   ],
   "type": "object"
 }

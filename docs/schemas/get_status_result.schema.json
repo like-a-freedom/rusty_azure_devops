@@ -15,6 +15,20 @@
       ],
       "type": "object"
     },
+    "Reason": {
+      "enum": [
+        "invalid_input",
+        "comment_unconfirmed",
+        "revision_conflict",
+        "write_outcome_unknown",
+        "not_found",
+        "configuration_error",
+        "unsupported_operation",
+        "upstream_unavailable",
+        "operation_failed"
+      ],
+      "type": "string"
+    },
     "StatusConfigDto": {
       "properties": {
         "ado_base_url": {
@@ -37,45 +51,89 @@
         "token_present"
       ],
       "type": "object"
+    },
+    "StatusResult": {
+      "properties": {
+        "config": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StatusConfigDto"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default_project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/ProjectDto"
+          },
+          "type": "array"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "project_count",
+        "projects"
+      ],
+      "type": "object"
+    },
+    "WorkItemFailure": {
+      "description": "A tool execution failure that clients can act on without parsing prose.",
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "ok": {
+          "const": false,
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        },
+        "work_item_id": {
+          "description": "Present when creation succeeded but a follow-up comment failed.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "reason",
+        "detail",
+        "hint"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "properties": {
-    "config": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/StatusConfigDto"
-        },
-        {
-          "type": "null"
-        }
-      ]
+  "anyOf": [
+    {
+      "$ref": "#/$defs/StatusResult"
     },
-    "default_project": {
-      "type": [
-        "string",
-        "null"
-      ]
-    },
-    "project_count": {
-      "format": "uint",
-      "minimum": 0,
-      "type": "integer"
-    },
-    "projects": {
-      "items": {
-        "$ref": "#/$defs/ProjectDto"
-      },
-      "type": "array"
-    },
-    "status": {
-      "type": "string"
+    {
+      "$ref": "#/$defs/WorkItemFailure"
     }
-  },
-  "required": [
-    "status",
-    "project_count",
-    "projects"
   ],
   "type": "object"
 }

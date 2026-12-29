@@ -887,7 +887,11 @@ fn work_item_schemas_match_the_published_contract() {
     fn pair<I: schemars::JsonSchema + 'static, O: schemars::JsonSchema + 'static>(
         name: &'static str,
     ) -> (&'static str, Value, Value) {
-        (name, tool_input_schema::<I>(), tool_output_schema::<O>())
+        (
+            name,
+            tool_input_schema::<I>(),
+            tool_output_schema::<rusty_azure_devops::tools::WorkItemToolResult<O>>(),
+        )
     }
     check_published_schemas([
         pair::<GetStatusParams, StatusResult>("get_status"),
