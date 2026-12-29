@@ -257,3 +257,11 @@ cargo llvm-cov -p rusty_azure_devops --lcov --output-path lcov.info --target-dir
 - [Clap CLI Framework](https://docs.rs/clap/latest/clap/)
 - [Rust Error Handling Patterns](https://docs.rs/anyhow/latest/anyhow/)
 - [Rust Testing Guide](https://doc.rust-lang.org/book/ch11-00-testing.html)
+
+## Local Cargo commands
+
+- For local Rust builds, checks, tests, and lints that call Cargo directly, use the `cargo gc` CLI (for example, `cargo gc build`, `cargo gc check`, `cargo gc test`, and `cargo gc clippy`). Preserve the documented arguments and use project-specific wrappers where required.
+
+## Deep research
+
+For deep research, use `keenable` CLI for web sources and `giftsofprometheus` CLI alongside it when AI engineering talks and transcripts are relevant. Follow the `keenable-cli` and `giftsofprometheus` skills for usage.

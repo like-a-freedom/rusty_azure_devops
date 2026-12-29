@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="282" viewBox="0 0 1200 282" role="img" aria-labelledby="name description">
+  <title id="name">Azure DevOps • CLI and MCP server</title>
+  <desc id="description">A terminal prompt linked to a branching repository. Built in Rust for Services and Server.</desc>
+  <defs>
+    <linearGradient id="base" x2="1" y2=".25">
+      <stop stop-color="#081629"/><stop offset="1" stop-color="#102d54"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#166fe1" stop-opacity=".55"/><stop offset="1" stop-color="#166fe1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="edge" x2=".95" y2=".85">
+      <stop stop-color="#78f8ed"/><stop offset=".62" stop-color="#56abff"/><stop offset="1" stop-color="#8f82ff"/>
+    </linearGradient>
+    <linearGradient id="pane" x2=".8" y2="1">
+      <stop stop-color="#15375d"/><stop offset="1" stop-color="#081833"/>
+    </linearGradient>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#90cfff" opacity=".27"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="282" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="282" fill="url(#base)"/>
+    <ellipse cx="898" cy="160" rx="386" ry="260" fill="url(#light)"/>
+    <path d="M624 0H1200V282H624Z" fill="url(#grid)"/>
+    <g fill="none" stroke="#477cb6" stroke-width="2" opacity=".56">
+      <path d="M650 211H721Q741 211 741 191V167Q741 147 761 147H800M1026 99H1090Q1110 99 1110 79V47Q1110 27 1130 27H1220"/>
+      <path d="M790 -10V20Q790 40 810 40H866Q886 40 886 60V86M1043 174H1084Q1104 174 1104 194V213Q1104 233 1124 233H1215"/>
+    </g>
+    <g fill="#8adcf7"><circle cx="650" cy="211" r="4"/><circle cx="1110" cy="72" r="4"/><circle cx="1146" cy="233" r="4"/></g>
+    <g transform="translate(734 58)">
+      <rect x="12" y="16" width="232" height="154" rx="19" fill="#051322" opacity=".48"/>
+      <rect width="232" height="154" rx="19" fill="url(#pane)" stroke="url(#edge)" stroke-width="3"/>
+      <path d="M1 38H231" stroke="#366291" stroke-width="2"/>
+      <circle cx="23" cy="20" r="4.5" fill="#6befda"/>
+      <circle cx="40" cy="20" r="4.5" fill="#65baff"/>
+      <circle cx="57" cy="20" r="4.5" fill="#a69aff"/>
+      <path d="M40 70L70 96 40 122M92 121H132" stroke="#ecf8ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </g>
+    <g transform="translate(926 100)">
+      <rect x="8" y="12" width="139" height="133" rx="28" fill="#071125" opacity=".35"/>
+      <rect width="139" height="133" rx="28" fill="#102646" stroke="url(#edge)" stroke-width="3"/>
+      <g fill="none" stroke="#76e9de" stroke-width="7" stroke-linecap="round">
+        <path d="M46 41V93M46 88C46 59 94 82 94 43"/>
+        <circle cx="46" cy="32" r="9"/><circle cx="46" cy="102" r="9"/><circle cx="94" cy="34" r="9"/>
+      </g>
+    </g>
+    <g font-family="Inter, -apple-system, Helvetica Neue, Arial, sans-serif">
+      <text x="66" y="71" font-size="21" font-weight="600" letter-spacing="3.5" fill="#71e6dc">SERVICES  /  SERVER</text>
+      <text x="62" y="160" font-size="83" font-weight="700" letter-spacing="-3.3" fill="#f3f8ff">Azure DevOps</text>
+      <text x="66" y="223" font-size="35" font-weight="500" fill="#b9d8fc">CLI + MCP server</text>
+    </g>
+  </g>
+</svg>
