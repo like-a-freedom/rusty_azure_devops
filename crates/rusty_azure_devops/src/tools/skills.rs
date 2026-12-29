@@ -38,7 +38,7 @@ impl Guide {
             .collect::<Result<BTreeMap<_, _>, ErrorData>>()?;
         let entry = files.get(ENTRY).ok_or_else(invalid)?;
         let yaml = frontmatter_yaml(entry).map_err(|_| invalid())?;
-        let frontmatter = serde_yaml::from_str(yaml).map_err(|_| invalid())?;
+        let frontmatter = serde_yaml_ng::from_str(yaml).map_err(|_| invalid())?;
         let resources = files
             .iter()
             .map(|(uri, text)| SkillResource::from_bytes(uri, text.as_bytes()))

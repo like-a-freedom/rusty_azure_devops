@@ -324,3 +324,31 @@ fn token_and_token_stdin_conflict_is_a_usage_error() {
         .stderr(predicate::str::contains("cannot be used with"));
     std::fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn broken_configuration_stops_both_adapters_without_printing_yaml() {
+    let home = unique_home("broken");
+    seed_config(&home);
+    let config = user_config(&home);
+    for contents in [
+        b"ado_token: [private-synthetic-value".as_slice(),
+        b"ado_token: private-synthetic-value\xff",
+    ] {
+        std::fs::write(&config, contents).unwrap();
+        for binary in ["ado-cli", "ado-mcp"] {
+            let mut cmd = Command::cargo_bin(binary).unwrap();
+            cmd.env_clear().env("HOME", &home).env("USERPROFILE", &home);
+            if binary == "ado-cli" {
+                cmd.arg("status");
+            }
+            cmd.assert()
+                .failure()
+                .stdout(predicate::str::is_empty())
+                .stderr(predicate::str::contains("config.yaml"))
+                .stderr(predicate::str::contains("private-synthetic-value").not())
+                .stderr(predicate::str::contains("missing ADO_TOKEN").not())
+                .stderr(predicate::str::contains("Please set ADO_TOKEN").not());
+        }
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -39,8 +39,7 @@ impl Policy for NormalizeSdkPath {
 
 /// Intercepts SDK HTTP requests and rewrites `api-version=7.1-preview` to the
 /// configured target version. This is needed because `azure_devops_rust_api`
-/// hardcodes `7.1-preview` in all generated request builders, but on-prem
-/// Azure DevOps Server instances only support up to `6.0`.
+/// generates `7.1-preview` routes that some Server releases reject.
 ///
 /// The policy is only used when `base_contains_collection` is true (on-prem).
 /// Cloud requests keep the default `7.1-preview`.

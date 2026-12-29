@@ -36,7 +36,7 @@ htmd = "0.8.0"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 rpassword = "7.5.5"
 clap = { version = "4.6.10", features = ["derive"] }
-serde_yaml = "0.9"
+serde_yaml_ng = "0.10"
 include_dir = "0.7.4"
 url = "2.5.9"
 sha2 = "0.11.3"

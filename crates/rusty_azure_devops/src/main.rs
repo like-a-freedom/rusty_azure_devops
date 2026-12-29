@@ -27,18 +27,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("rusty_azure_devops: starting stdio MCP server...");
 
-    // Load configuration from environment; require ADO_TOKEN and ADO_BASE_URL
-    let config = match Config::load() {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!(error=%e, "missing required environment variables; ADO_TOKEN and ADO_BASE_URL must be set");
-            eprintln!(
-                "Error: {}. Please set ADO_TOKEN and ADO_BASE_URL environment variables and try again.",
-                e
-            );
-            std::process::exit(1);
-        }
-    };
+    let config = Config::load().inspect_err(|error| {
+        tracing::error!(%error, "cannot load Azure DevOps configuration");
+    })?;
 
     let modules = create_modules(&config).inspect_err(|e| {
         tracing::error!(error=%e, "failed to create modules");

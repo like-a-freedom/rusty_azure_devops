@@ -20,9 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WorkItemOperations::create_work_item` returns `CreateWorkItemError`. A failed follow-up comment preserves the created ID.
 - SDK writes stop after an ambiguous response. Reads verify returned identities and report incomplete discussions.
 - The in-memory adapter checks revisions and persists updates atomically.
+- Replace the deprecated `serde_yaml` dependency with `serde_yaml_ng`.
 
 ### Fixed
 
+- Stop on unreadable or malformed configuration instead of silently selecting a different account.
 - Route comments to the creation project. Remove duplicate organization and empty SDK path segments.
 - Preserve full hyperlink URLs and reject ambiguous removals. Warn if a confirmed change has no current readback.
 - Keep upstream response values out of CLI and MCP errors. Classify rejected field values as invalid input.

@@ -838,7 +838,7 @@ async fn skill_discovery_exposes_metadata_then_one_verified_file_at_a_time() {
         assert!(files.insert(uri, text.to_owned()).is_none());
     }
     let entry = &files[SKILL_URI];
-    let frontmatter: Value = serde_yaml::from_str(entry.split("---").nth(1).unwrap()).unwrap();
+    let frontmatter: Value = serde_yaml_ng::from_str(entry.split("---").nth(1).unwrap()).unwrap();
     assert_eq!(frontmatter, skill["frontmatter"]);
     assert!(entry.split_whitespace().count() < 250);
     assert!(files.len() > 1);

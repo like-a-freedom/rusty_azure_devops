@@ -101,10 +101,19 @@ impl Config {
 
     fn load_yaml_file(path: &std::path::Path) -> Result<Option<YamlConfig>, String> {
         Self::reject_insecure_config_file(path)?;
-        let Ok(content) = std::fs::read_to_string(path) else {
-            return Ok(None);
+        let content = match std::fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("cannot read {}: {}", path.display(), error.kind())),
         };
-        Ok(serde_yaml::from_str(&content).ok())
+        // A broken higher-priority file must never select another account.
+        // YAML diagnostics can contain the PAT or other configuration values.
+        serde_yaml_ng::from_str(&content).map(Some).map_err(|_| {
+            format!(
+                "invalid configuration in {}. Check the YAML syntax and value types.",
+                path.display()
+            )
+        })
     }
 
     /// Refuse to load a config file that any group member or other user can
@@ -202,7 +211,7 @@ pub(crate) fn save_to(path: &std::path::Path, cfg: &YamlConfig) -> Result<(), St
             .map_err(|e| format!("cannot create config dir {}: {}", parent.display(), e))?;
     }
     let content =
-        serde_yaml::to_string(cfg).map_err(|e| format!("cannot serialize config: {}", e))?;
+        serde_yaml_ng::to_string(cfg).map_err(|e| format!("cannot serialize config: {}", e))?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true);
     #[cfg(unix)]
@@ -326,7 +335,7 @@ mod tests {
         // Absent optionals are omitted, not written as `null` (skip_serializing_if).
         assert!(!content.contains("null"));
         // Roundtrip: what we wrote parses back through the real loader path.
-        let parsed: crate::config::YamlConfig = serde_yaml::from_str(&content).unwrap();
+        let parsed: crate::config::YamlConfig = serde_yaml_ng::from_str(&content).unwrap();
         assert_eq!(
             parsed.ado_base_url.as_deref(),
             Some("https://tfs.example.com/tfs/DefaultCollection")

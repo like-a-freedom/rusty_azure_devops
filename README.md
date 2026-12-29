@@ -63,7 +63,9 @@ printf '%s' "$ADO_TOKEN" | ado-cli login --base-url "$ADO_BASE_URL" --token-stdi
 CLI flags take precedence over environment variables. The first available
 [configuration file](config.example.yaml) supplies remaining values. Both
 binaries check their executable directory before the user directory.
-A file beside the executable can mask changes made by `login`.
+A file beside the executable can mask changes made by `login`. If a file
+exists but cannot be read or parsed, fix it before retrying. The loader
+stops there to avoid selecting another account.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|

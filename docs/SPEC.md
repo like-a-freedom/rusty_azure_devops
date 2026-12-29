@@ -38,7 +38,11 @@ See [Azure Repos pull requests](pull-requests-design.md) and [ADR-0019](adr/0019
 - `ADO_DEFAULT_PROJECT` — optional default project for operations that permit it.
 - `ADO_CA_CERT` — optional PEM/DER custom CA certificate.
 - `ADO_CLI_SKILLS_DIR` — optional directory replacing the bundled CLI skills; an empty value uses the embedded catalog and a missing directory is an error.
-- `RUST_LOG` — tracing filter, such as `info`, `warn`, `debug`, or `trace`.
+- `ADO_MCP_LOG_LEVEL` selects the MCP tracing filter. It takes precedence over `RUST_LOG`.
+
+Only an absent configuration file permits trying the next location. A read or
+parse error stops startup without exposing the YAML contents. CLI commands
+that run before credential loading remain available.
 
 The CLI also supports `ado-cli login` and `ado-cli logout`. Login resolves interactive or non-interactive credentials, optionally verifies access with `list_projects`, and writes the PAT with restrictive file permissions. `ado-cli skills` works without credentials or network access.
 
@@ -93,7 +97,7 @@ The CLI also supports `ado-cli login` and `ado-cli logout`. Login resolves inter
 
 ### FR-7. StdIO / rmcp contract
 
-- every MCP tool is registered with explicit JSON input and output schemas (schemars). CLI-only commands such as login/logout and skills remain outside the MCP tool surface.
+- Every MCP tool is registered with explicit JSON input and output schemas (schemars). CLI-only commands such as login/logout and skills remain outside the MCP tool surface.
 - Both legacy initialization and modern discovery identify `ado-mcp` at the package version. Every tool publishes read-only, destructive, idempotent and open-world hints. A tool that can replace or remove state advertises destructive potential. Hints never authorize a write or an automatic retry.
 - All tool arguments reject unknown top-level keys, including misspelled concurrency guards. WorkItem fields remain extensible. The schemas require an ID for reads, `System.Title` for creation, patch or tags for updates, and URL or project plus query ID for saved queries. The link comment shorthand remains supported.
 - Acceptance: schemas validate against runtime DTOs, and subprocess contract tests pin the stdio behavior for supported protocol revisions.
@@ -106,17 +110,39 @@ The CLI also supports `ado-cli login` and `ado-cli logout`. Login resolves inter
 
 ### FR-9. Primary authorization (login)
 
-- the `ado-cli login` CLI command saves the PAT and the server URL to the user config `~/.config/rusty_azure_devops/config.yaml` with 0600 permissions. Values come from flags (`--base-url`, `--token`, `--token-stdin`), then environment (`ADO_BASE_URL`, `ADO_TOKEN`), then interactive prompts (TTY only, PAT input hidden). Before saving, a verification through `list_projects` runs (disabled with `--no-verify`). URL scheme validation always applies: remote HTTP URLs are not saved even with `--no-verify`.
-- `ado-cli login [--base-url --token|--token-stdin --organization --project --api-version --ca-cert --force --no-verify --json]`, `ado-cli logout [--json]`.
-- Acceptance: without a TTY and without flags or env values, the command exits quickly with `missing_value` (exit code 1) instead of blocking on input; overwriting an existing config requires `--force` (otherwise `confirmation_required`, exit code 3); with `--json`, errors go to stderr as `{"ok":false,"reason","detail","hint"}` and stdout stays empty; the token is never printed in any mode.
+- `ado-cli login` saves the PAT and endpoint to `~/.config/rusty_azure_devops/config.yaml`.
+  On Unix the file mode is `0600`. `ado-cli logout` removes this file.
+- Resolve `--base-url`, `--token` or `--token-stdin` before environment values.
+  Prompt only at a terminal. Hide PAT input. Without required values in
+  headless mode, exit 1 with `missing_value`.
+- Accept `--organization`, `--project`, `--api-version` and `--ca-cert`.
+  Verify with `list_projects` before saving. `--no-verify` skips that call.
+  Endpoint validation always applies.
+- Require `--force` to replace a file. Otherwise exit 3 with `confirmation_required`.
+  With `--json` write operational errors to stderr with `ok: false`, `reason`,
+  `detail` and `hint`. Leave stdout empty. Never print the token.
 
 ### FR-10. Built-in agent skills
 
-- MCP uses the optional [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) with Resources. `skills/list` and direct `skills/get` publish metadata for `skill://azure-devops/SKILL.md`, including every file URI, SHA-256 digest and byte size. `resources/list` lists the entry point, including for legacy clients. `resources/read` returns one exact Markdown file. Unknown resources yield -32002 on legacy sessions and -32602 on 2026-07-28. Directory reads are not advertised.
-- The MCP tree in `crates/rusty_azure_devops/mcp-skills/` is compiled into the binary. Reads do not access the filesystem, CLI overrides or Azure DevOps. Server instructions point to the skill. Both CLI and MCP entry points route to individual references. Full CLI export requires explicit `--full`.
-- `ado-cli skills` serves agent-facing usage guides embedded in the binary, so they always match the installed CLI version. Subcommands: `list`, `get <name> [--full] [--ref <path>]`, `path`. CLI-only, with no MCP tool (ADR-0017), like `login`/`logout`.
-- skill files live in `crates/rusty_azure_devops/skills/<name>/SKILL.md` with optional `references/`, embedded at compile time via `include_dir!`. `ADO_CLI_SKILLS_DIR` replaces the bundled catalog for local iteration; an empty value is treated as unset, and a missing directory is an error rather than a silent fallback. The command is dispatched before credential loading.
-- Acceptance: `ado-cli skills get core` prints the skill markdown byte-exactly and works with no `ADO_TOKEN`, no config file, and no network; `ado-cli skills list --json` returns `{"ok":true,"skills":[…]}`; runtime errors go to stderr as `{"ok":false,"reason","detail","hint"}` with stable reasons `skill_not_found`, `reference_not_found`, `validation_failed`, `io_error` and exit code 1, stdout empty on failure; clap usage errors remain plain text with exit code 2 even under `--json`; a test guards that the skill documents every CLI command and no other.
+- MCP uses the optional [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview)
+  and Resources. `skills/list` and `skills/get` publish file URIs, byte sizes
+  and SHA-256 digests. `resources/list` exposes `skill://azure-devops/SKILL.md`.
+- `resources/read` returns one Markdown file. Unknown resources yield -32002
+  on legacy sessions and -32602 on 2026-07-28. Directory reads are unavailable.
+- The MCP tree in `crates/rusty_azure_devops/mcp-skills/` is embedded.
+  Resource reads use neither the filesystem nor Azure credentials. The CLI
+  catalog override has no effect on MCP.
+- `ado-cli skills list` shows guides. `skills get core` returns the exact
+  entry text. Load a single file with `--ref <path>`. Use `--full` for an
+  explicit export. The two flags are mutually exclusive. `skills path`
+  identifies the source. These commands run before loading credentials.
+- `include_dir!` embeds `skills/<name>/SKILL.md` and its references.
+  `ADO_CLI_SKILLS_DIR` replaces the full CLI catalog. An empty value selects
+  embedded content. A missing directory causes an error.
+- `skills list --json` returns `ok: true` and `skills`. Operational errors
+  exit 1 with `skill_not_found`, `reference_not_found`, `validation_failed`
+  or `io_error` on stderr. Usage errors exit 2 with plain text.
+  Tests compare the command map with the CLI in both directions.
 
 ### FR-11. Dashboards and widgets (CRUD)
 
@@ -317,7 +343,7 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 - tokio (async runtime)
 - serde / serde_json (serialization)
 - schemars (JSON schema generation for tool contracts)
-- serde_yaml (config and skill frontmatter)
+- serde_yaml_ng (configuration and skill frontmatter)
 - clap (CLI argument parsing)
 - include_dir (embedding the skill content at compile time)
 - tracing (structured logging)

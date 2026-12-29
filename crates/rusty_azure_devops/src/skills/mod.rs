@@ -121,15 +121,15 @@ impl SkillCatalog {
 /// specification; extra frontmatter keys are ignored.
 pub fn parse_frontmatter(content: &str) -> Result<(String, String), String> {
     let yaml = frontmatter_yaml(content)?;
-    let value: serde_yaml::Value =
-        serde_yaml::from_str(yaml).map_err(|e| format!("malformed frontmatter: {e}"))?;
+    let value: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(yaml).map_err(|e| format!("malformed frontmatter: {e}"))?;
     let mapping = value
         .as_mapping()
         .ok_or_else(|| "malformed frontmatter: expected a mapping".to_string())?;
 
     let field = |key: &str| -> Option<String> {
         mapping
-            .get(serde_yaml::Value::String(key.to_string()))
+            .get(serde_yaml_ng::Value::String(key.to_string()))
             .and_then(|v| v.as_str())
             .map(str::to_string)
     };
