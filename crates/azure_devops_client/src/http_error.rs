@@ -1,7 +1,7 @@
 //! Classifying wrapper that turns the coarse `azure_core::Error` enumeration
 //! into a structured `HttpError` carried inside `AzureError::Http`.
 //!
-//! Read errors retain SDK diagnostics. Write failures are classified separately
+//! The adapter discards raw upstream values. Write failures are classified separately
 //! so that potentially applied operations are never treated as retryable reads.
 
 use thiserror::Error;
@@ -15,6 +15,9 @@ pub enum HttpError {
     /// Retries exhausted. Carries the last error message.
     #[error("timeout after retries: {0}")]
     Timeout(String),
+    /// Azure rejected the request before applying a change.
+    #[error("Azure DevOps rejected the request. Check field values and permissions.")]
+    Rejected,
     /// HTTP 404.
     #[error("not found")]
     NotFound,

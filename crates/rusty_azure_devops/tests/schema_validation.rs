@@ -932,6 +932,12 @@ fn check_published_schemas(schemas: impl IntoIterator<Item = (&'static str, Valu
             let committed: Value = serde_json::from_str(&raw)
                 .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
             assert_eq!(
+                committed["$schema"],
+                "https://json-schema.org/draft/2020-12/schema",
+                "{}",
+                path.display()
+            );
+            assert_eq!(
                 committed,
                 *schema,
                 "{} is stale; regenerate with REGEN_SCHEMAS=1",

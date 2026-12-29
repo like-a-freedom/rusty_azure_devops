@@ -83,14 +83,20 @@ fn relations_from_sdk(relations: Vec<wit::models::WorkItemRelation>) -> Vec<crat
 
 // The SDK defaults an omitted Relations array to empty. Only an expanded
 // read can establish that there really are no Relations.
-fn write_result(resp: wit::models::WorkItem) -> WorkItem {
-    WorkItem {
+fn write_result(
+    resp: wit::models::WorkItem,
+    expected_id: Option<i32>,
+) -> Result<WorkItem, AzureError> {
+    if resp.id <= 0 || expected_id.is_some_and(|id| id != resp.id) {
+        return Err(AzureError::Http(HttpError::WriteOutcomeUnknown));
+    }
+    Ok(WorkItem {
         id: resp.id as i64,
         rev: revision_from_sdk(resp.rev),
         fields: resp.fields,
         comments: None,
         relations: (!resp.relations.is_empty()).then(|| relations_from_sdk(resp.relations)),
-    }
+    })
 }
 
 fn select_fields(fields: &mut serde_json::Value, selected: Option<&[&str]>) {
@@ -202,18 +208,30 @@ impl AzureSdkClientBuilder {
             None => vec!["7.1-preview".into(), "7.0".into(), "6.0".into()],
         };
 
-        let downgrade_policy: Vec<Arc<dyn azure_core::http::policies::Policy>> =
-            if base_contains_collection {
-                let target = api_versions
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "6.0".to_string());
-                vec![Arc::new(
-                    crate::api_version_policy::DowngradeApiVersionPolicy::new(target),
-                )]
-            } else {
-                vec![]
-            };
+        let mut policies: Vec<Arc<dyn azure_core::http::policies::Policy>> =
+            vec![Arc::new(crate::api_version_policy::NormalizeSdkPath)];
+        if base_contains_collection {
+            let target = api_versions
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "6.0".to_string());
+            policies.push(Arc::new(
+                crate::api_version_policy::DowngradeApiVersionPolicy::new(target),
+            ));
+        }
+        let org = self.org.trim();
+        let scoped = endpoint_url
+            .path_segments()
+            .and_then(|mut segments| segments.next())
+            .is_some_and(|first| first.eq_ignore_ascii_case(org))
+            || endpoint_url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".visualstudio.com"));
+        let org = if scoped {
+            String::new()
+        } else {
+            org.to_owned()
+        };
         let custom_http_client = self
             .ca_cert
             .as_deref()
@@ -223,7 +241,7 @@ impl AzureSdkClientBuilder {
         let mut wit_builder = wit::Client::builder(cred.clone())
             .endpoint(endpoint_url.clone())
             .scopes(&["vso.work"])
-            .per_try_policies(downgrade_policy.clone());
+            .per_try_policies(policies.clone());
         if let Some(http_client) = custom_http_client.as_ref() {
             wit_builder = wit_builder.transport(azure_core::http::Transport::new(Arc::new(
                 http_client.clone(),
@@ -234,7 +252,7 @@ impl AzureSdkClientBuilder {
         let mut write_builder = wit::Client::builder(cred.clone())
             .endpoint(endpoint_url.clone())
             .scopes(&["vso.work"])
-            .per_try_policies(downgrade_policy.clone())
+            .per_try_policies(policies.clone())
             .retry(azure_core::http::RetryOptions::none());
         let write_http_client = match custom_http_client.as_ref() {
             Some(client) => client.clone(),
@@ -250,7 +268,7 @@ impl AzureSdkClientBuilder {
         let mut core_builder = azure_devops_rust_api::core::Client::builder(cred)
             .endpoint(endpoint_url)
             .scopes(&["vso.core"])
-            .per_try_policies(downgrade_policy);
+            .per_try_policies(policies);
         if let Some(http_client) = custom_http_client.as_ref() {
             core_builder = core_builder.transport(azure_core::http::Transport::new(Arc::new(
                 http_client.clone(),
@@ -277,7 +295,7 @@ impl AzureSdkClientBuilder {
             wit_client,
             wit_write_client,
             core_client,
-            org: self.org,
+            org,
             project: self.project,
             base_contains_collection,
             retry,
@@ -320,6 +338,7 @@ fn sdk_write_error(e: azure_core::Error) -> AzureError {
     match e.kind() {
         ErrorKind::HttpResponse { status, .. } if (400..500).contains(&u16::from(*status)) => {
             let error = match u16::from(*status) {
+                400 | 422 => HttpError::Rejected,
                 404 => HttpError::NotFound,
                 409 | 412 => HttpError::Conflict,
                 _ => HttpError::transport(format!("HTTP {status}")),
@@ -410,7 +429,7 @@ impl AzureDevOpsClient for AzureSdkClient {
             .into_future()
             .await
             .map_err(sdk_write_error)?;
-        Ok(write_result(resp))
+        write_result(resp, None)
     }
 
     async fn get_work_item(
@@ -447,8 +466,11 @@ impl AzureDevOpsClient for AzureSdkClient {
                 .expect("on-prem fallback required")
                 .get(&path)
                 .await?;
-            let w: wit::models::WorkItem =
-                serde_json::from_value(val).map_err(|e| AzureError::Http(HttpError::decode(e)))?;
+            let w: wit::models::WorkItem = serde_json::from_value(val).map_err(|_| {
+                AzureError::Http(HttpError::decode(
+                    "Azure DevOps returned an invalid WorkItem",
+                ))
+            })?;
             w
         } else {
             self.retry
@@ -561,7 +583,7 @@ impl AzureDevOpsClient for AzureSdkClient {
             .into_future()
             .await
             .map_err(sdk_write_error)?;
-        Ok(write_result(resp))
+        write_result(resp, Some(id32))
     }
 
     async fn query_wiql(
@@ -672,6 +694,19 @@ impl AzureDevOpsClient for AzureSdkClient {
                 }
             })
             .await?;
+        let mut pending = ids_i32
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        if resp
+            .value
+            .iter()
+            .any(|item| item.id <= 0 || !pending.remove(&item.id))
+            || !pending.is_empty()
+        {
+            return Err(AzureError::Http(HttpError::decode(
+                "Azure DevOps returned an inconsistent WorkItem batch",
+            )));
+        }
         Ok(resp
             .value
             .into_iter()
@@ -703,12 +738,23 @@ impl AzureDevOpsClient for AzureSdkClient {
     ) -> Result<Comment, AzureError> {
         work_item_id_to_sdk_id(work_item_id)?;
 
-        // On-prem must bypass the SDK: it sends `7.1-preview`, the downgrade
-        // policy rewrites it to `6.0`, and the comments API accepts only
-        // `6.0-preview`. That failure used to be invisible, because every
-        // error fell through to the `System.History` patch below.
+        let project = self.comments_project(work_item_id).await?;
+        self.add_comment_in_project(&project, work_item_id, comment)
+            .await
+    }
+
+    async fn add_comment_in_project(
+        &self,
+        project: &str,
+        work_item_id: i64,
+        comment: &Comment,
+    ) -> Result<Comment, AzureError> {
+        let id32 = work_item_id_to_sdk_id(work_item_id)?;
         if self.base_contains_collection {
-            match self.add_comment_on_prem(work_item_id, comment).await {
+            match self
+                .add_comment_on_prem(project, work_item_id, comment)
+                .await
+            {
                 Ok(created) => return Ok(created),
                 Err(AzureError::Http(HttpError::UnsupportedRoute)) => {
                     let patch = serde_json::json!([ { "op": "add", "path": "/fields/System.History", "value": comment.text } ]);
@@ -727,8 +773,6 @@ impl AzureDevOpsClient for AzureSdkClient {
         let mut cc = wit::models::CommentCreate::new();
         cc.text = Some(comment.text.clone());
         let org = self.effective_org();
-        let project = self.effective_project();
-        let id32 = work_item_id_to_sdk_id(work_item_id)?;
         let resp = self
             .wit_write_client
             .comments_client()
@@ -755,7 +799,7 @@ impl AzureSdkClient {
     /// when the work item has no comments. The configured default project wins.
     /// When there is none, ask the work item, which reports its project in
     /// `System.TeamProject`.
-    /// The project the comments API needs, from what is already at hand.
+    /// Use the project on the WorkItem when available.
     ///
     /// The configured default project wins. Otherwise `fields` may carry
     /// `System.TeamProject`, which every work item response does when the
@@ -789,14 +833,14 @@ impl AzureSdkClient {
 
     /// Post a comment to the discussion thread on-prem.
     ///
-    /// Mirrors [`Self::get_comments_on_prem`]: the comments API needs the
+    /// Like a discussion read: the comments API needs the
     /// project in the path and the `6.0-preview` api-version.
     async fn add_comment_on_prem(
         &self,
+        project: &str,
         work_item_id: i64,
         comment: &Comment,
     ) -> Result<Comment, AzureError> {
-        let project = self.comments_project(work_item_id).await?;
         let path = format!("{}/_apis/wit/workItems/{}/comments", project, work_item_id);
         let body = serde_json::json!({ "text": comment.text });
         let val = self
@@ -824,86 +868,8 @@ impl AzureSdkClient {
                 .map(str::to_string),
         })
     }
-
-    /// On-prem: comments API requires `6.0-preview` but the SDK's
-    /// `DowngradeApiVersionPolicy` rewrites `7.1-preview` → `6.0`.  Bypass
-    /// the SDK and hit the REST endpoint directly via the fallback.
-    async fn get_comments_on_prem(
-        &self,
-        work_item_id: i32,
-        project: &str,
-    ) -> Result<Vec<Comment>, AzureError> {
-        let path = format!("{}/_apis/wit/workItems/{}/comments", project, work_item_id,);
-        let val = self
-            .fallback
-            .as_ref()
-            .expect("on-prem fallback required")
-            .get_with_api_version(&path, COMMENTS_API_VERSION)
-            .await?;
-        let comments_arr = val
-            .get("comments")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let comments = comments_arr
-            .into_iter()
-            .map(|c| Comment {
-                id: c.get("id").and_then(|v| v.as_i64()),
-                author: c
-                    .get("createdBy")
-                    .and_then(|r| r.get("displayName"))
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-                text: c
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                created_at: c
-                    .get("createdDate")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string()),
-            })
-            .collect();
-        Ok(comments)
-    }
-
-    async fn comments_in_project(
-        &self,
-        id32: i32,
-        project: String,
-    ) -> Result<Vec<Comment>, AzureError> {
-        if self.base_contains_collection {
-            return self.get_comments_on_prem(id32, &project).await;
-        }
-        let org = self.effective_org();
-        let creq = self
-            .retry
-            .retry_policy()
-            .retry_async(|| {
-                let wit = self.wit_client.clone();
-                let org = org.clone();
-                let project = project.clone();
-                async move {
-                    let req = wit.comments_client().get_comments(org, project, id32);
-                    req.into_future().await.map_err(AzureErrorExt::into_azure)
-                }
-            })
-            .await?;
-        Ok(creq
-            .comments
-            .into_iter()
-            .map(|c| Comment {
-                id: c.id.map(|i| i as i64),
-                author: c
-                    .created_by
-                    .and_then(|r| r.graph_subject_base.display_name.clone()),
-                text: c.text.unwrap_or_default(),
-                created_at: c.created_date.map(|d| d.to_string()),
-            })
-            .collect())
-    }
 }
+mod discussion;
 
 #[cfg(test)]
 mod tests {

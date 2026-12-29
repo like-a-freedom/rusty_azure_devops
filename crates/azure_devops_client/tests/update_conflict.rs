@@ -11,6 +11,7 @@ async fn update_conflict_returns_error() {
     Mock::given(method("PATCH"))
         .and(path("/org/_apis/wit/workitems/42"))
         .respond_with(ResponseTemplate::new(409).set_body_string("{}"))
+        .expect(1)
         .mount(&server)
         .await;
 
@@ -19,5 +20,13 @@ async fn update_conflict_returns_error() {
         .expect("loopback HTTP mock endpoint");
     let patch = serde_json::json!([{ "op":"add", "path":"/fields/System.Title", "value":"x" }]);
     let res = client.update_work_item(42, &patch, Some(1)).await;
-    assert!(res.is_err());
+    assert!(
+        matches!(
+            res,
+            Err(azure_devops_client::AzureError::Http(
+                azure_devops_client::HttpError::Conflict
+            ))
+        ),
+        "{res:?}"
+    );
 }

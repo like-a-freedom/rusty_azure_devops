@@ -2048,7 +2048,7 @@ async fn definitions_and_dispatch_agree_on_required_inputs_and_typos() {
     for (name, args) in [
         (
             "create_work_item",
-            json!({"project":"Demo","type":"Bug","fields":{"System.Title":"Example","Custom.Priority":1}}),
+            json!({"project":"Demo","type":"Bug","fields":{"System.Title":"Example","Custom.Priority":1},"comments":[{"author":"alice","text":"note"}]}),
         ),
         ("update_work_item", json!({"id":42,"tags":""})),
         (
@@ -2255,4 +2255,90 @@ async fn failed_follow_up_comment_preserves_created_id_and_stops_the_sequence() 
     );
     assert_eq!(harness.backend_calls().await, 4);
     harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn upstream_values_never_reach_cli_or_mcp_errors() {
+    for response in [
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"id":42,"rev":"private synthetic upstream","fields":{}})),
+        ResponseTemplate::new(400).set_body_json(json!({"message":"private synthetic upstream"})),
+    ] {
+        let mut harness =
+            Harness::start_with(vec![Mock::given(method("GET")).respond_with(response)]).await;
+        let reply=harness.request("tools/call",json!({"_meta":Harness::modern_meta(),"name":"get_work_item","arguments":{"id":42}})).await;
+        let failure = assert_ok(&reply, "get_work_item");
+        assert_eq!(failure["isError"], true);
+        assert!(!failure.to_string().contains("private synthetic upstream"));
+        let output = work_item_cli(&harness.mock)
+            .args(["get-work-item", "42"])
+            .output()
+            .await
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("private synthetic upstream"));
+        harness.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn field_rejection_is_invalid_input_without_private_details() {
+    let mut harness = Harness::start_with(vec![
+        Mock::given(method("PATCH"))
+            .respond_with(
+                ResponseTemplate::new(400).set_body_json(json!({"message":"private field value"})),
+            )
+            .expect(2),
+    ])
+    .await;
+    for (name, arguments) in [
+        ("update_work_item", json!({"id":42,"tags":"new"})),
+        (
+            "manage_work_item_link",
+            json!({"action":"add","source_id":42,"target":43}),
+        ),
+    ] {
+        let reply = harness
+            .request(
+                "tools/call",
+                json!({
+                    "_meta":Harness::modern_meta(),"name":name,"arguments":arguments
+                }),
+            )
+            .await;
+        let result = assert_ok(&reply, name);
+        assert_eq!(result["structuredContent"]["reason"], "invalid_input");
+        assert!(!result.to_string().contains("private field value"));
+    }
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn comments_after_creation_use_explicit_project() {
+    for default in ["", "Other"] {
+        let mut harness = Harness::start_with_env(
+            vec![
+                Mock::given(method("POST"))
+                    .and(path_regex("/Delivery/_apis/wit/workitems/[^/]+$"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(
+                        json!({"id":42,"url":"https://example.test/42","fields":{}}),
+                    ))
+                    .expect(1),
+                Mock::given(method("POST"))
+                    .and(path_regex("(?i)/Delivery/_apis/wit/workitems/42/comments$"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(
+                        json!({"id":1,"text":"note","url":"https://example.test/1"}),
+                    ))
+                    .expect(1),
+            ],
+            &[("ADO_DEFAULT_PROJECT", default)],
+        )
+        .await;
+        let reply=harness.request("tools/call", json!({"_meta":Harness::modern_meta(),"name":"create_work_item","arguments":{
+            "project":"Delivery","type":"Task","fields":{"System.Title":"Example"},"comments":[{"author":"alice","text":"note"}]
+        }})).await;
+        let result = assert_ok(&reply, "create_work_item");
+        assert_ne!(result["isError"], true, "{result}");
+        harness.shutdown().await;
+    }
 }

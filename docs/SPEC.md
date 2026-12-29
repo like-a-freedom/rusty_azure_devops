@@ -71,9 +71,10 @@ FR-4: Search Work Items
 
 FR-5: Manage Work Item Links
 - Description: `manage_work_item_link` adds and removes links between work items (link types: `System.LinkTypes.Related`, `System.LinkTypes.Hierarchy-Forward`/`Hierarchy-Reverse`, `System.LinkTypes.Dependency-Forward`, etc.). It supports `add` and `remove`.
-- Input parameters (MVP): `action` ("add" | "remove"), `source_id` (the id of the work item being changed), `target` (the id of the target work item), `link_type` (optional, defaults to `System.LinkTypes.Related`), `attributes` (optional).
+- Inputs include `action` ("add" | "remove"), `source_id` (the id of the work item being changed), `target` (a positive WorkItem ID or full URL), `link_type` (optional, defaults to `System.LinkTypes.Related`), `attributes` (optional).
+- Preserve full Hyperlink URLs. Convert only WorkItem REST paths ending in `/_apis/wit/workItems/{id}` to IDs. Refuse ambiguous removal.
 - Add appends to `/relations/-`. Removal finds the matching Relation and requires the revision from that same read. The PATCH tests `/rev` before removing `/relations/{index}`. A missing or invalid revision stops the write.
-- If the write response omits Relations, read them back. A failed readback after an applied write returns `success: true` with a warning and no Relation list. The human CLI displays the applied-write warning too.
+- If the write response omits Relations, read them back. A failed readback or a snapshot older than the confirmed revision returns `success: true` with a warning and no Relation list. The human CLI displays the applied-write warning too.
 - Acceptance:
   - A successful `add` returns the updated list of relations in the result.
   - A successful `remove` deletes the relation and returns the updated list of relations.
@@ -367,7 +368,8 @@ output:
 Comments: MCP reads and writes comments through the Work Item Comments API (the preferred way). Behavior:
 - The comments endpoint is `GET|POST /{collection}/{project}/_apis/wit/workItems/{id}/comments`. It needs the project segment: without it the server answers 404, even for a work item with an empty thread. The client uses `ADO_DEFAULT_PROJECT` when set, and otherwise reads `System.TeamProject` from the work item. When neither yields a project it fails with an actionable error rather than a bare 404.
 - On on-prem servers this endpoint accepts only `api-version=6.0-preview`, while the SDK sends `7.1-preview` and the downgrade policy rewrites it to the configured version. The client therefore bypasses the SDK for comment reads and writes on-prem.
-- In `create_work_item`, when `comments` are provided, MCP first creates the WI, then calls the Comments API for each comment (POST `/workItems/{id}/comments`).
+- `create_work_item` posts comments in the creation project, even when the default differs.
+- Follow continuation tokens for up to 100 pages. Reject repeated tokens or IDs, missing comment arrays and conflicting counts. Never report a partial discussion as complete.
 - Use `include_comments: true` to fetch comments through the dedicated API. On-prem servers reject `$expand=Comments`. With `$expand=All`, resolve the discussion using the same API and reuse the result when `include_comments` is also true.
 - On-prem Comment writes may use the alternate Basic header after an explicit 401 or 403. Only HTTP 405 or 501 permits a `System.History` patch. A missing project, 404, or lost response never triggers a second write route.
 
@@ -391,6 +393,8 @@ The result contains `ids`, `total`, and `details`. The latter is null when no de
 
 ## 9. Error handling and retry policy (details)
 
+- A creation must return a positive ID. An update must return the requested ID. A mismatch leaves the write outcome unknown. Batch reads require each requested ID exactly once.
+- SDK HTTP 400 and 422 refusals produce `invalid_input`. Keep server messages and response values out of errors.
 - WorkItem read retries are independent of write handling. A lost write response produces `WriteOutcomeUnknown` with reconciliation guidance. An acknowledged on-prem comment with an unreadable response body returns the submitted text without a server ID.
 - Dashboard reads honor a usable `Retry-After` when one replay fits inside the remaining operation budget. Dashboard writes are never replayed.
 - Work Item revision conflicts are returned as structured errors. Dashboard revision conflicts use the stable `revision_conflict` reason and require a fresh read before another write.

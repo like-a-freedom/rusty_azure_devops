@@ -83,6 +83,7 @@ impl From<AzureError> for WorkItemFailure {
     fn from(error: AzureError) -> Self {
         use AzureError::{Config, Http, NotImplemented};
         match error {
+            Http(HttpError::Rejected) => Self::invalid_arguments(HttpError::Rejected.to_string()),
             Http(HttpError::Conflict) => Self::new(
                 Reason::RevisionConflict,
                 "The WorkItem revision changed.",

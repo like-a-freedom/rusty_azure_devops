@@ -5,7 +5,7 @@ use azure_devops_client::{AzureDevOpsClient, AzureError, Comment, HttpError};
 use crate::domain::*;
 
 use super::ServiceConfig;
-use super::helpers::{normalize_description_fields, rewrite_missing_fields_error};
+use super::helpers::normalize_description_fields;
 
 /// Distinguish an uncertain creation from a confirmed creation followed by
 /// a failed comment. Repeating the latter would duplicate the WorkItem.
@@ -83,7 +83,7 @@ impl WorkItemOperations {
             .await?;
 
         if let Some(comments) = p.comments {
-            self.attach_comments(wi.id, comments).await?;
+            self.attach_comments(&p.project, wi.id, comments).await?;
             if let Some(fresh) = self.refresh_fields(wi.id).await {
                 return Ok(fresh);
             }
@@ -120,6 +120,7 @@ impl WorkItemOperations {
     /// Add comments to a work item after creation.
     async fn attach_comments(
         &self,
+        project: &str,
         work_item_id: i64,
         comments: Vec<CommentDto>,
     ) -> Result<(), CreateWorkItemError> {
@@ -131,7 +132,7 @@ impl WorkItemOperations {
                 created_at: c.created_at,
             };
             self.client
-                .add_comment(work_item_id, &client_comment)
+                .add_comment_in_project(project, work_item_id, &client_comment)
                 .await
                 .map_err(|source| CreateWorkItemError::Comment {
                     work_item_id,
@@ -188,8 +189,7 @@ impl WorkItemOperations {
         let wi = self
             .client
             .update_work_item(id, &patch_to_use, p.expected_rev)
-            .await
-            .map_err(rewrite_missing_fields_error)?;
+            .await?;
         Ok(GetWorkItemResult {
             id: wi.id,
             rev: wi.rev,

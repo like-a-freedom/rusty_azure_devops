@@ -5,7 +5,6 @@ use azure_devops_client::{AzureDevOpsClient, AzureError, HttpError};
 use crate::domain::*;
 
 use super::ServiceConfig;
-use super::helpers::rewrite_missing_fields_error;
 
 /// Manages relations between work items — add and remove.
 /// Holds `ServiceConfig` because link construction needs `base_url`
@@ -40,6 +39,7 @@ impl LinkOperations {
                 .get_work_item(id, None, Some("relations"))
                 .await
                 .ok()
+                .filter(|wi| wi.id == id && wi.rev >= updated.rev)
                 .and_then(|wi| wi.relations),
         };
         let message = relations.is_none().then(|| {
@@ -58,35 +58,31 @@ impl LinkOperations {
     ) -> Result<ManageWorkItemLinkResult, AzureError> {
         let action = p.action.to_lowercase();
         let src_id = p.source_id.to_i64()?;
-        let target_url = match &p.target {
-            WorkItemId::Int(tid) => {
+        let link_type = p
+            .link_type
+            .unwrap_or_else(|| "System.LinkTypes.Related".to_string());
+
+        let target_id = p.target.to_i64().ok();
+        let target_url = match (&p.target, target_id) {
+            (WorkItemId::Str(url), None)
+                if url.starts_with("https://") || url.starts_with("http://") =>
+            {
+                url.clone()
+            }
+            (_, Some(id)) if id > 0 && !link_type.eq_ignore_ascii_case("Hyperlink") => {
                 let base = self
                     .config
                     .base_url
                     .as_deref()
                     .unwrap_or("https://example.com");
-                format!("{}/_apis/wit/workItems/{}", base.trim_end_matches('/'), tid)
+                format!("{}/_apis/wit/workItems/{id}", base.trim_end_matches('/'))
             }
-            WorkItemId::Str(s) => {
-                if s.starts_with("http://") || s.starts_with("https://") {
-                    s.clone()
-                } else if let Ok(tid) = s.parse::<i64>() {
-                    let base = self
-                        .config
-                        .base_url
-                        .as_deref()
-                        .unwrap_or("https://example.com");
-                    format!("{}/_apis/wit/workItems/{}", base.trim_end_matches('/'), tid)
-                } else {
-                    return Err(AzureError::Http(HttpError::decode(
-                        "target must be an integer work item id or a URL",
-                    )));
-                }
+            _ => {
+                return Err(AzureError::Http(HttpError::decode(
+                    "target must be an integer work item id or a URL. Hyperlink requires the full URL.",
+                )));
             }
         };
-        let link_type = p
-            .link_type
-            .unwrap_or_else(|| "System.LinkTypes.Related".to_string());
 
         if target_url.contains("/_workitems/edit/") {
             return Err(AzureError::Http(HttpError::decode(format!(
@@ -109,11 +105,7 @@ impl LinkOperations {
                     }),
                 };
                 let patch = serde_json::json!([relation_to_patch(&dto, "add")]);
-                let wi = self
-                    .client
-                    .update_work_item(src_id, &patch, None)
-                    .await
-                    .map_err(rewrite_missing_fields_error)?;
+                let wi = self.client.update_work_item(src_id, &patch, None).await?;
                 Ok(self.link_result(src_id, wi).await)
             }
             "remove" => {
@@ -129,22 +121,23 @@ impl LinkOperations {
                 let relations = wi
                     .relations
                     .ok_or_else(|| AzureError::Http(HttpError::decode("no relations found")))?;
-                let target_str = target_url.clone();
-                let target_id_opt = p.target.to_i64().ok();
-                let mut found_idx: Option<usize> = None;
-                for (i, r) in relations.iter().enumerate() {
-                    if r.rel.as_deref() == Some(link_type.as_str())
-                        && (r.url == target_str
-                            || target_id_opt
-                                .map(|id| r.url.ends_with(&format!("/{}", id)))
-                                .unwrap_or(false))
-                    {
-                        found_idx = Some(i);
-                        break;
-                    }
-                }
-                let idx = found_idx
+                let mut matches = relations.iter().enumerate().filter(|(_, relation)| {
+                    relation.rel.as_deref() == Some(&link_type)
+                        && match target_id {
+                            Some(id) => {
+                                RelationDto::work_item_id_from_url(&relation.url) == Some(id)
+                            }
+                            None => relation.url == target_url,
+                        }
+                });
+                let (idx, _) = matches
+                    .next()
                     .ok_or_else(|| AzureError::Http(HttpError::decode("relation not found")))?;
+                if matches.next().is_some() {
+                    return Err(AzureError::Http(HttpError::decode(
+                        "multiple matching relations. Check the full target URL.",
+                    )));
+                }
                 let path = format!("/relations/{}", idx);
                 let patch = serde_json::json!([{"op":"remove","path": path}]);
                 let wi2 = self
@@ -213,7 +206,7 @@ mod tests {
                     comments: None,
                     relations: Some(vec![azure_devops_client::Relation {
                         rel: Some("System.LinkTypes.Related".to_string()),
-                        url: "https://example.com/workItems/101".to_string(),
+                        url: "https://example.com/_apis/wit/workItems/101".to_string(),
                         attributes: None,
                     }]),
                 },
@@ -254,7 +247,7 @@ mod tests {
                         },
                         azure_devops_client::Relation {
                             rel: Some("System.LinkTypes.Related".to_string()),
-                            url: "https://example.invalid/workItems/101".to_string(),
+                            url: "https://example.invalid/_apis/wit/workItems/101".to_string(),
                             attributes: None,
                         },
                     ]),

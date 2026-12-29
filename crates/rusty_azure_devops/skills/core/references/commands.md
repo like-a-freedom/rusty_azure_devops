@@ -178,8 +178,9 @@ Link types: `System.LinkTypes.Related` (the default),
 `System.LinkTypes.Hierarchy-Forward`, `System.LinkTypes.Dependency-Forward`,
 `Microsoft.VSTS.Common.Implementation`, `Hyperlink`.
 
-`remove` is scoped to the given link type, so removing a `Hyperlink` needs
-`--link-type Hyperlink`.
+For `Hyperlink`, pass `--link-type Hyperlink` and the entire URL. A numeric
+suffix does not identify a hyperlink. Removal stops if multiple Relations
+match. Read with `--format urls` and check the exact target.
 
 Removal requires a matching WorkItem ID and a positive revision from the
 read that supplied the Relation index. On conflict, read
@@ -201,6 +202,9 @@ The terminal lists Relations under each result. Use `--json` for all fields.
 to it. On Azure DevOps Server, `add-comment` falls back to `System.History`
 only when the server explicitly rejects the comments route as unsupported.
 `comments` has no such fallback and reports the failure.
+The client reads up to 100 pages. If it cannot verify the full discussion,
+check Azure DevOps before posting again. Comments sent during creation use
+the project from `create-work-item`.
 
 ### `ado-cli get-query-results`
 

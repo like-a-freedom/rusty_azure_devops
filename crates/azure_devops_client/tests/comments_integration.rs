@@ -19,7 +19,9 @@ async fn create_work_item_and_add_comment_flow() {
     // Stub add comment (return fields the SDK will parse)
     let comment_resp = json!({ "id": 1, "text": "hello", "createdBy": { "graphSubjectBase": { "displayName": "Tester" } }, "createdDate": "2020-01-01T00:00:00Z", "url": "http://example.local/org/proj/_apis/wit/workItems/42/comments/1" });
     Mock::given(method("POST"))
-        .and(wiremock::matchers::path_regex(r".*/workItems/42/comments"))
+        .and(wiremock::matchers::path_regex(
+            r"^/org/proj/_apis/wit/workItems/42/comments$",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(comment_resp))
         .mount(&server)
         .await;
@@ -35,7 +37,6 @@ async fn create_work_item_and_add_comment_flow() {
         .await
         .expect("create ok");
     assert_eq!(wi.id, 42);
-    assert_eq!(wi.id, 42);
 
     let comment = azure_devops_client::Comment {
         id: None,
@@ -44,7 +45,7 @@ async fn create_work_item_and_add_comment_flow() {
         created_at: None,
     };
     let added = client
-        .add_comment(42, &comment)
+        .add_comment_in_project("proj", wi.id, &comment)
         .await
         .expect("comment added");
     assert_eq!(added.text, "hello");
@@ -64,6 +65,7 @@ async fn add_comment_not_found_does_not_write_history() {
         .mount(&server)
         .await;
     let client = AzureSdkClient::builder(server.uri(), "token", "org")
+        .project("proj")
         .build()
         .expect("loopback HTTP mock endpoint");
     let comment = azure_devops_client::Comment {

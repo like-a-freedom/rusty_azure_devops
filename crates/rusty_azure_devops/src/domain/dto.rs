@@ -70,7 +70,17 @@ impl RelationDto {
     /// Extract the numeric work item ID from a relation URL.
     /// URLs follow the pattern: `.../_apis/wit/workItems/<id>`
     pub fn work_item_id_from_url(url: &str) -> Option<i64> {
-        url.rsplit('/').next()?.parse::<i64>().ok()
+        let url = url::Url::parse(url).ok()?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return None;
+        }
+        let mut path = url.path_segments()?.rev();
+        let id = path.next()?.parse::<i64>().ok()?;
+        (id > 0
+            && path.next()?.eq_ignore_ascii_case("workitems")
+            && path.next()?.eq_ignore_ascii_case("wit")
+            && path.next()?.eq_ignore_ascii_case("_apis"))
+        .then_some(id)
     }
 }
 
@@ -132,7 +142,9 @@ impl GetWorkItemResult {
             match format {
                 RelationsFormat::Ids => {
                     for rel in rels.iter_mut() {
-                        if let Some(id) = RelationDto::work_item_id_from_url(&rel.url) {
+                        if !rel.rel.eq_ignore_ascii_case("Hyperlink")
+                            && let Some(id) = RelationDto::work_item_id_from_url(&rel.url)
+                        {
                             rel.url = id.to_string();
                         }
                     }

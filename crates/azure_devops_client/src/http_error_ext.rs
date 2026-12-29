@@ -16,17 +16,20 @@ pub trait AzureErrorExt {
 impl AzureErrorExt for SdkError {
     fn into_azure(self) -> AzureError {
         let kind = self.kind().clone();
-        let display = self.to_string();
         let http = match kind {
             ErrorKind::HttpResponse { status, .. } => match u16::from(status) {
+                400 | 422 => HttpError::Rejected,
                 404 => HttpError::NotFound,
                 409 | 412 => HttpError::Conflict,
-                _ => HttpError::Transport(format!("HTTP {status}: {display}")),
+                _ => HttpError::Transport(format!("HTTP {status}")),
             },
-            ErrorKind::DataConversion => HttpError::Decode(display),
-            ErrorKind::Connection | ErrorKind::Io => HttpError::Transport(display),
-            ErrorKind::Credential => HttpError::Transport(format!("credential: {display}")),
-            ErrorKind::Other => HttpError::Transport(display),
+            ErrorKind::DataConversion => {
+                HttpError::decode("Azure DevOps returned an invalid response")
+            }
+            ErrorKind::Connection | ErrorKind::Io | ErrorKind::Other => {
+                HttpError::transport("Azure DevOps request failed")
+            }
+            ErrorKind::Credential => HttpError::transport("credential error"),
         };
         AzureError::Http(http)
     }

@@ -6,6 +6,37 @@ use azure_core::error::ErrorKind;
 use azure_core::http::policies::{Policy, PolicyResult};
 use azure_core::http::{Context, Request};
 
+/// The SDK joins an endpoint, organization, project and team with literal
+/// slashes, even when optional segments are empty. Preserve escaped segments
+/// and the query string when removing the empty segments.
+#[derive(Debug)]
+pub(crate) struct NormalizeSdkPath;
+
+#[async_trait]
+impl Policy for NormalizeSdkPath {
+    async fn send(
+        &self,
+        ctx: &Context,
+        request: &mut Request,
+        next: &[Arc<dyn Policy>],
+    ) -> PolicyResult {
+        let first = next
+            .first()
+            .ok_or_else(|| Error::new(ErrorKind::Other, "missing SDK transport"))?;
+        let url = request.url_mut();
+        if url.path().contains("//") {
+            let path = url
+                .path()
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("/");
+            url.set_path(&path);
+        }
+        first.send(ctx, request, &next[1..]).await
+    }
+}
+
 /// Intercepts SDK HTTP requests and rewrites `api-version=7.1-preview` to the
 /// configured target version. This is needed because `azure_devops_rust_api`
 /// hardcodes `7.1-preview` in all generated request builders, but on-prem

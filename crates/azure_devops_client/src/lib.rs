@@ -91,6 +91,16 @@ pub trait AzureDevOpsClient: Send + Sync + 'static {
         fields: Option<&[&str]>,
     ) -> Result<Vec<WorkItem>, AzureError>;
     async fn get_comments(&self, work_item_id: i64) -> Result<Vec<Comment>, AzureError>;
+    /// Post to the project confirmed by a preceding creation. Clients without
+    /// project-scoped routes can use the WorkItem ID directly.
+    async fn add_comment_in_project(
+        &self,
+        _project: &str,
+        work_item_id: i64,
+        comment: &Comment,
+    ) -> Result<Comment, AzureError> {
+        self.add_comment(work_item_id, comment).await
+    }
     async fn add_comment(
         &self,
         work_item_id: i64,

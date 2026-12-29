@@ -1382,7 +1382,7 @@ mod tests {
                         comments: None,
                         relations: Some(vec![azure_devops_client::Relation {
                             rel: Some("System.LinkTypes.Related".to_string()),
-                            url: format!("https://example.com/workItems/{}", next),
+                            url: format!("https://example.com/_apis/wit/workItems/{}", next),
                             attributes: None,
                         }]),
                     });
@@ -1529,7 +1529,7 @@ mod tests {
         let params = ManageWorkItemLinkParams {
             action: "add".to_string(),
             source_id: WorkItemId::Int(100),
-            target: WorkItemId::Int(101),
+            target: WorkItemId::Int(102),
             link_type: Some("System.LinkTypes.Related".to_string()),
             attributes: None,
         };
@@ -1537,45 +1537,17 @@ mod tests {
         assert!(res.0.success);
         assert!(res.0.relations.is_some());
         let rels = res.0.relations.unwrap();
-        assert!(rels.iter().any(|r| r.url.ends_with("/101")));
+        assert!(rels.iter().any(|r| r.url.ends_with("/102")));
 
         let params2 = ManageWorkItemLinkParams {
             action: "remove".to_string(),
             source_id: WorkItemId::Int(100),
-            target: WorkItemId::Int(101),
+            target: WorkItemId::Int(102),
             link_type: None,
             attributes: None,
         };
         let res2 = h.manage_work_item_link(valid(params2)).await.unwrap();
         assert!(res2.0.success);
-    }
-
-    #[tokio::test]
-    async fn update_work_item_azure_missing_fields_error_is_wrapped() {
-        use crate::test_helpers::missing_fields_client;
-        let bad = missing_fields_client();
-        let h = AdoMcpHandler::new(
-            WorkItemOperations::new(bad.clone()),
-            LinkOperations::new(bad.clone()),
-            CommentOperations::new(bad.clone()),
-            ProjectLookup::new(bad.clone()),
-            QueryOperations::new(bad),
-            unavailable_dashboards(),
-            unavailable_pull_requests(),
-        );
-        let params = UpdateWorkItemParams {
-            id: WorkItemId::Int(999),
-            patch: Some(serde_json::json!([
-                {"op":"add","path":"/relations/-","value":{"rel":"System.LinkTypes.Related","url":"https://example.com/workItems/1"}}
-            ])),
-            tags: None,
-            expected_rev: None,
-        };
-        let res = h.update_work_item(valid(params)).await;
-        assert!(res.is_err());
-        let err = res.err().unwrap().detail;
-        assert!(err.contains("missing field `fields`"));
-        assert!(err.contains("To add a relation to an existing work item"));
     }
 
     #[tokio::test]
@@ -1607,7 +1579,7 @@ mod tests {
             let params = ManageWorkItemLinkParams {
                 action: "add".to_string(),
                 source_id: WorkItemId::Int(200),
-                target: WorkItemId::Int(201),
+                target: WorkItemId::Int(202),
                 link_type: Some(rel.to_string()),
                 attributes: None,
             };
@@ -1616,7 +1588,7 @@ mod tests {
             let rels = res.0.relations.unwrap_or_default();
             assert!(
                 rels.iter()
-                    .any(|r| r.rel == *rel && r.url.ends_with("/201")),
+                    .any(|r| r.rel == *rel && r.url.ends_with("/202")),
                 "relation with rel {} not found",
                 rel
             );
@@ -1625,7 +1597,7 @@ mod tests {
         let params2 = ManageWorkItemLinkParams {
             action: "remove".to_string(),
             source_id: WorkItemId::Int(200),
-            target: WorkItemId::Int(201),
+            target: WorkItemId::Int(202),
             link_type: None,
             attributes: None,
         };
@@ -1751,34 +1723,6 @@ mod tests {
                 .iter()
                 .any(|r| r.rel == "Hyperlink" && r.url == web_url)
         );
-    }
-
-    #[tokio::test]
-    async fn manage_work_item_link_wraps_azure_missing_fields_error() {
-        use crate::test_helpers::missing_fields_client;
-        let bad = missing_fields_client();
-        let h = AdoMcpHandler::new(
-            WorkItemOperations::new(bad.clone()),
-            LinkOperations::new(bad.clone()),
-            CommentOperations::new(bad.clone()),
-            ProjectLookup::new(bad.clone()),
-            QueryOperations::new(bad),
-            unavailable_dashboards(),
-            unavailable_pull_requests(),
-        );
-        let params = ManageWorkItemLinkParams {
-            action: "add".to_string(),
-            source_id: WorkItemId::Int(400),
-            target: WorkItemId::Int(401),
-            link_type: Some("System.LinkTypes.Related".to_string()),
-            attributes: None,
-        };
-
-        let res = h.manage_work_item_link(valid(params)).await;
-        assert!(res.is_err());
-        let err = res.err().unwrap().detail;
-        assert!(err.contains("missing field `fields`"));
-        assert!(err.contains("To add a relation to an existing work item"));
     }
 
     #[tokio::test]
