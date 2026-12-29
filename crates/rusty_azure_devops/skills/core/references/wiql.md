@@ -11,7 +11,9 @@ SELECT [System.Id] FROM WorkItems WHERE <condition> ORDER BY <field> ASC
 ```
 
 `ado-cli search --wiql "..."` runs this. `--details` returns full records
-instead of just IDs; `--project` scopes it to one project.
+with Relations. Use `ado-cli search Delivery --wiql "..."` to scope the query
+to the Delivery project. Tree and one-hop queries include source and target
+IDs in first-seen order. Duplicates are removed before applying `--limit`.
 
 ## Field vs. display name
 

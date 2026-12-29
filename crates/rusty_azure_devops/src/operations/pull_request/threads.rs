@@ -8,8 +8,9 @@ use azure_devops_client::pull_request as port;
 use azure_devops_client::pull_request::{PrClientErrorKind, PrMutation};
 
 use super::changes::find_change_with_deadline;
-use super::comments::{load_thread, require_active_pull_request};
+use super::comments::load_thread;
 use super::queries::detail;
+use super::require_active_pull_request;
 use super::{PrScope, PullRequestOperations, paginate, resolve_project, resolve_repository};
 
 use crate::domain::pull_request::{

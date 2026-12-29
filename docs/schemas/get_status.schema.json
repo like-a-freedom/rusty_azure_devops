@@ -1,5 +1,5 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "include_projects": {
       "description": "Include project names. The project count is always returned.",
@@ -16,6 +16,5 @@
       ]
     }
   },
-  "title": "GetStatusParams",
   "type": "object"
 }

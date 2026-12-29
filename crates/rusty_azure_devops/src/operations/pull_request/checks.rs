@@ -40,6 +40,7 @@ impl PullRequestOperations {
                 deadline,
             )
             .await
+            .map(|(checks, _)| checks)
         })
         .await
     }
@@ -51,7 +52,7 @@ pub(super) async fn evaluate_checks(
     repository_id: &str,
     pull_request_id: i64,
     deadline: port::PrRequestDeadline,
-) -> Result<Checks, PrError> {
+) -> Result<(Checks, PullRequest), PrError> {
     let pr_raw = client
         .get_pull_request(project_id, repository_id, pull_request_id, deadline.clone())
         .await
@@ -182,24 +183,27 @@ pub(super) async fn evaluate_checks(
     };
     let readiness = classify(&evidence);
 
-    Ok(Checks {
-        pull_request_id: pr.pull_request_id,
-        state: readiness.state,
-        readiness,
-        pr_status: pr.status,
-        is_draft: pr.is_draft,
-        merge_status: pr.merge_status,
-        source_commit_id: pr.source_commit_id,
-        target_commit_id: pr.target_commit_id,
-        head_stable,
-        latest_iteration_id,
-        excluded_stale_statuses,
-        statuses,
-        policy_evaluations,
-        statuses_error,
-        policy_evaluations_error,
-        source_errors,
-    })
+    Ok((
+        Checks {
+            pull_request_id: pr.pull_request_id,
+            state: readiness.state,
+            readiness,
+            pr_status: pr.status.clone(),
+            is_draft: pr.is_draft,
+            merge_status: pr.merge_status.clone(),
+            source_commit_id: pr.source_commit_id.clone(),
+            target_commit_id: pr.target_commit_id.clone(),
+            head_stable,
+            latest_iteration_id,
+            excluded_stale_statuses,
+            statuses,
+            policy_evaluations,
+            statuses_error,
+            policy_evaluations_error,
+            source_errors,
+        },
+        pr,
+    ))
 }
 
 async fn check_heads(

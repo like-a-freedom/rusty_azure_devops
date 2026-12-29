@@ -790,6 +790,216 @@ async fn unsupported_clear_encoding_and_readback_failures() {
 }
 
 #[tokio::test]
+async fn completion_rejects_missing_check_collections_on_any_page() {
+    for (missing_statuses, later_page) in
+        [(true, false), (true, true), (false, false), (false, true)]
+    {
+        let server = MockServer::start().await;
+        mount_project(&server, "7.1", "Delivery").await;
+        mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+        let mut ready = pull_request(42, "active");
+        ready["mergeStatus"] = json!("succeeded");
+        ready["lastMergeSourceCommit"] = json!({"commitId": "a".repeat(40)});
+        ready["lastMergeTargetCommit"] = json!({"commitId": "b".repeat(40)});
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ready))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(refs_page(vec![
+                branch("refs/heads/feature/login", 'a'),
+                branch("refs/heads/main", 'b'),
+            ])))
+            .mount(&server)
+            .await;
+        let statuses =
+            format!("/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses");
+        let policy = format!("/{PROJECT}/_apis/policy/evaluations");
+        for (endpoint, is_missing) in [(statuses, missing_statuses), (policy, !missing_statuses)] {
+            let responses = if is_missing && later_page {
+                vec![
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"value": [], "continuationToken": "next"})),
+                    ResponseTemplate::new(200).set_body_json(json!({})),
+                ]
+            } else if is_missing {
+                vec![ResponseTemplate::new(200).set_body_json(json!({}))]
+            } else {
+                vec![ResponseTemplate::new(200).set_body_json(json!({"value": []}))]
+            };
+            Mock::given(method("GET"))
+                .and(path(endpoint))
+                .respond_with(SequenceResponds::new(responses))
+                .mount(&server)
+                .await;
+        }
+        let error = operations(&server, "7.1")
+            .complete_pull_request(CompletePullRequestParams {
+                project: "Delivery".into(),
+                repository: "web".into(),
+                pull_request_id: 42,
+                strategy: MergeStrategy::Squash,
+                expected_source_commit: "a".repeat(40),
+                merge_message: None,
+                confirm: Some(true),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.reason,
+            PrReason::ChecksIncomplete,
+            "statuses={missing_statuses}, later={later_page}"
+        );
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        assert_eq!(count(&server, wiremock::http::Method::PATCH).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn completion_rejects_live_target_movement_after_checks() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    let mut ready = pull_request(42, "active");
+    ready["mergeStatus"] = json!("succeeded");
+    ready["lastMergeSourceCommit"] = json!({"commitId": "a".repeat(40)});
+    ready["lastMergeTargetCommit"] = json!({"commitId": "b".repeat(40)});
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ready))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+        )))
+        .respond_with(SequenceResponds::new(vec![
+            ResponseTemplate::new(200).set_body_json(refs_page(vec![
+                branch("refs/heads/feature/login", 'a'),
+                branch("refs/heads/main", 'b'),
+            ])),
+            ResponseTemplate::new(200).set_body_json(refs_page(vec![
+                branch("refs/heads/feature/login", 'a'),
+                branch("refs/heads/main", 'c'),
+            ])),
+            ResponseTemplate::new(200).set_body_json(refs_page(vec![
+                branch("refs/heads/feature/login", 'a'),
+                branch("refs/heads/main", 'c'),
+            ])),
+        ]))
+        .mount(&server)
+        .await;
+    for endpoint in [
+        format!("/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"),
+        format!("/{PROJECT}/_apis/policy/evaluations"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(endpoint))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
+            .mount(&server)
+            .await;
+    }
+    let error = operations(&server, "7.1")
+        .complete_pull_request(CompletePullRequestParams {
+            project: "Delivery".into(),
+            repository: "web".into(),
+            pull_request_id: 42,
+            strategy: MergeStrategy::Squash,
+            expected_source_commit: "a".repeat(40),
+            merge_message: None,
+            confirm: Some(true),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.reason, PrReason::ChecksIncomplete);
+    assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+    assert_eq!(count(&server, wiremock::http::Method::PATCH).await, 0);
+}
+
+#[tokio::test]
+async fn completion_rejects_changed_evidence_after_checks() {
+    for changed_field in [
+        "mergeStatus",
+        "targetRefName",
+        "lastMergeTargetCommit",
+        "sourceRefName",
+        "forkSource",
+    ] {
+        let server = MockServer::start().await;
+        mount_project(&server, "7.1", "Delivery").await;
+        mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+        let mut ready = pull_request(42, "active");
+        ready["mergeStatus"] = json!("succeeded");
+        ready["lastMergeSourceCommit"] = json!({"commitId": "a".repeat(40)});
+        ready["lastMergeTargetCommit"] = json!({"commitId": "b".repeat(40)});
+        let mut changed = ready.clone();
+        match changed_field {
+            "mergeStatus" => changed[changed_field] = json!("queued"),
+            "targetRefName" => changed[changed_field] = json!("refs/heads/other"),
+            "lastMergeTargetCommit" => changed[changed_field] = json!({"commitId": "c".repeat(40)}),
+            "sourceRefName" => changed[changed_field] = json!("refs/heads/other-source"),
+            _ => {
+                changed["forkSource"] =
+                    json!({"repository": {"id": "40000000-0000-4000-8000-000000000001"}})
+            }
+        }
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+            )))
+            .respond_with(SequenceResponds::new(vec![
+                ResponseTemplate::new(200).set_body_json(ready.clone()),
+                ResponseTemplate::new(200).set_body_json(ready),
+                ResponseTemplate::new(200).set_body_json(changed),
+            ]))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/refs"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(refs_page(vec![
+                branch("refs/heads/feature/login", 'a'),
+                branch("refs/heads/main", 'b'),
+            ])))
+            .mount(&server)
+            .await;
+        for endpoint in [
+            format!("/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"),
+            format!("/{PROJECT}/_apis/policy/evaluations"),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
+                .mount(&server)
+                .await;
+        }
+        let error = operations(&server, "7.1")
+            .complete_pull_request(CompletePullRequestParams {
+                project: "Delivery".into(),
+                repository: "web".into(),
+                pull_request_id: 42,
+                strategy: MergeStrategy::Squash,
+                expected_source_commit: "a".repeat(40),
+                merge_message: None,
+                confirm: Some(true),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        assert_eq!(count(&server, wiremock::http::Method::PATCH).await, 0);
+    }
+}
+
+#[tokio::test]
 async fn completion_is_async() {
     let server = MockServer::start().await;
     let expected = "a".repeat(40);

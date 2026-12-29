@@ -108,7 +108,6 @@ pub fn ca_fixture() -> String {
     )
 }
 
-#[allow(dead_code)]
 pub fn fast_budget(milliseconds: u64) -> impl FnOnce(&mut PullRequestClientConfig) {
     move |config: &mut PullRequestClientConfig| {
         config.operation_budget = Duration::from_millis(milliseconds)

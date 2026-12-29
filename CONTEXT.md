@@ -49,7 +49,7 @@ A JSON Patch array of `{op, path, value}` operations sent to Azure DevOps to cre
 _Avoid_: payload, body
 
 **Write Path**:
-The op-naming contract for a Patch Document depends on the operation: `create` emits op `add` (target field/relation does not exist), `update` emits op `replace` (target field exists and is overwritten), and removing a Relation emits op `remove` with a path-indices (`/relations/<idx>`), not a value. The Patch Document is assembled in one place (`domain/conversions.rs`) shared by WorkItemOperations and the CLI; op is chosen per call site, not hard-coded in the builder. `System.Description` values written via the CLI (`--description` flag or `--field 'System.Description=...'`) are auto-converted from Markdown to HTML before patching, because Azure DevOps stores descriptions as HTML.
+The op-naming contract for a Patch Document depends on the operation: `create` emits op `add` (target field/relation does not exist), `update` emits op `replace` (target field exists and is overwritten), and removing a Relation tests the revision that supplied the index before issuing `remove` at `/relations/<idx>`. The Patch Document is assembled in one place (`domain/conversions.rs`) shared by WorkItemOperations and the CLI; op is chosen per call site, not hard-coded in the builder. `System.Description` values written via the CLI (`--description` flag or `--field 'System.Description=...'`) are auto-converted from Markdown to HTML before patching, because Azure DevOps stores descriptions as HTML.
 _Avoid_: "add vs replace inconsistency", "patch operation" (use op)
 
 **Query**:
@@ -178,13 +178,13 @@ _Avoid_: service context, app config (use for general app-level configuration)
 ## Resilience
 
 **RetryStrategy**:
-How the client adapts to transient transport instability: retries failed SDK calls with exponential backoff and jitter. One-method interface (`retry_policy() -> &RetryPolicy`). Substituted independently of `OnPremFallback`; tests use the default-constructed `NoOpRetry`, production uses `ProductionRetry` (env-driven `RT_RETRY_MAX` / `RT_BASE_DELAY_MS`).
+How the client adapts to transient transport instability: retries SDK reads with exponential backoff and jitter. One-method interface (`retry_policy() -> &RetryPolicy`). Substituted independently of `OnPremFallback`; tests use the default-constructed `NoOpRetry`, production uses `ProductionRetry` (env-driven `RT_RETRY_MAX` / `RT_BASE_DELAY_MS`).
 _Avoid_: retry logic, retry handler
 
 **OnPremFallback**:
-How the client bypasses the Azure SDK for on-prem Azure DevOps Server: a direct HTTP request that iterates API versions × 2 auth-header variants (`:PAT` and `user:PAT` Basic). Three methods: `get(path)` walks the configured API versions, `get_with_api_version(path, version)` pins one, and `post_json(path, version, body)` writes when only a specific version works (the comments API accepts `6.0-preview` alone). Substituted independently of `RetryStrategy`; `Option<Arc<dyn OnPremFallback>>` on `AzureSdkClient` — `None` for cloud URLs (which never fall back), `Some(ProductionFallback)` for on-prem. Test adapter `NoOpFallback` returns `NotImplemented`.
+How the client bypasses the Azure SDK for on-prem Azure DevOps Server: a direct HTTP request that iterates API versions × 2 auth-header variants (`:PAT` and `user:PAT` Basic). Three methods: `get(path)` walks the configured API versions, `get_with_api_version(path, version)` pins one, and `post_json(path, version, body)` writes when only a specific version works (the comments API accepts `6.0-preview` alone). A Comment POST may switch credentials after an explicit authorization refusal. Only 405 and 501 allow a History write. A lost write response yields `HttpError::WriteOutcomeUnknown` and requires reconciliation. Substituted independently of `RetryStrategy`; `Option<Arc<dyn OnPremFallback>>` on `AzureSdkClient` — `None` for cloud URLs (which never fall back), `Some(ProductionFallback)` for on-prem. Test adapter `NoOpFallback` returns `NotImplemented`.
 _Avoid_: fallback handler, on-prem GET, fallback_get (use the trait method name)
 
 **SDK Error Heuristic**:
-A classification of Azure SDK parse errors that indicate an on-prem quirk, triggering a compensating retry with an empty project parameter. Lives in the client, not in `RetryStrategy` or `OnPremFallback`.
+A classification of Azure SDK read parse errors that indicate an on-prem quirk, triggering a compensating retry with an empty project parameter. Lives in the client, not in `RetryStrategy` or `OnPremFallback`.
 _Avoid_: error matcher, quirk detector

@@ -375,3 +375,23 @@ fn every_documented_command_line_parses() {
         failures.join("\n\n")
     );
 }
+
+#[test]
+fn search_guides_use_the_positional_project_argument() {
+    let commands = core_reference("references/commands.md");
+    let wiql = core_reference("references/wiql.md");
+    let search = commands
+        .split("### `ado-cli search`")
+        .nth(1)
+        .unwrap()
+        .split("### ")
+        .next()
+        .unwrap();
+    let (ad_hoc, _) = wiql.split_once("## Saved queries").unwrap();
+    for guide in [search, ad_hoc] {
+        assert!(
+            !guide.contains("--project"),
+            "search takes a positional project: {guide}"
+        );
+    }
+}

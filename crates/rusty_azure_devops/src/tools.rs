@@ -1347,9 +1347,10 @@ impl rmcp::ServerHandler for AdoMcpHandler {
             .enable_tools()
             .build();
 
-        rmcp::model::ServerConfig::new(capabilities).with_instructions(
-            "Use get_status to check Azure DevOps connectivity and find the default project. For dashboards, start with list_dashboards and keep the returned scope and ID. Look up widget types with list_dashboard_widget_types before adding widgets.",
-        )
+        rmcp::model::ServerConfig::new(capabilities).with_instructions(format!(
+            "Use get_status to check Azure DevOps connectivity and find the default project. For dashboards, start with list_dashboards and keep the returned scope and ID. Look up widget types with list_dashboard_widget_types before adding widgets. Available tools include {}.",
+            Tool::all_names()
+        ))
     }
 }
 
@@ -1364,7 +1365,9 @@ mod tests {
         let h = test_handler();
         let info = rmcp::ServerHandler::get_info(&h);
         assert!(info.instructions.is_some());
-        assert!(info.instructions.unwrap().contains("Azure DevOps"));
+        let instructions = info.instructions.unwrap();
+        assert!(instructions.contains("Azure DevOps"));
+        assert!(instructions.contains(&Tool::all_names()));
     }
 
     /// A dashboard surface that reports "not configured" on every call, so the

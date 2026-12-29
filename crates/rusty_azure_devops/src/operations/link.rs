@@ -28,6 +28,30 @@ impl LinkOperations {
         Self { client, config }
     }
 
+    async fn link_result(
+        &self,
+        id: i64,
+        updated: azure_devops_client::WorkItem,
+    ) -> ManageWorkItemLinkResult {
+        let relations = match updated.relations {
+            Some(relations) => Some(relations),
+            None => self
+                .client
+                .get_work_item(id, None, Some("relations"))
+                .await
+                .ok()
+                .and_then(|wi| wi.relations),
+        };
+        let message = relations.is_none().then(|| {
+            "The link change was applied, but updated relations could not be retrieved.".to_string()
+        });
+        ManageWorkItemLinkResult {
+            success: true,
+            message,
+            relations: relations.map(|rs| rs.into_iter().map(Into::into).collect()),
+        }
+    }
+
     pub async fn manage_work_item_link(
         &self,
         p: ManageWorkItemLinkParams,
@@ -90,20 +114,18 @@ impl LinkOperations {
                     .update_work_item(src_id, &patch, None)
                     .await
                     .map_err(rewrite_missing_fields_error)?;
-                let relations = wi
-                    .relations
-                    .map(|rs| rs.into_iter().map(|r| r.into()).collect());
-                Ok(ManageWorkItemLinkResult {
-                    success: true,
-                    message: None,
-                    relations,
-                })
+                Ok(self.link_result(src_id, wi).await)
             }
             "remove" => {
                 let wi = self
                     .client
                     .get_work_item(src_id, None, Some("relations"))
                     .await?;
+                let rev = wi.rev.ok_or_else(|| {
+                    AzureError::Http(HttpError::decode(
+                        "cannot remove relation without work item revision",
+                    ))
+                })?;
                 let relations = wi
                     .relations
                     .ok_or_else(|| AzureError::Http(HttpError::decode("no relations found")))?;
@@ -125,15 +147,11 @@ impl LinkOperations {
                     .ok_or_else(|| AzureError::Http(HttpError::decode("relation not found")))?;
                 let path = format!("/relations/{}", idx);
                 let patch = serde_json::json!([{"op":"remove","path": path}]);
-                let wi2 = self.client.update_work_item(src_id, &patch, None).await?;
-                let relations = wi2
-                    .relations
-                    .map(|rs| rs.into_iter().map(|r| r.into()).collect());
-                Ok(ManageWorkItemLinkResult {
-                    success: true,
-                    message: None,
-                    relations,
-                })
+                let wi2 = self
+                    .client
+                    .update_work_item(src_id, &patch, Some(rev))
+                    .await?;
+                Ok(self.link_result(src_id, wi2).await)
             }
             _ => Err(AzureError::Http(HttpError::decode(
                 "unsupported action; must be 'add' or 'remove'. Example add: {\"action\":\"add\", \"source_id\": 100, \"target\": 101, \"link_type\": \"System.LinkTypes.Related\"}. Common misnamed keys: \"relationType\", \"comment\".",

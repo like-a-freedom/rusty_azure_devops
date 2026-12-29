@@ -3,6 +3,7 @@
     "RelationAttributes": {
       "properties": {
         "comment": {
+          "description": "Text attached to the relation.",
           "type": [
             "string",
             "null"
@@ -21,12 +22,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Optional metadata for this relation."
         },
         "rel": {
+          "description": "Relation reference name, such as System.LinkTypes.Related.",
           "type": "string"
         },
         "url": {
+          "description": "Target REST URL or hyperlink URL.",
           "type": "string"
         }
       },
@@ -37,7 +41,7 @@
       "type": "object"
     }
   },
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "message": {
       "type": [
@@ -49,7 +53,10 @@
       "items": {
         "$ref": "#/$defs/RelationDto"
       },
-      "type": "array"
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "success": {
       "type": "boolean"
@@ -58,6 +65,5 @@
   "required": [
     "success"
   ],
-  "title": "ManageWorkItemLinkResult",
   "type": "object"
 }

@@ -106,8 +106,14 @@ output is the shared envelope `{"ok":true,"data":...}` on stdout and, for a
 refusal, `{"ok":false,"reason","detail","hint","write_outcome"?,
 "retry_after_seconds"?}` on stderr with an empty stdout. That is the same
 object the MCP tools return, so an agent can use one parser for both. `write_outcome` is `not_applied`,
-`unknown` or `applied`; a `unknown` outcome means the change may have landed and
+`unknown` or `applied`; an `unknown` outcome means the change may have landed and
 must be reconciled by reading the target, not by repeating the write.
+
+Missing configuration also uses this envelope with `configuration_error` for every pull request command.
+
+For WorkItem and Comment writes, a `write outcome unknown` error means the
+server may have applied the change. Search for a new WorkItem or read the
+existing WorkItem and its discussion before retrying.
 
 ## Command details
 
@@ -130,7 +136,7 @@ assignee, dates, tags, team project.
 - `--description` includes `System.Description`, converted from HTML to
   Markdown.
 - `--comments` fetches the discussion thread.
-- `--expand relations` or `--expand All` uses the Azure API expand.
+- `--expand relations` or `--expand All` includes Relations. Use `--format urls` to retain full URLs or `--format ids` for WorkItem IDs.
 
 The Markdown that `--description` returns can be fed straight back into
 `--description` or `--field 'System.Description=...'` on create and update;
@@ -169,19 +175,24 @@ Link types: `System.LinkTypes.Related` (the default),
 `remove` is scoped to the given link type, so removing a `Hyperlink` needs
 `--link-type Hyperlink`.
 
+Removal checks the revision that supplied the Relation index. On conflict, read
+the WorkItem again before deciding whether to remove the Relation. A success
+with a readback warning means the change was applied. Re-read with
+`--expand relations` to see the current list.
+
 ### `ado-cli search`
 
-Runs a WIQL query. `--project` defaults to the configured default project.
-`--details` returns full records instead of IDs. `--limit` caps the result
-count. `--description` includes `System.Description`.
-
-The project is the first positional argument. `--project` is not a flag on this command.
+Pass the project as the first positional argument or omit it to use the
+configured default. Use `--wiql` for the query. `--limit` caps the number of
+distinct IDs. `--details` fetches records with Relations, `--format urls`
+keeps full Relation URLs, and `--description` includes `System.Description`.
 
 ### `ado-cli comments` and `ado-cli add-comment`
 
 `comments` reads the discussion thread of a work item. `add-comment` appends
 to it. On on-prem servers `add-comment` falls back to the `System.History`
-field when the comments API is unavailable; `comments` has no such fallback
+field only when the server explicitly rejects the comments route as unsupported.
+`comments` has no such fallback
 and reports the failure instead.
 
 ### `ado-cli get-query-results`
@@ -456,8 +467,8 @@ Complete a published active pull request with auto-complete disabled.
   `squash`, `rebase`, `rebaseMerge`), and `--expected-source-commit`, plus
   optional `--merge-message`.
 - Verifies `no_known_blockers` via `get-pull-request-checks` (`policy_blocked`,
-  `merge_conflict`, or `checks_incomplete` otherwise) and re-checks the live
-  source head right before dispatching one PATCH.
+  `merge_conflict`, or `checks_incomplete` otherwise) and re-checks both branch names, commits and live
+  heads right before dispatching one PATCH.
 - Never deletes source branches, transitions WorkItems, bypasses policies, or
   polls indefinitely; an accepted asynchronous merge returns `state: pending`
   to reconcile via `ado-cli get-pull-request`.

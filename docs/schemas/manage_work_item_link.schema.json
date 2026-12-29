@@ -12,7 +12,7 @@
       ]
     }
   },
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "examples": [
     {
       "action": "add",
@@ -30,12 +30,7 @@
       "type": "string"
     },
     "attributes": {
-      "description": "Optional relation attributes. Use comment for the relation comment.",
-      "additionalProperties": true,
-      "type": [
-        "object",
-        "null"
-      ]
+      "description": "Optional relation attributes. Use comment for the relation comment."
     },
     "link_type": {
       "description": "Relation reference name. Defaults to System.LinkTypes.Related.",
@@ -45,12 +40,12 @@
       ]
     },
     "source_id": {
-      "description": "ID of the work item that owns the relation.",
-      "$ref": "#/$defs/WorkItemId"
+      "$ref": "#/$defs/WorkItemId",
+      "description": "ID of the work item that owns the relation."
     },
     "target": {
-      "description": "Target work item ID or URL for Hyperlink and remote relations.",
-      "$ref": "#/$defs/WorkItemId"
+      "$ref": "#/$defs/WorkItemId",
+      "description": "Target work item ID or URL for Hyperlink and remote relations."
     }
   },
   "required": [
@@ -58,6 +53,5 @@
     "source_id",
     "target"
   ],
-  "title": "ManageWorkItemLinkParams",
   "type": "object"
 }

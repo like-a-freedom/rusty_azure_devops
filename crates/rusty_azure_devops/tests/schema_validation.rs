@@ -880,14 +880,43 @@ fn dashboard_optional_inputs_are_omittable_but_not_null() {
     assert!(jsonschema::is_valid(&add_schema, &add_version_null));
 }
 
-/// The published files are the schemas the code generates.
-/// Regenerate with `REGEN_SCHEMAS=1 cargo test -p rusty_azure_devops --test schema_validation`.
+/// Regenerate with REGEN_SCHEMAS=1 cargo gc test -p rusty_azure_devops --test schema_validation.
+#[test]
+fn work_item_schemas_match_the_published_contract() {
+    use rusty_azure_devops::domain::*;
+    fn pair<I: schemars::JsonSchema + 'static, O: schemars::JsonSchema + 'static>(
+        name: &'static str,
+    ) -> (&'static str, Value, Value) {
+        (name, tool_input_schema::<I>(), tool_output_schema::<O>())
+    }
+    check_published_schemas([
+        pair::<GetStatusParams, StatusResult>("get_status"),
+        pair::<ListProjectsParams, ListProjectsResult>("list_projects"),
+        pair::<GetWorkItemParams, GetWorkItemResult>("get_work_item"),
+        pair::<CreateWorkItemParams, CreateWorkItemResult>("create_work_item"),
+        pair::<UpdateWorkItemParams, GetWorkItemResult>("update_work_item"),
+        pair::<ManageWorkItemLinkParams, ManageWorkItemLinkResult>("manage_work_item_link"),
+        pair::<SearchWorkItemsParams, SearchWorkItemsResult>("search_work_items"),
+        pair::<GetWorkitemCommentsParams, GetWorkitemCommentsResult>("get_workitem_comments"),
+        pair::<GetQueryParams, GetQueryResult>("get_query_results"),
+        pair::<AddCommentParams, AddCommentResult>("add_comment"),
+    ]);
+}
+
 #[test]
 fn dashboard_schemas_are_published_from_the_same_types() {
+    check_published_schemas(dashboard_schemas());
+}
+
+fn check_published_schemas(schemas: impl IntoIterator<Item = (&'static str, Value, Value)>) {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
     let regenerate = std::env::var_os("REGEN_SCHEMAS").is_some();
-    for (tool, input, output) in dashboard_schemas() {
+    for (tool, input, output) in schemas {
         for (suffix, schema) in [("", &input), ("_result", &output)] {
+            // The update result shares the published get_work_item schema.
+            if tool == "update_work_item" && suffix == "_result" {
+                continue;
+            }
             let path = directory.join(format!("{tool}{suffix}.schema.json"));
             if regenerate {
                 let rendered = serde_json::to_string_pretty(schema).expect("render schema");
@@ -2324,32 +2353,9 @@ fn pull_request_optional_inputs_are_omittable_but_not_null() {
     }
 }
 
-/// The published files are the schemas the code generates.
-/// Regenerate with `REGEN_SCHEMAS=1 cargo test -p rusty_azure_devops --test schema_validation`.
 #[test]
 fn pull_request_schemas_are_published_from_the_same_types() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
-    let regenerate = std::env::var_os("REGEN_SCHEMAS").is_some();
-    for (tool, input, output) in pull_request_schemas() {
-        for (suffix, schema) in [("", &input), ("_result", &output)] {
-            let path = directory.join(format!("{tool}{suffix}.schema.json"));
-            if regenerate {
-                let rendered = serde_json::to_string_pretty(schema).expect("render schema");
-                std::fs::write(&path, format!("{rendered}\n")).expect("write schema");
-                continue;
-            }
-            let raw = std::fs::read_to_string(&path)
-                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-            let committed: Value = serde_json::from_str(&raw)
-                .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
-            assert_eq!(
-                committed,
-                *schema,
-                "{} is stale; regenerate with REGEN_SCHEMAS=1",
-                path.display()
-            );
-        }
-    }
+    check_published_schemas(pull_request_schemas());
 }
 
 /// The commands the binary really publishes are the commands the parity list

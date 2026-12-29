@@ -7,7 +7,7 @@ description: "Use ado-cli to work with Azure DevOps work items, saved queries, d
 
 1. Run `ado-cli status --json` if you need to check the connection or find the default project.
 2. Run `ado-cli <command> --help` for flags. Add `--json` when parsing results.
-3. Before an authorized write, read the target and use its current revision where supported. Read it again afterward to verify the change. If a write times out, check what persisted before retrying.
+3. Before an authorized write, read the target and use its current revision where supported. Read it again afterward to verify the change. If a write has an unknown outcome, check what persisted before retrying. For a create, search for the new WorkItem first.
 
 | Need | Start here |
 |---|---|

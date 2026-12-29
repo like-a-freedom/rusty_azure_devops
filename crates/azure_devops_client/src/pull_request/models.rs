@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Wire-facing records for the pull request adapter. Endpoint DTOs stay
 //! private to the client crate; the operations layer consumes these records.
 
@@ -500,26 +499,4 @@ pub struct RelationSnapshot {
     pub fields: Option<serde_json::Value>,
     #[serde(default)]
     pub relations: Vec<RelationRecord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RelationEdit {
-    Add {
-        url: String,
-        comment: Option<String>,
-    },
-    Remove {
-        index: usize,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct IdentityRecord {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub display_name: Option<String>,
-    #[serde(default)]
-    pub unique_name: Option<String>,
 }

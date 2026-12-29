@@ -35,7 +35,7 @@ use azure_devops_client::pull_request::{
 };
 
 use crate::domain::pull_request::{
-    CursorBinding, Page, PrError, PrReason, Repository, encode_cursor, observed_guid,
+    CursorBinding, Page, PrError, PrReason, PullRequest, Repository, encode_cursor, observed_guid,
     selector_is_guid,
 };
 
@@ -150,6 +150,42 @@ impl PullRequestOperations {
 pub(crate) struct ResolvedRepository {
     pub(crate) project: Repository,
     pub(crate) repository: Repository,
+}
+
+async fn require_active_pull_request(
+    client: &Arc<dyn PullRequestClient>,
+    project_id: &str,
+    repository_id: &str,
+    pull_request_id: i64,
+    deadline: PrRequestDeadline,
+) -> Result<PullRequest, PrError> {
+    let pull_request = client
+        .get_pull_request(project_id, repository_id, pull_request_id, deadline)
+        .await
+        .map_err(PrError::from)?;
+    let pull_request = queries::detail(pull_request, project_id, repository_id)?;
+    if pull_request.status.as_deref() != Some("active") {
+        return Err(PrError::new(
+            PrReason::InvalidTransition,
+            "this write requires an active pull request",
+        ));
+    }
+    Ok(pull_request)
+}
+
+fn scope_token(project_id: &str, repository_id: &str, pull_request_id: i64) -> String {
+    format!("project:{project_id}:repository:{repository_id}:pull_request:{pull_request_id}")
+}
+
+async fn resolve_scope(
+    client: &Arc<dyn PullRequestClient>,
+    project_selector: &str,
+    repository_selector: &str,
+    deadline: PrRequestDeadline,
+) -> Result<(String, String), PrError> {
+    let project = resolve_project(client, project_selector, deadline.clone()).await?;
+    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
+    Ok((resolved.project.id, resolved.repository.id))
 }
 
 /// Resolve a project selector to the verified project id.

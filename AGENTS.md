@@ -1,7 +1,7 @@
 
 # About This Project
 
-This repository contains an MCP server and CLI for Azure DevOps Server and Services. It exposes WorkItem, project, query, comment, dashboard, and widget operations through the Azure DevOps REST APIs.
+This repository contains an MCP server and CLI for Azure DevOps Server and Services. It exposes WorkItem, project, query, comment, dashboard, widget, and pull request operations through the Azure DevOps REST APIs.
 
 ## Project Structure
 
@@ -10,7 +10,7 @@ crates/
   azure_devops_client/     # Library crate: AzureDevOpsClient trait, SDK adapter, resilience
   rusty_azure_devops/      # Library and binaries: MCP server (rmcp), CLI, operations, domain
 docs/
-  adr/                     # Architecture Decision Records (0001–0018)
+  adr/                     # Architecture Decision Records (0001–0019)
   SPEC.md                  # Software Requirements Specification
   schemas/                 # JSON schemas for tool contracts
 CONTEXT.md                 # Domain glossary (WorkItem, AzureError, Tool, etc.)
@@ -22,7 +22,7 @@ See `CONTEXT.md` for canonical terms. Key ones:
 
 - **WorkItem** — tracked unit of work in Azure DevOps (not "ticket", "issue", or "task")
 - **AzureError** — error type used by `AzureDevOpsClient` (`Http(HttpError)` | `Config` | `NotImplemented`); Dashboard operations use `DashboardClientError` / `DashboardError` with stable dashboard reason tokens
-- **Tool** — one of 39 MCP operations: the ten WorkItem/project/query/comment tools, eleven dashboard tools (`list_teams`, `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `delete_dashboard`, `list_dashboard_widget_types`, `get_dashboard_widget`, `add_dashboard_widget`, `update_dashboard_widget`, `delete_dashboard_widget`) and eighteen pull request tools (`list_repositories`, `list_branches`, `list_pull_requests`, `get_pull_request`, `create_pull_request`, `update_pull_request`, `abandon_pull_request`, `reactivate_pull_request`, `list_pull_request_threads`, `get_pull_request_thread`, `create_pull_request_thread`, `reply_pull_request_comment`, `update_pull_request_comment`, `delete_pull_request_comment`, `update_pull_request_thread`, `list_pull_request_commits`, `list_pull_request_iterations`, `list_pull_request_changes`); the `Tool` enum is the single source of truth for MCP tools
+- **Tool** — an MCP operation declared by the `Tool` enum. See `CONTEXT.md` for the inventory. Stdio tests check the names and schemas against `tools/list`.
 - **Relation** — typed link between two Work Items (not "link")
 - **Comment** — entry in a Work Item's discussion thread
 - **Patch Document** — JSON Patch array `{op, path, value}` sent to Azure DevOps
@@ -32,6 +32,7 @@ See `CONTEXT.md` for canonical terms. Key ones:
 ### Architecture
 
 - **`AzureDevOpsClient` trait** — defines WorkItem, project, query, and comment operations (`get_work_item`, `create_work_item`, `update_work_item`, `get_comments`, etc.); `expand: Option<&str>` on `get_work_item`
+- **`PullRequestClient` and `PullRequestLinks` traits** — Git and WorkItem artifact ports used by `PullRequestOperations`. See ADR-0019.
 - **`DashboardClient` trait** — dashboard and widget REST port with its own API profile, deadline and typed write outcomes; see ADR-0018
 - **`AzureSdkClient`** — implementation using `azure_devops_rust_api` SDK; holds `retry: Arc<dyn RetryStrategy>` (required) + `fallback: Option<Arc<dyn OnPremFallback>>` (`None` for cloud, `Some(ProductionFallback)` for on-prem)
 - **Dashboard REST client** — `DashboardClient` port and `AzureDashboardClient` adapter in `azure_devops_client/src/dashboard.rs`; uses endpoint-specific API versions and typed write outcomes. See ADR-0018, `docs/SPEC.md`, and `docs/dashboard-crud-design.md`.
@@ -117,7 +118,7 @@ change it here only when the skill changes.
 | `crates/azure_devops_client/src/client.rs` | `AzureSdkClient`, `AzureSdkClientBuilder`, all SDK adapter methods |
 | `crates/azure_devops_client/src/dashboard.rs` | `DashboardClient`, REST adapter, dashboard API versions and typed client errors |
 | `crates/azure_devops_client/src/dashboard/http.rs` | bounded HTTP transport, deadlines, retry policy and status classification |
-| `crates/azure_devops_client/src/http_error.rs` | `HttpError` enum (6 variants) |
+| `crates/azure_devops_client/src/http_error.rs` | `HttpError` enum and write outcome classification |
 | `crates/azure_devops_client/src/http_error_ext.rs` | `AzureErrorExt` extension trait |
 | `crates/azure_devops_client/src/resilience.rs` | `RetryStrategy`, `OnPremFallback`, `ProductionFallback`, `NoOpFallback` |
 | `crates/azure_devops_client/src/api_version_policy.rs` | `DowngradeApiVersionPolicy` |
@@ -137,7 +138,7 @@ change it here only when the skill changes.
 
 ### ADRs
 
-Implemented and accepted: 0001 (superseded), 0002–0011, 0018. Proposed: 0012–0017. See `docs/adr/`.
+Implemented and accepted: 0001 (superseded), 0002–0011, 0018–0019. Proposed: 0012–0017. See `docs/adr/`.
 
 | ADR | Title | Status |
 |---|---|---|
@@ -158,6 +159,7 @@ Implemented and accepted: 0001 (superseded), 0002–0011, 0018. Proposed: 0012�
 | 0016 | `ado-cli login` as primary auth UX | proposed |
 | 0017 | Built-in agent skills | proposed |
 | 0018 | Dashboard REST client boundary | accepted |
+| 0019 | Azure Repos pull request boundary | accepted |
 
 # Development Guidelines
 

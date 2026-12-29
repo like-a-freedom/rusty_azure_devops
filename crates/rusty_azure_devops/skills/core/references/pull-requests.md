@@ -311,7 +311,8 @@ ado-cli get-pull-request-checks --project 'Delivery' --repository 'Web App' \
 - Policy evaluations alone determine required checks. Stale iteration statuses
   are excluded (`excluded_stale_statuses`), optional failed statuses stay
   visible without blocking, and forbidden or incomplete reads stay `unknown`
-  with per-source errors preserved rather than treating empty as passing.
+  with per-source errors preserved. Only an explicit empty array counts as
+  an empty page.
 
 ## Draft publishing and auto-complete
 
@@ -356,7 +357,8 @@ ado-cli complete-pull-request --project 'Delivery' --repository 'Web App' \
 
 - Completion requires `--confirm` (exit 3 otherwise), an active published pull
   request with auto-complete turned off, `state: no_known_blockers` from checks,
-  and a fresh source-head match immediately before the single PATCH.
+  and unchanged source and target refs and commits. Both live branch heads must
+  still match the checked commits immediately before the single PATCH.
 - Branch deletion, Work Item transitions, and policy bypass are always
   disabled (`false`). There is no `--force` flag.
 - An accepted completion can execute asynchronously on Azure DevOps and return

@@ -69,6 +69,37 @@ async fn mount_statuses(server: &MockServer, api: &str, statuses: Value) {
 }
 
 #[tokio::test]
+async fn missing_status_collection_is_unknown() {
+    let server = MockServer::start().await;
+    mount_project(&server, "7.1", "Delivery").await;
+    mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+    mount_pr_with_merge_status(&server, "7.1", "succeeded", false, "active").await;
+    mount_refs(&server, "7.1").await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullRequests/42/statuses"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/{PROJECT}/_apis/policy/evaluations")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": []})))
+        .mount(&server)
+        .await;
+    let checks = operations(&server, "7.1")
+        .get_pull_request_checks(GetPullRequestChecksParams {
+            project: "Delivery".into(),
+            repository: "web".into(),
+            pull_request_id: 42,
+        })
+        .await
+        .unwrap();
+    assert_eq!(checks.state, "unknown");
+    assert!(checks.statuses_error.is_some());
+}
+
+#[tokio::test]
 async fn policy_gap() {
     let artifact_id = format!("vstfs:///CodeReview/CodeReviewId/{PROJECT}/42");
 

@@ -9,6 +9,130 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::support::*;
 
+#[tokio::test]
+async fn saturated_read_gate_respects_each_operation_deadline() {
+    use azure_devops_client::pull_request::{
+        AzurePullRequestClient, PrClientErrorKind, PrRequestDeadline, PullRequestClient,
+        PullRequestClientConfig,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    let server = MockServer::start().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    Mock::given(method("GET"))
+        .and(path("/_apis/projects/Delivery"))
+        .respond_with(move |_: &wiremock::Request| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(400))
+                .set_body_json(json!({"id": PROJECT, "name": "Delivery"}))
+        })
+        .mount(&server)
+        .await;
+    let mut config = PullRequestClientConfig::new(server.uri(), PAT);
+    fast_budget(2000)(&mut config);
+    let client = Arc::new(AzurePullRequestClient::new(config).unwrap());
+    let mut tasks = Vec::new();
+    for _ in 0..4 {
+        let client = client.clone();
+        tasks.push(tokio::spawn(async move {
+            client.get_project("Delivery", client.deadline()).await
+        }));
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while calls.load(Ordering::SeqCst) < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("four requests reached the server");
+    let started = tokio::time::Instant::now();
+    let result = client
+        .get_project(
+            "Delivery",
+            PrRequestDeadline::new(Duration::from_millis(80)),
+        )
+        .await;
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "deadline did not bound gate wait"
+    );
+    assert_eq!(
+        result.unwrap_err().kind(),
+        PrClientErrorKind::DeadlineExceeded
+    );
+    for task in tasks {
+        task.await.unwrap().unwrap();
+    }
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        4,
+        "expired fifth request was dispatched"
+    );
+}
+
+#[tokio::test]
+async fn request_timeout_uses_budget_remaining_after_gate_wait() {
+    use azure_devops_client::pull_request::{
+        AzurePullRequestClient, PrRequestDeadline, PullRequestClient, PullRequestClientConfig,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    let server = MockServer::start().await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    Mock::given(method("GET"))
+        .and(path("/_apis/projects/Delivery"))
+        .respond_with(move |_: &wiremock::Request| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(250))
+                .set_body_json(json!({"id": PROJECT, "name": "Delivery"}))
+        })
+        .mount(&server)
+        .await;
+    let client = Arc::new(
+        AzurePullRequestClient::new(PullRequestClientConfig::new(server.uri(), PAT)).unwrap(),
+    );
+    let mut tasks = Vec::new();
+    for _ in 0..4 {
+        let client = client.clone();
+        tasks.push(tokio::spawn(async move {
+            client.get_project("Delivery", client.deadline()).await
+        }));
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while calls.load(Ordering::SeqCst) < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("four requests reached the server");
+    let result = client
+        .get_project(
+            "Delivery",
+            PrRequestDeadline::new(Duration::from_millis(375)),
+        )
+        .await;
+    assert!(
+        result.is_err(),
+        "response after the operation deadline was accepted"
+    );
+    for task in tasks {
+        task.await.unwrap().unwrap();
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+}
+
 fn branch_fixtures(count: usize, prefix: &str) -> Vec<serde_json::Value> {
     (0..count)
         .map(|index| {

@@ -397,6 +397,33 @@ async fn legacy_list_and_status_over_stdio() {
     names.sort_unstable();
     assert_eq!(names, EXPECTED_TOOLS, "tool names changed: {list}");
 
+    let mut declared: Vec<_> = rusty_azure_devops::Tool::ALL
+        .iter()
+        .map(|t| t.as_str())
+        .collect();
+    declared.sort_unstable();
+    assert_eq!(names, declared, "Tool::ALL differs from tools/list");
+
+    let schemas = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
+    for tool in &tools {
+        let name = tool["name"].as_str().unwrap();
+        for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {
+            // Both operations return GetWorkItemResult.
+            let stem = match (name, field) {
+                ("update_work_item", "outputSchema") => "get_work_item",
+                _ => name,
+            };
+            let file = schemas.join(format!("{stem}{suffix}.schema.json"));
+            let published: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            assert_eq!(
+                tool[field],
+                published,
+                "{name} {field} differs from {}",
+                file.display()
+            );
+        }
+    }
+
     // Pin the read DTO every tool entry had before the upgrade. The dashboard
     // tools added later also publish `annotations`; no other key is allowed, so
     // a stray field cannot slip into the descriptor unnoticed.
@@ -840,49 +867,6 @@ async fn dashboard_tools_publish_structured_results_over_stdio() {
         .as_array()
         .cloned()
         .expect("tools array");
-    let schemas_directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
-    for name in [
-        "list_teams",
-        "list_dashboards",
-        "get_dashboard",
-        "create_dashboard",
-        "update_dashboard",
-        "delete_dashboard",
-        "list_dashboard_widget_types",
-        "get_dashboard_widget",
-        "add_dashboard_widget",
-        "update_dashboard_widget",
-        "delete_dashboard_widget",
-    ] {
-        let descriptor = tools
-            .iter()
-            .find(|tool| tool["name"] == name)
-            .unwrap_or_else(|| panic!("{name} missing from tools/list"));
-        for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {
-            let path = schemas_directory.join(format!("{name}{suffix}.schema.json"));
-            let published: Value = serde_json::from_slice(
-                &std::fs::read(&path)
-                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
-            )
-            .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
-            let normalize_root_metadata = |mut schema: Value| {
-                if let Some(object) = schema.as_object_mut() {
-                    // rmcp omits the Rust type title and top-level doc comment
-                    // from the wire descriptor; property contracts stay exact.
-                    object.remove("title");
-                    object.remove("description");
-                }
-                schema
-            };
-            assert_eq!(
-                normalize_root_metadata(descriptor[field].clone()),
-                normalize_root_metadata(published),
-                "{name} {field} from tools/list must match {}",
-                path.display()
-            );
-        }
-    }
     let read_tool = tools
         .iter()
         .find(|tool| tool["name"] == "list_dashboard_widget_types")
@@ -1090,8 +1074,6 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         .as_array()
         .cloned()
         .expect("tools array");
-    let schemas_directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas");
     for (name, expected_read_only, expected_destructive) in [
         ("list_repositories", true, false),
         ("list_branches", true, false),
@@ -1207,27 +1189,6 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
             assert_eq!(
                 descriptor["annotations"]["idempotentHint"], false,
                 "{name} is not idempotent"
-            );
-        }
-        for (field, suffix) in [("inputSchema", ""), ("outputSchema", "_result")] {
-            let path = schemas_directory.join(format!("{name}{suffix}.schema.json"));
-            let published: Value = serde_json::from_slice(
-                &std::fs::read(&path)
-                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
-            )
-            .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
-            let normalize_root_metadata = |mut schema: Value| {
-                if let Some(object) = schema.as_object_mut() {
-                    object.remove("title");
-                    object.remove("description");
-                }
-                schema
-            };
-            assert_eq!(
-                normalize_root_metadata(descriptor[field].clone()),
-                normalize_root_metadata(published),
-                "{name} {field} from tools/list must match {}",
-                path.display()
             );
         }
         let tool = descriptor;
@@ -1708,5 +1669,123 @@ async fn unsupported_git_profile_keeps_all_51_tools_discoverable_and_original_to
         "unsupported_api_version"
     );
 
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn search_rejects_unsupported_filters_instead_of_reporting_no_matches() {
+    let mut harness = Harness::start().await;
+    harness.initialize_legacy("2025-06-18").await;
+    let response = harness
+        .request(
+            "tools/call",
+            json!({
+                "name": "search_work_items",
+                "arguments": {"project": "Delivery", "filters": {"System.State": "Active"}}
+            }),
+        )
+        .await;
+    let result = assert_ok(&response, "search filter refusal");
+    assert_eq!(result["isError"], true, "{response}");
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("filters")
+    );
+    assert_eq!(harness.backend_calls().await, 0);
+    harness.shutdown().await;
+}
+
+fn work_item_cli(server: &MockServer) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ado-cli"));
+    command
+        .env_clear()
+        .env("ADO_BASE_URL", server.uri())
+        .env("ADO_TOKEN", "synthetic-pat")
+        .env("ADO_DEFAULT_PROJECT", "Delivery")
+        .arg("--json")
+        .kill_on_drop(true);
+    command
+}
+
+#[tokio::test]
+async fn ambiguous_create_gives_cli_callers_reconciliation_guidance() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("private server detail"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let output = work_item_cli(&server)
+        .args([
+            "create-work-item",
+            "--project",
+            "Delivery",
+            "--type",
+            "Task",
+            "--title",
+            "Test",
+        ])
+        .output()
+        .await
+        .unwrap();
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(
+        message.contains("write outcome unknown") && message.contains("before retrying"),
+        "{message}"
+    );
+    assert!(!message.contains("private server detail"));
+}
+
+#[tokio::test]
+async fn detailed_search_formats_relations_consistently_in_cli_and_mcp() {
+    let url = "https://example.test/_apis/wit/workItems/43";
+    let mut harness = Harness::start_with(vec![
+        Mock::given(method("POST")).and(path_regex("/wiql$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"workItems":[{"id":42}]}))),
+        Mock::given(method("POST")).and(path_regex("/workitemsbatch$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "count":1, "value":[{"id":42,"url":"https://example.test/_apis/wit/workItems/42","rev":7,"fields":{"System.Title":"Sample"},
+                "relations":[{"rel":"System.LinkTypes.Related","url":url,"attributes":{}}]}]
+            }))),
+    ]).await;
+    harness.initialize_legacy(NEWEST_WITH_INITIALIZE).await;
+    let wiql = "SELECT [System.Id] FROM WorkItems";
+    for (format, expected) in [("ids", "43"), ("urls", url)] {
+        let response = harness.request("tools/call", json!({
+            "name":"search_work_items",
+            "arguments":{"project":"Delivery","wiql":wiql,"details":true,"relations_format":format}
+        })).await;
+        let result = &assert_ok(&response, "search")["structuredContent"];
+        assert_eq!(
+            result["details"][0]["relations"][0]["url"], expected,
+            "{response}"
+        );
+        let output = work_item_cli(&harness.mock)
+            .args([
+                "search",
+                "Delivery",
+                "--wiql",
+                wiql,
+                "--details",
+                "--format",
+                format,
+            ])
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            &serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            result
+        );
+    }
     harness.shutdown().await;
 }

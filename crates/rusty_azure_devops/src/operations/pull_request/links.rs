@@ -3,6 +3,7 @@
 
 use azure_devops_client::pull_request as port;
 
+use super::scope_token;
 use super::{PullRequestOperations, paginate, resolve_project, resolve_repository};
 use crate::domain::pull_request::{
     CursorBinding, LinkPullRequestWorkItemParams, ListPullRequestWorkItemsParams, Page, PrError,
@@ -347,10 +348,6 @@ async fn resolve_scope(
         resolved.project.name,
         resolved.repository.id,
     ))
-}
-
-fn scope_token(project_id: &str, repository_id: &str, pull_request_id: i64) -> String {
-    format!("project:{project_id}:repository:{repository_id}:pull_request:{pull_request_id}")
 }
 
 fn work_item_ref_from_port(item: port::PullRequestWorkItemRef) -> Result<WorkItemRef, PrError> {

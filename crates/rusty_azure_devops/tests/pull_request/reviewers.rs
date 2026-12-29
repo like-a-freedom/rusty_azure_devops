@@ -22,6 +22,82 @@ fn reviewers_route() -> String {
 }
 
 #[tokio::test]
+async fn reviewer_writes_refuse_pull_request_from_another_scope() {
+    for (repository, project) in [(REPO_B, PROJECT), (REPO_A, REPO_B)] {
+        let server = MockServer::start().await;
+        mount_project(&server, "7.1", "Delivery").await;
+        mount_repositories(&server, "7.1", repositories_page(vec![repo(REPO_A, "web")])).await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/{PROJECT}/_apis/git/repositories/{REPO_A}/pullrequests/42"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pullRequestId": 42, "status": "active", "title": "Demo",
+                "repository": {"id": repository, "project": {"id": project}}
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/_apis/connectionData"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"authenticatedUser": {"id": CALLER_ID}})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(reviewers_route()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "value": [{"id": REVIEWER_A, "vote": 0, "isRequired": false}]
+            })))
+            .mount(&server)
+            .await;
+        let ops = operations(&server, "7.1");
+        let error = ops
+            .add_pull_request_reviewer(AddPullRequestReviewerParams {
+                project: "Delivery".into(),
+                repository: "web".into(),
+                pull_request_id: 42,
+                reviewer_id: REVIEWER_A.into(),
+                required: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        let error = ops
+            .remove_pull_request_reviewer(RemovePullRequestReviewerParams {
+                project: "Delivery".into(),
+                repository: "web".into(),
+                pull_request_id: 42,
+                reviewer_id: REVIEWER_A.into(),
+                confirm: Some(true),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        assert_eq!(error.reason, PrReason::ScopeUnverified);
+        let error = ops
+            .vote_pull_request(VotePullRequestParams {
+                project: "Delivery".into(),
+                repository: "web".into(),
+                pull_request_id: 42,
+                vote: PullRequestVote::Approve,
+                expected_source_commit: HEAD_OLD.into(),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        assert_eq!(error.reason, PrReason::ScopeUnverified);
+        let requests = server.received_requests().await.unwrap();
+        assert!(
+            !requests.iter().any(|r| r.url.path().ends_with("/reviewers")
+                || r.method == "PUT"
+                || r.method == "DELETE")
+        );
+    }
+}
+
+#[tokio::test]
 async fn preserve_vote() {
     let server = MockServer::start().await;
     mount_project(&server, "7.1", "Delivery").await;

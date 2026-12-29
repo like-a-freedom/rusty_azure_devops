@@ -1,6 +1,24 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "properties": {},
-  "title": "ListProjectsParams",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "limit": {
+      "description": "Maximum projects to return. Omit to return the remaining projects.",
+      "format": "uint",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "offset": {
+      "description": "Number of projects to skip. Defaults to 0.",
+      "format": "uint",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
   "type": "object"
 }

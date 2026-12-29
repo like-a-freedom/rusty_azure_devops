@@ -1375,7 +1375,6 @@ impl AzurePullRequestClient {
     bound(deserialize = "T: serde::Deserialize<'de>")
 )]
 struct WirePage<T> {
-    #[serde(default)]
     value: Vec<T>,
     #[serde(default)]
     count: Option<u64>,

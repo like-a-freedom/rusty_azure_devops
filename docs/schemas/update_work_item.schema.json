@@ -12,7 +12,7 @@
       ]
     }
   },
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "examples": [
     {
       "expected_rev": null,
@@ -40,18 +40,11 @@
       ]
     },
     "id": {
-      "description": "Work item ID.",
-      "$ref": "#/$defs/WorkItemId"
+      "$ref": "#/$defs/WorkItemId",
+      "description": "Work item ID."
     },
     "patch": {
-      "description": "JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags.",
-      "items": {
-        "type": "object"
-      },
-      "type": [
-        "array",
-        "null"
-      ]
+      "description": "JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags."
     },
     "tags": {
       "description": "Replacement tags as a semicolon-separated string. Omit patch to use this option.",
@@ -64,6 +57,5 @@
   "required": [
     "id"
   ],
-  "title": "UpdateWorkItemParams",
   "type": "object"
 }

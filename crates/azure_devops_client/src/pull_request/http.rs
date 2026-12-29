@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Bounded HTTP transport for the Azure Repos pull request REST surface.
 //!
 //! Mirrors the dashboard adapter's rules: URL segments — never string
@@ -225,18 +224,29 @@ impl PrHttp {
         let mut attempt = 0u8;
         loop {
             attempt += 1;
-            let timeout = deadline.request_timeout(write, dispatch.context)?;
+            deadline.request_timeout(write, dispatch.context)?;
             let url = self.url(dispatch)?;
             let permit = if write {
                 None
             } else {
-                Some(self.read_gate.acquire().await.map_err(|_| {
-                    PrClientError::new(
-                        PrClientErrorKind::Transport,
-                        format!("{}: the read gate is closed", dispatch.context),
-                    )
-                })?)
+                Some(
+                    tokio::time::timeout(deadline.remaining(), self.read_gate.acquire())
+                        .await
+                        .map_err(|_| {
+                            PrClientError::new(
+                                PrClientErrorKind::DeadlineExceeded,
+                                format!("{}: the operation deadline expired", dispatch.context),
+                            )
+                        })?
+                        .map_err(|_| {
+                            PrClientError::new(
+                                PrClientErrorKind::Transport,
+                                format!("{}: the read gate is closed", dispatch.context),
+                            )
+                        })?,
+                )
             };
+            let timeout = deadline.request_timeout(write, dispatch.context)?;
             let mut request = self
                 .client
                 .request(dispatch.method.clone(), url)

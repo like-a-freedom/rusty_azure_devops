@@ -11,9 +11,8 @@ use azure_devops_client::pull_request::{
     CommentTarget, PrClientErrorKind, PrMutation, PrRequestDeadline, PullRequestClient,
 };
 
-use super::queries::detail;
 use super::threads::{comment_from_port, thread_from_port};
-use super::{PullRequestOperations, resolve_project, resolve_repository};
+use super::{PullRequestOperations, require_active_pull_request, resolve_scope};
 
 use crate::domain::pull_request::{
     CommentAck, DeletePullRequestCommentParams, PrError, PrReason, PrWriteOutcome,
@@ -342,38 +341,6 @@ impl PullRequestOperations {
         })
         .await
     }
-}
-
-async fn resolve_scope(
-    client: &Arc<dyn PullRequestClient>,
-    project_selector: &str,
-    repository_selector: &str,
-    deadline: PrRequestDeadline,
-) -> Result<(String, String), PrError> {
-    let project = resolve_project(client, project_selector, deadline.clone()).await?;
-    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
-    Ok((resolved.project.id, resolved.repository.id))
-}
-
-pub(super) async fn require_active_pull_request(
-    client: &Arc<dyn PullRequestClient>,
-    project_id: &str,
-    repository_id: &str,
-    pull_request_id: i64,
-    deadline: PrRequestDeadline,
-) -> Result<(), PrError> {
-    let pull_request = client
-        .get_pull_request(project_id, repository_id, pull_request_id, deadline)
-        .await
-        .map_err(PrError::from)?;
-    let pull_request = detail(pull_request, project_id, repository_id)?;
-    if pull_request.status.as_deref() != Some("active") {
-        return Err(PrError::new(
-            PrReason::InvalidTransition,
-            "discussion writes require an active pull request",
-        ));
-    }
-    Ok(())
 }
 
 pub(super) async fn load_thread(

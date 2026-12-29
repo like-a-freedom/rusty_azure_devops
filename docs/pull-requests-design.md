@@ -131,6 +131,8 @@ comment. Re-read moved thread context after pushes.
 Resolve the authenticated identity through configured collection connectionData
 (authenticatedUser.id), never from display name or caller-supplied voter.
 Fail closed if unavailable. Accept explicit reviewer GUIDs from Azure DevOps.
+Before adding, removing or voting, verify the same active pull request,
+project and repository required for discussion writes.
 Add defaults to optional with vote 0. Do not overwrite an existing reviewer's
 vote. Reject an incompatible existing assignment. Respect policy-required
 reviewers. Vote approve=10, approve_with_suggestions=5, reset=0, wait=-5,
@@ -169,7 +171,8 @@ approval from vote arithmetic. Azure DevOps owns the final decision.
 For no_known_blockers require a stable current source and target, successful
 mergeStatus, complete successful reads of both collections and approved or
 notApplicable outcomes for every enabled blocking evaluation. Empty collections
-after successful exhaustive reads are valid. Policy evaluations alone establish
+after successful exhaustive reads are valid. Every page must carry a
+`value` array. A missing or null array leaves the evidence incomplete. Policy evaluations alone establish
 which statuses are required. A standalone status without an iteration or a
 matching policy is informational, with freshness and requirement marked unknown.
 It cannot satisfy an evaluation. Missing blocking metadata, an unrecognized
@@ -184,7 +187,9 @@ can merge **future pushes** when policies pass. Disable explicitly, reject
 strategy/head when disabling. Verify effective identity or absence on readback.
 Gate the disable payload and draft PATCH on profile-specific evidence.
 Completion requires a published active PR with auto-complete off and
-no_known_blockers. Compare expected_source_commit with current source ref
+no_known_blockers. Immediately before completion, require the checked merge
+status, repositories, branch names and commit IDs to match the fresh PR.
+Verify both live branch heads again. Compare expected_source_commit with current source ref
 and PR lastMergeSourceCommit, send it as lastMergeSourceCommit.commitId.
 Strategies are noFastForward, squash, rebase and rebaseMerge subject to
 profile and policy. Set completionOptions.mergeStrategy, disable source deletion,
@@ -200,7 +205,8 @@ following URLs from results. Use the existing CA and token path, disable
 redirects and implicit retries. Bound attempts to 10 seconds, operation to
 30 seconds and JSON responses to 8 MiB decoded. Permit at most one retry per
 transient read within budget respecting Retry-After. Limit concurrent reads
-to four. Do not log bodies, code, comments, tokens or identity data.
+to four. The operation budget includes the wait for a read slot. Compute the
+request timeout from the remaining budget after admission. Do not log bodies, code, comments, tokens or identity data.
 Use Code read for discovery, Code read/write for Git mutations, Work Items
 read/write for artifact changes. Validate Policy, identity and repository
 permissions separately. Scope alone never establishes permission.

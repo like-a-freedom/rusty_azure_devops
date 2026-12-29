@@ -13,7 +13,7 @@ use azure_devops_client::pull_request::{
 use super::checks::evaluate_checks;
 use super::comments::authenticated_guid;
 use super::queries::detail;
-use super::{PullRequestOperations, resolve_project, resolve_repository};
+use super::{PullRequestOperations, resolve_scope};
 
 use crate::domain::pull_request::{
     AbandonPullRequestParams, AutoCompleteState, CommitId, CompletePullRequestParams,
@@ -624,7 +624,7 @@ impl PullRequestOperations {
                 ));
             }
 
-            let checks = evaluate_checks(
+            let (checks, checked_pr) = evaluate_checks(
                 client,
                 &project_id,
                 &repository_id,
@@ -673,7 +673,7 @@ impl PullRequestOperations {
                 }
             }
 
-            // Re-check live PR and source branch head immediately before dispatching PATCH.
+            // Re-check live PR and both branch heads immediately before dispatching PATCH.
             let latest_record = client
                 .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
                 .await
@@ -689,7 +689,23 @@ impl PullRequestOperations {
                     "pull request state changed before completion could be dispatched",
                 )));
             }
-            self.verify_head_with_deadline(&project_id, &latest, &expected_commit, deadline.clone())
+            if latest.source_commit_id.as_deref().is_none_or(|sha| !sha.eq_ignore_ascii_case(expected_commit.as_str())) {
+                return Err(not_applied(PrError::new(PrReason::StaleSource, "pull request source commit changed before completion")));
+            }
+            if latest.merge_status != checked_pr.merge_status
+                || latest.source_ref_name != checked_pr.source_ref_name
+                || latest.target_ref_name != checked_pr.target_ref_name
+                || latest.source_commit_id != checked_pr.source_commit_id
+                || latest.target_commit_id != checked_pr.target_commit_id
+                || latest.fork_source_repository_id != checked_pr.fork_source_repository_id
+                || latest.repository.id != checked_pr.repository.id
+            {
+                return Err(not_applied(PrError::new(
+                    PrReason::ChecksIncomplete,
+                    "pull request merge status, branch identity or commits changed after checks",
+                )));
+            }
+            self.verify_heads_with_deadline(&project_id, &latest, &expected_commit, true, deadline.clone())
                 .await
                 .map_err(not_applied)?;
 
@@ -767,31 +783,23 @@ impl PullRequestOperations {
         .await
     }
 
-    /// Verify that both the pull request's last merge source commit and the
-    /// live source branch head match `expected`.
-    #[allow(dead_code)]
-    pub(crate) async fn verify_head(
-        &self,
-        pr: &PullRequest,
-        expected: &CommitId,
-    ) -> Result<(), PrError> {
-        let client = self.client()?;
-        let project_id = pr.project_id.as_deref().ok_or_else(|| {
-            PrError::new(
-                PrReason::ScopeUnverified,
-                "pull request did not report project_id for head verification",
-            )
-        })?;
-        self.verify_head_with_deadline(project_id, pr, expected, client.deadline())
-            .await
-            .map(|_| ())
-    }
-
     pub(crate) async fn verify_head_with_deadline(
         &self,
         project_id: &str,
         pr: &PullRequest,
         expected: &CommitId,
+        deadline: PrRequestDeadline,
+    ) -> Result<String, PrError> {
+        self.verify_heads_with_deadline(project_id, pr, expected, false, deadline)
+            .await
+    }
+
+    async fn verify_heads_with_deadline(
+        &self,
+        project_id: &str,
+        pr: &PullRequest,
+        expected: &CommitId,
+        verify_target: bool,
         deadline: PrRequestDeadline,
     ) -> Result<String, PrError> {
         let client = self.client()?;
@@ -826,11 +834,16 @@ impl PullRequestOperations {
         })?;
         let short = source_ref.trim_start_matches("refs/heads/");
         let refs = client
-            .list_refs(project_id, &pr.repository.id, Some(short), deadline)
+            .list_refs(
+                project_id,
+                &pr.repository.id,
+                if verify_target { None } else { Some(short) },
+                deadline,
+            )
             .await
             .map_err(PrError::from)?;
         let branch = refs
-            .into_iter()
+            .iter()
             .find(|branch| branch.ref_name == source_ref)
             .ok_or_else(|| {
                 PrError::new(
@@ -848,19 +861,35 @@ impl PullRequestOperations {
                 ),
             ));
         }
+        if verify_target {
+            let target_ref = pr.target_ref_name.as_deref().ok_or_else(|| {
+                PrError::new(
+                    PrReason::ChecksIncomplete,
+                    "pull request target branch is unavailable",
+                )
+            })?;
+            let target_commit = pr.target_commit_id.as_deref().ok_or_else(|| {
+                PrError::new(
+                    PrReason::ChecksIncomplete,
+                    "pull request target commit is unavailable",
+                )
+            })?;
+            let target = refs
+                .iter()
+                .find(|branch| branch.ref_name == target_ref)
+                .ok_or_else(|| {
+                    PrError::new(PrReason::ChecksIncomplete, "target branch no longer exists")
+                })?;
+            let target_sha = observed_commit_id(&target.object_id, "branch objectId")?;
+            if !target_sha.eq_ignore_ascii_case(target_commit) {
+                return Err(PrError::new(
+                    PrReason::ChecksIncomplete,
+                    "target branch head changed after checks",
+                ));
+            }
+        }
         Ok(branch_sha)
     }
-}
-
-async fn resolve_scope(
-    client: &Arc<dyn PullRequestClient>,
-    project_selector: &str,
-    repository_selector: &str,
-    deadline: PrRequestDeadline,
-) -> Result<(String, String), PrError> {
-    let project = resolve_project(client, project_selector, deadline.clone()).await?;
-    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
-    Ok((resolved.project.id, resolved.repository.id))
 }
 
 async fn transition(

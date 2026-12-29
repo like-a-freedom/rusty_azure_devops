@@ -1,9 +1,22 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$defs": {
+    "WorkItemId": {
+      "anyOf": [
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "id": {
-      "description": "Work item ID.",
-      "$ref": "#/$defs/WorkItemId"
+      "$ref": "#/$defs/WorkItemId",
+      "description": "Work item ID."
     },
     "text": {
       "description": "Comment text to post.",
@@ -14,18 +27,5 @@
     "id",
     "text"
   ],
-  "title": "AddCommentParams",
-  "type": "object",
-  "$defs": {
-    "WorkItemId": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ]
-    }
-  }
+  "type": "object"
 }

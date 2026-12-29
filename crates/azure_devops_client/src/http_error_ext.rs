@@ -20,7 +20,7 @@ impl AzureErrorExt for SdkError {
         let http = match kind {
             ErrorKind::HttpResponse { status, .. } => match u16::from(status) {
                 404 => HttpError::NotFound,
-                409 => HttpError::Conflict,
+                409 | 412 => HttpError::Conflict,
                 _ => HttpError::Transport(format!("HTTP {status}: {display}")),
             },
             ErrorKind::DataConversion => HttpError::Decode(display),
@@ -30,4 +30,20 @@ impl AzureErrorExt for SdkError {
         };
         AzureError::Http(http)
     }
+}
+
+#[test]
+fn precondition_failed_is_a_revision_conflict() {
+    let error = SdkError::with_message(
+        ErrorKind::HttpResponse {
+            status: azure_core::http::StatusCode::PreconditionFailed,
+            error_code: None,
+            raw_response: None,
+        },
+        "revision changed",
+    );
+    assert!(matches!(
+        error.into_azure(),
+        AzureError::Http(HttpError::Conflict)
+    ));
 }

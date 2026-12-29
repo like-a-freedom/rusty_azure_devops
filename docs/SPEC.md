@@ -55,25 +55,25 @@ FR-1: Create Work Item
 - Acceptance: returns an object with the new `id`, `url`, and the field set confirmed by the Azure server.
 
 FR-2: Get Work Item
-- Description: `get_work_item` returns a Work Item by `id` or a list of `ids`, with optional `fields` and `$expand` parameters. On-prem servers may reject `$expand=Comments`; use `get_workitem_comments` there.
-- Implementation: GET `/workitems/{id}?fields=...&$expand=...`; the client uses the comments API separately where required.
+- `get_work_item` reads one WorkItem by `id`. Use `include_comments` or `get_workitem_comments` for discussion on Server.
+- GET `/workitems/{id}` uses either `fields` or `$expand`. SDK reads with Relations or All select fields locally, including on an empty-project retry. On-prem expansion takes precedence over field selection. Expanded reads return an empty array when there are no Relations.
 - Acceptance: requested fields and supported expansions are returned; unsupported on-prem comments expansion has an actionable alternative.
 
 FR-3: Update Work Item
-- Description: `update_work_item` takes a JSON Patch (add/replace/remove/test operations, etc.) and an optional `expected_rev` parameter (a number). When `expected_rev` is set, the agent includes a `test` op on `/rev` in the JSON Patch for optimistic concurrency; a mismatch returns a `Conflict` error (409). When `expected_rev` is omitted, the PATCH runs without a preceding test, like a plain PATCH; passing `expected_rev` is recommended to avoid lost updates.
+- Description: `update_work_item` takes a JSON Patch (add/replace/remove/test operations, etc.) and an optional `expected_rev` parameter (a number). When `expected_rev` is set, the agent includes a `test` op on `/rev` in the JSON Patch for optimistic concurrency; a mismatch returns a `Conflict` error (409 or 412). When `expected_rev` is omitted, the PATCH runs without a preceding test, like a plain PATCH; passing `expected_rev` is recommended to avoid lost updates.
 - Implementation: PATCH `/workitems/{id}?api-version=...` with Content-Type `application/json-patch+json` and, when `expected_rev` is present, `test { "op":"test","path":"/rev","value":<expected_rev> }` as the first operation.
-- Acceptance: on success, the updated WI with an incremented revision is returned; on a rev mismatch, a `Conflict` with an explanation and the current revision.
+- Acceptance: on success, the updated WI with an incremented revision is returned; on a rev mismatch, a `Conflict` requiring a fresh read.
 
 FR-4: Search Work Items
-- Description: `search_work_items` supports WIQL and simplified filters; it returns a list of ids; `details=true` triggers a batch GET `/workitems?ids=...` for full records.
-- Implementation: POST `/wit/wiql` → collect ids → batch GET `/workitems?ids=...` (details).
-- Constraints: pagination is not implemented in the first release. A `limit=100` applies by default (overridable by a request parameter). When the number of matched ids exceeds the practical usage threshold, the client should issue additional queries manually.
-- Acceptance: a WIQL query returns the expected ids (capped at `limit`); with `details=true` the fields for the returned ids are returned correctly.
+- `search_work_items` accepts WIQL. Unsupported inputs such as `filters` produce an MCP tool error before any HTTP request. Omitting WIQL returns no matches for compatibility.
+- POST `/wit/wiql` combines flat hits with tree and one-hop source and target IDs using the saved Query rules. Preserve first occurrence and apply `limit` (default 100) after deduplication. There is no search cursor.
+- With `details=true`, POST `/wit/workitemsbatch` expands Relations, then selects the requested fields locally. `relations_format` selects WorkItem IDs or full URLs. CLI and MCP must agree.
 
 FR-5: Manage Work Item Links
 - Description: `manage_work_item_link` adds and removes links between work items (link types: `System.LinkTypes.Related`, `System.LinkTypes.Hierarchy-Forward`/`Hierarchy-Reverse`, `System.LinkTypes.Dependency-Forward`, etc.). It supports `add` and `remove`.
 - Input parameters (MVP): `action` ("add" | "remove"), `source_id` (the id of the work item being changed), `target` (the id of the target work item), `link_type` (optional, defaults to `System.LinkTypes.Related`), `attributes` (optional).
-- Implementation: for `add`, a JSON Patch `add` op is built on `/relations/-` with `{ "rel": <link_type>, "url": <target_url>, "attributes": ... }` and `update_work_item` is called; for `remove`, `get_work_item` finds the index of the existing relation and a `remove` op targets `/relations/{index}`.
+- Add appends to `/relations/-`. Removal finds the matching Relation and requires the revision from that same read. The PATCH tests `/rev` before removing `/relations/{index}`. A missing revision stops the write.
+- If the write response omits Relations, read them back. A failed readback after an applied write returns `success: true` with a warning and no Relation list.
 - Acceptance:
   - A successful `add` returns the updated list of relations in the result.
   - A successful `remove` deletes the relation and returns the updated list of relations.
@@ -91,7 +91,7 @@ FR-7: StdIO / rmcp contract
 - Acceptance: schemas validate against runtime DTOs, and subprocess contract tests pin the stdio behavior for supported protocol revisions.
 
 FR-8: Errors and retry
-- Work Item SDK operations use the configured retry strategy for retryable transient failures and do not retry client errors.
+- The configured SDK retry strategy applies to reads. WorkItem and Comment writes never replay after ambiguous transport failures, server errors or unreadable replies. Reconcile unknown outcomes by reading the target or searching for the created WorkItem.
 - Dashboard reads may be replayed once if `Retry-After` fits the remaining operation budget. Dashboard writes are sent once; ambiguous outcomes require a read to reconcile rather than an automatic retry.
 - Errors preserve stable classifications and actionable details without exposing credentials or upstream response bodies.
 
@@ -187,6 +187,7 @@ FR-22: Bounded unified diffs for pull request changes
 - Acceptance: unit and loopback REST tests cover exact three-line context hunks, `\ No newline at end of file`, add/delete, rename-only, `compare_to > 0`, binary, non-UTF-8, LFS, submodule (0 item fetches), 512 KiB per-side cap, 1 MiB output cap, 2,000,000-cell work cap, folder/invalid input rejections, `supportsIterations: false`, and CLI/MCP parity.
 
 FR-23: Pull request reviewer assignments
+- Before assignment, removal, voting or discussion writes, verify an active pull request in the resolved project and repository. A different scope stops the operation before mutation.
 - Increment 12 of the pull request extension (plan task T12): `list_pull_request_reviewers` / `ado-cli list-pull-request-reviewers`, `add_pull_request_reviewer` / `ado-cli add-pull-request-reviewer`, and `remove_pull_request_reviewer` / `ado-cli remove-pull-request-reviewer`.
 - `list_pull_request_reviewers` reads reviewers with identity, required flag, vote, container flag, and group attribution (`voted_for`), paging locally with scoped cursors.
 - `add_pull_request_reviewer` requires an active pull request and explicit reviewer GUID, defaults to optional (`required: false`) with vote `0`, preserves existing compatible assignments without issuing a PUT (never overwriting an existing vote), and refuses incompatible assignments or unavailable `is_required` metadata before any write.
@@ -211,7 +212,7 @@ FR-25: Authenticated reviewer voting
 FR-26: Pull request merge readiness and check evaluation
 - Increment 15 of the pull request extension (plan task T15): `get_pull_request_checks` / `ado-cli get-pull-request-checks`, returning `Checks`.
 - Independently reads the pull request, live source/target branch heads, PR statuses (`GET .../statuses` via `pull_request_statuses()`: `6.0-preview.1` on 6.0, `7.0`/`7.1` on Services), and CodeReview policy evaluations (`GET _apis/policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{pullRequestId}` using `policy_evaluations()` preview profile, following `continuationToken` and `x-ms-continuationtoken` exhaustively).
-- Excludes stale iteration statuses (`iteration_id < latest_iteration_id`), marks standalone statuses without iteration or matching policy with `freshness: unknown` and `requirement: unknown`, keeps optional failed statuses visible, and preserves per-source errors (`statuses_error`, `policy_evaluations_error`, `source_errors`) without treating forbidden or partial collections as empty.
+- Excludes stale iteration statuses (`iteration_id < latest_iteration_id`), marks standalone statuses without iteration or matching policy with `freshness: unknown` and `requirement: unknown`, keeps optional failed statuses visible, and preserves per-source errors (`statuses_error`, `policy_evaluations_error`, `source_errors`) without treating forbidden or partial collections as empty. Every page requires a `value` array, including empty and continuation pages.
 - Pure classifier `classify(&Evidence) -> Readiness` enforces `blocked` > `unknown` > `pending` > `no_known_blockers`: draft, inactive, `conflicts`/`rejectedByPolicy`/`failure`, or `rejected`/`broken` required policy evaluations yield `blocked`; missing evidence, source errors, changed/unverified heads, missing `is_enabled`/`is_blocking` metadata, or unrecognized required outcomes yield `unknown`; `queued`/`running` required evaluations or `mergeStatus: queued` yield `pending`; complete clean reads with `approved`/`notApplicable` required policies yield `no_known_blockers`.
 - Acceptance: unit table tests and loopback fixtures cover precedence (`blocked` > `unknown` > `pending` > `no_known_blockers`), `policy_gap` (`403` -> `unknown`, empty -> `no_known_blockers`, `conflicts` -> `blocked`), stale iterations, optional failed statuses, `x-ms-continuationtoken` paging, incomplete continuation loops, `401` statuses, changed heads, `queued`/`broken`/`notApplicable`, missing blocking metadata, draft/inactive PRs, preserved URLs/errors, and CLI/MCP parity.
 
@@ -224,7 +225,7 @@ FR-27: Draft publishing and auto-complete configuration
 
 FR-28: Verified pull request completion
 - Increment 17 of the pull request extension (plan task T17): `complete_pull_request` / `ado-cli complete-pull-request` returning `Write<CompletionReceipt>`.
-- Requires `confirm: true` (exit 3 in CLI otherwise), an active published (`is_draft: false`) pull request with `auto_complete_set_by` absent, clean merge readiness (`no_known_blockers` from `evaluate_checks`; mapping `blocked` to `merge_conflict`/`policy_blocked` and `unknown`/`pending` to `checks_incomplete`), and a fresh pre-PATCH source head check (`verify_head_with_deadline` last).
+- Requires `confirm: true` (exit 3 in CLI otherwise), an active published (`is_draft: false`) pull request with `auto_complete_set_by` absent, clean merge readiness (`no_known_blockers` from `evaluate_checks`; mapping `blocked` to `merge_conflict`/`policy_blocked` and `unknown`/`pending` to `checks_incomplete`), and a fresh pre-PATCH comparison against the checked PR. Merge status, source repository, both refs and both commits must be unchanged. Verify both live heads against the checked commits.
 - Sends a single `PATCH` with `status: "completed"`, `lastMergeSourceCommit.commitId`, `completionOptions.mergeStrategy` (`noFastForward` | `squash` | `rebase` | `rebaseMerge`), optional `mergeCommitMessage`, and `deleteSourceBranch: false`, `transitionWorkItems: false`, `bypassPolicy: false`.
 - Never polls after the `PATCH`: returns `state: pending` for queued/in-progress merges, `completed` when synchronously completed, or `failed` on merge failure; callers reconcile asynchronously via `get_pull_request`.
 - Acceptance: loopback fixtures across 6.0/7.0/7.1 cover `completion_is_async` (403 policy gap -> 0 PATCHes, `lastMergeSourceCommit.commitId == expected`, `state == "pending"`), all four merge strategies with unsafe options forced false, confirmation/auto-complete/conflict/stale-last-head refusals, `pending -> completed` and `pending -> failed` reconciliation via separate GETs, lost acknowledgement (`write_outcome: unknown`), and CLI/MCP parity.
@@ -235,6 +236,7 @@ NFR-1: Testability and adapter boundaries
 - Azure DevOps access is behind `AzureDevOpsClient` for Work Item, project, query, and comment operations, `DashboardClient` for dashboard REST operations, and `PullRequestClient` (with `PullRequestLinks`) for pull request operations. Test doubles and loopback HTTP tests exercise these boundaries without a live Azure DevOps service.
 
 NFR-2: Resource and write safety
+- Pull request reads count time waiting for a concurrency permit against the operation deadline. Recalculate the request timeout after admission and never dispatch an expired read. All pull request commands use the structured `configuration_error` envelope when `--json` is requested and configuration is missing.
 - Dashboard requests have an 8-second per-request timeout inside a 15-second operation budget. Decoded response bodies are capped at 16 MiB. A read may be retried once when its retry delay fits the remaining budget; a write is never replayed by the dashboard adapter.
 - Pull request requests have a 10-second per-request timeout inside a 30-second operation budget. Decoded JSON responses are capped at 8 MiB. At most four concurrent reads are issued; redirects are refused. A transient read may be replayed at most once when `Retry-After` fits the remaining budget; writes are dispatched once and report `write_outcome` (`not_applied` | `unknown` | `applied`).
 
@@ -267,7 +269,7 @@ Dashboard path: MCP or CLI adapter → `DashboardOperations` → `DashboardClien
 Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullRequestClient` → `AzurePullRequestClient` → Git/pull request REST endpoints. The separate port keeps pull request API versions, bounded transport, cursor handling, and write outcomes independent of the SDK and dashboard paths.
 
 ### Design decisions
-- Use the pinned `rmcp` 3.12.0 crate for MCP stdio transport and tool registration (section 7).
+- Use the workspace `rmcp` dependency for MCP stdio transport and tool registration (section 7).
 - `AzureDevOpsClient` as a trait for easily testable mock/fake implementations.
 - Retry/backoff and the on-prem fallback are two separate seams in `azure_devops_client::resilience`.
 - The Work Item SDK path defaults to API 6.0 for Server endpoints per ADR-0005. The dashboard client uses its own profile selection and supports 6.0, 7.0, and 7.1 with endpoint-family preview suffixes.
@@ -289,11 +291,11 @@ Pull request path: MCP or CLI adapter → `PullRequestOperations` → `PullReque
 
 ## 7. MCP transport and tool contracts
 
-The workspace pins `rmcp` 3.12.0. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 51 published tools (21 Work Item/project/query/comment/dashboard tools plus 30 pull request tools). Dashboard and pull request input and output schemas are generated from the runtime DTOs and checked against the JSON schemas in `docs/schemas/`.
+The lockfile records the resolved `rmcp` version. `ado-mcp` serves MCP over stdio; `Tool` in `crates/rusty_azure_devops/src/tools.rs` is the source of truth for the 51 published tools (21 Work Item/project/query/comment/dashboard tools plus 30 pull request tools). All tool schemas are generated from runtime DTOs and checked against both `tools/list` and `docs/schemas/`. Update and get share `get_work_item_result.schema.json`.
 
 Subprocess tests cover initialize, tool discovery, tool calls, and protocol-version-specific behavior for the supported MCP revisions. Those tests exercise the server process and wire format; they do not establish compatibility with every MCP host. Codex CLI host acceptance is deferred.
 
-Reference: https://docs.rs/rmcp/3.12.0/rmcp/
+Reference: https://docs.rs/rmcp/3.15.0/rmcp/
 
 ## 7b. Dashboard tool contracts
 
@@ -347,14 +349,14 @@ Comments: MCP reads and writes comments through the Work Item Comments API (the 
 - The comments endpoint is `GET|POST /{collection}/{project}/_apis/wit/workItems/{id}/comments`. It needs the project segment: without it the server answers 404, even for a work item with an empty thread. The client uses `ADO_DEFAULT_PROJECT` when set, and otherwise reads `System.TeamProject` from the work item. When neither yields a project it fails with an actionable error rather than a bare 404.
 - On on-prem servers this endpoint accepts only `api-version=6.0-preview`, while the SDK sends `7.1-preview` and the downgrade policy rewrites it to the configured version. The client therefore bypasses the SDK for comment reads and writes on-prem.
 - In `create_work_item`, when `comments` are provided, MCP first creates the WI, then calls the Comments API for each comment (POST `/workItems/{id}/comments`).
-- `get_work_item` with `$expand=Comments` returns comments from the Comments API (including author, text, and timestamp) where the server supports the expansion. On-prem rejects `$expand=Comments`, so read the thread with `get_workitem_comments` there.
-- For simplicity and backward compatibility, MCP also supports writing short comments through JSON Patch (appending to the `System.History` field), but the Comments API is recommended. This fallback is a last resort for an unreachable comments API; a missing project is reported instead.
+- Use `include_comments: true` to fetch comments through the dedicated API. On-prem servers reject `$expand=Comments`.
+- On-prem Comment writes may use the alternate Basic header after an explicit 401 or 403. Only HTTP 405 or 501 permits a `System.History` patch. A missing project, 404, or lost response never triggers a second write route.
 
 `get_work_item` — input:
 ```json
-{ "id": 123, "project": "optional", "fields": ["System.Title","System.AssignedTo"], "expand": "All|Relations|None" }
+{ "id": 123, "fields": ["System.Title","System.AssignedTo"], "$expand": "relations", "relations_format": "ids" }
 ```
-output: the WorkItem record (id, rev, fields, relations, _links, comments)
+The result contains the WorkItem ID, revision, fields and optional Relations and comments.
 
 `update_work_item` — input:
 ```json
@@ -366,11 +368,11 @@ output: the updated WorkItem
 ```json
 { "project": "optional", "wiql": "SELECT [System.Id] FROM WorkItems WHERE ...", "details": true }
 ```
-output: `{ "ids": [1,2,3], "total": 3 }` (with details=true, the detailed records are added)
+The result contains `ids`, `total`, and `details`. The latter is null when no details were loaded.
 
 ## 9. Error handling and retry policy (details)
 
-- Work Item SDK operations use the configured retry strategy for retryable transient errors; 4xx responses are returned without retry.
+- WorkItem read retries are independent of write handling. A lost write response produces `WriteOutcomeUnknown` with reconciliation guidance. An acknowledged on-prem comment with an unreadable response body returns the submitted text without a server ID.
 - Dashboard reads honor a usable `Retry-After` when one replay fits inside the remaining operation budget. Dashboard writes are never replayed.
 - Work Item revision conflicts are returned as structured errors. Dashboard revision conflicts use the stable `revision_conflict` reason and require a fresh read before another write.
 - Input validation is reported as an MCP tool error with structured content; the server does not use HTTP status codes for stdio tool results.
@@ -408,6 +410,6 @@ Windows CLI CI acceptance is deferred. Performance testing is not part of the pr
 - Azure DevOps Dashboard API: https://learn.microsoft.com/en-us/rest/api/azure/devops/dashboard/
 - Azure DevOps Git (Repositories/Pull Requests) API: https://learn.microsoft.com/en-us/rest/api/azure/devops/git/
 - Pull request design: `docs/pull-requests-design.md`; ADR-0019: `docs/adr/0019-pull-request-boundary.md`
-- `rmcp` 3.12.0: https://docs.rs/rmcp/3.12.0/rmcp/
+- `rmcp` 3.15.0: https://docs.rs/rmcp/3.15.0/rmcp/
 - MCP specification: https://modelcontextprotocol.io/specification/
 - Architecture Decision Records: `docs/adr/`

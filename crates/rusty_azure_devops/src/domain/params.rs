@@ -217,6 +217,7 @@ fn manage_work_item_link_params_example() -> ManageWorkItemLinkParams {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct SearchWorkItemsParams {
     /// Project name. Uses the configured default project when omitted.
     pub project: Option<String>,

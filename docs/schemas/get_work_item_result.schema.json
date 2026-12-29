@@ -3,18 +3,21 @@
     "CommentDto": {
       "properties": {
         "author": {
+          "description": "Comment author reported by Azure DevOps.",
           "type": [
             "string",
             "null"
           ]
         },
         "created_at": {
+          "description": "Creation timestamp reported by Azure DevOps.",
           "type": [
             "string",
             "null"
           ]
         },
         "id": {
+          "description": "Comment ID returned by Azure DevOps.",
           "format": "int64",
           "type": [
             "integer",
@@ -22,17 +25,22 @@
           ]
         },
         "text": {
+          "description": "Comment body.",
           "type": "string"
         }
       },
       "required": [
-        "text"
+        "id",
+        "author",
+        "text",
+        "created_at"
       ],
       "type": "object"
     },
     "RelationAttributes": {
       "properties": {
         "comment": {
+          "description": "Text attached to the relation.",
           "type": [
             "string",
             "null"
@@ -51,12 +59,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Optional metadata for this relation."
         },
         "rel": {
+          "description": "Relation reference name, such as System.LinkTypes.Related.",
           "type": "string"
         },
         "url": {
+          "description": "Target REST URL or hyperlink URL.",
           "type": "string"
         }
       },
@@ -70,12 +81,14 @@
       "additionalProperties": true,
       "properties": {
         "System.Description": {
+          "description": "Description in HTML when writing through MCP.",
           "type": [
             "string",
             "null"
           ]
         },
         "System.Title": {
+          "description": "Work item title. Required on creation.",
           "type": [
             "string",
             "null"
@@ -85,13 +98,16 @@
       "type": "object"
     }
   },
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "comments": {
       "items": {
         "$ref": "#/$defs/CommentDto"
       },
-      "type": "array"
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "fields": {
       "$ref": "#/$defs/WorkItemFields"
@@ -104,7 +120,10 @@
       "items": {
         "$ref": "#/$defs/RelationDto"
       },
-      "type": "array"
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "rev": {
       "format": "uint64",
@@ -117,8 +136,9 @@
   },
   "required": [
     "id",
-    "fields"
+    "rev",
+    "fields",
+    "comments"
   ],
-  "title": "GetWorkItemResult",
   "type": "object"
 }

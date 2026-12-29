@@ -670,6 +670,60 @@ async fn pull_request_bootstrap_configuration_errors_use_the_json_envelope() {
     assert!(envelope["hint"].is_string());
 }
 
+#[test]
+fn documented_pull_request_commands_report_missing_configuration_as_json() {
+    let commands = include_str!("../skills/core/references/commands.md");
+    let examples = commands
+        .lines()
+        .skip_while(|line| !line.starts_with("ado-cli list-repositories "))
+        .take_while(|line| !line.starts_with("ado-cli skills "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        examples.len(),
+        30,
+        "the documented PR command group changed"
+    );
+
+    let mut failures = Vec::new();
+    for example in examples {
+        let home = isolated_home();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ado-cli"));
+        command
+            .args(example.split_whitespace().skip(1))
+            .arg("--json")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env_remove("ADO_TOKEN")
+            .env_remove("ADO_BASE_URL")
+            .env_remove("ADO_ORGANIZATION")
+            .env_remove("ADO_API_VERSION")
+            .env_remove("ADO_CA_CERT")
+            .env_remove("ADO_DEFAULT_PROJECT")
+            .stdin(Stdio::null());
+        let output = command.output().expect("run documented command");
+        let _ = std::fs::remove_dir_all(home);
+        let envelope = serde_json::from_slice::<Value>(&output.stderr);
+        if output.status.code() != Some(1)
+            || !output.stdout.is_empty()
+            || !matches!(&envelope, Ok(value) if value["ok"] == false
+                && value["reason"] == "configuration_error" && value["hint"].is_string())
+        {
+            failures.push(format!(
+                "{example}: status {:?}, stdout {:?}, stderr {:?}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
 fn pull_request_body(id: u32, repository: &str) -> Value {
     json!({
         "pullRequestId": id,

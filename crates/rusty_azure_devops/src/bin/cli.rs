@@ -1705,23 +1705,6 @@ fn validate_dashboard_scope(command: &Command) -> Option<String> {
     scope.validate().err()
 }
 
-fn is_dashboard_command(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::ListTeams { .. }
-            | Command::ListDashboards { .. }
-            | Command::GetDashboard { .. }
-            | Command::CreateDashboard { .. }
-            | Command::UpdateDashboard { .. }
-            | Command::DeleteDashboard { .. }
-            | Command::ListDashboardWidgetTypes { .. }
-            | Command::GetDashboardWidget { .. }
-            | Command::AddDashboardWidget { .. }
-            | Command::UpdateDashboardWidget { .. }
-            | Command::DeleteDashboardWidget { .. }
-    )
-}
-
 /// Status filter values for `list-pull-requests`.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 enum CliPullRequestStatus {
@@ -1894,40 +1877,77 @@ fn build_anchor_from_flags(
     }))
 }
 
-fn is_pull_request_command(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::ListRepositories { .. }
-            | Command::ListBranches { .. }
-            | Command::ListPullRequests { .. }
-            | Command::GetPullRequest { .. }
-            | Command::CreatePullRequest { .. }
-            | Command::UpdatePullRequest { .. }
-            | Command::AbandonPullRequest { .. }
-            | Command::ReactivatePullRequest { .. }
-            | Command::ListPullRequestThreads { .. }
-            | Command::GetPullRequestThread { .. }
-            | Command::CreatePullRequestThread { .. }
-            | Command::ReplyPullRequestComment { .. }
-            | Command::UpdatePullRequestComment { .. }
-            | Command::DeletePullRequestComment { .. }
-            | Command::UpdatePullRequestThread { .. }
-            | Command::ListPullRequestCommits { .. }
-            | Command::ListPullRequestIterations { .. }
-            | Command::ListPullRequestChanges { .. }
-            | Command::GetPullRequestDiff { .. }
-            | Command::ListPullRequestReviewers { .. }
-            | Command::AddPullRequestReviewer { .. }
-            | Command::RemovePullRequestReviewer { .. }
-    )
-}
-
 fn is_rest_command(command: &Command) -> bool {
-    is_dashboard_command(command) || is_pull_request_command(command)
+    match command {
+        Command::ListTeams { .. }
+        | Command::ListDashboards { .. }
+        | Command::GetDashboard { .. }
+        | Command::CreateDashboard { .. }
+        | Command::UpdateDashboard { .. }
+        | Command::DeleteDashboard { .. }
+        | Command::ListDashboardWidgetTypes { .. }
+        | Command::GetDashboardWidget { .. }
+        | Command::AddDashboardWidget { .. }
+        | Command::UpdateDashboardWidget { .. }
+        | Command::DeleteDashboardWidget { .. }
+        | Command::ListRepositories { .. }
+        | Command::ListBranches { .. }
+        | Command::ListPullRequests { .. }
+        | Command::GetPullRequest { .. }
+        | Command::CreatePullRequest { .. }
+        | Command::UpdatePullRequest { .. }
+        | Command::AbandonPullRequest { .. }
+        | Command::ReactivatePullRequest { .. }
+        | Command::ListPullRequestThreads { .. }
+        | Command::GetPullRequestThread { .. }
+        | Command::CreatePullRequestThread { .. }
+        | Command::ReplyPullRequestComment { .. }
+        | Command::UpdatePullRequestComment { .. }
+        | Command::DeletePullRequestComment { .. }
+        | Command::UpdatePullRequestThread { .. }
+        | Command::ListPullRequestCommits { .. }
+        | Command::ListPullRequestIterations { .. }
+        | Command::ListPullRequestChanges { .. }
+        | Command::GetPullRequestDiff { .. }
+        | Command::ListPullRequestReviewers { .. }
+        | Command::AddPullRequestReviewer { .. }
+        | Command::RemovePullRequestReviewer { .. }
+        | Command::VotePullRequest { .. }
+        | Command::ListPullRequestWorkItems { .. }
+        | Command::LinkPullRequestWorkItem { .. }
+        | Command::UnlinkPullRequestWorkItem { .. }
+        | Command::GetPullRequestChecks { .. }
+        | Command::SetPullRequestDraft { .. }
+        | Command::SetPullRequestAutoComplete { .. }
+        | Command::CompletePullRequest { .. } => true,
+        Command::Login { .. }
+        | Command::Logout { .. }
+        | Command::Skills { .. }
+        | Command::Status { .. }
+        | Command::ListProjects { .. }
+        | Command::GetWorkItem { .. }
+        | Command::CreateWorkItem { .. }
+        | Command::UpdateWorkItem { .. }
+        | Command::ManageLink { .. }
+        | Command::Search { .. }
+        | Command::Comments { .. }
+        | Command::AddComment { .. }
+        | Command::GetQueryResults { .. } => false,
+    }
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {}", escape_terminal_inline(&error.to_string()));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
 
     // `login`/`logout`/`skills` must run before credential loading: the first

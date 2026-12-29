@@ -3,7 +3,8 @@
 
 use azure_devops_client::pull_request as port;
 
-use super::{PrScope, PullRequestOperations, paginate, resolve_project, resolve_repository};
+use super::scope_token;
+use super::{PrScope, PullRequestOperations, paginate, resolve_scope};
 
 use crate::domain::pull_request::{
     Change, Commit, CommitIdentity, CursorBinding, Iteration, ListPullRequestChangesParams,
@@ -268,17 +269,6 @@ pub(super) async fn find_change_with_deadline(
     change_from_port(entry)
 }
 
-async fn resolve_scope(
-    client: &std::sync::Arc<dyn azure_devops_client::pull_request::PullRequestClient>,
-    project_selector: &str,
-    repository_selector: &str,
-    deadline: azure_devops_client::pull_request::PrRequestDeadline,
-) -> Result<(String, String), PrError> {
-    let project = resolve_project(client, project_selector, deadline.clone()).await?;
-    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
-    Ok((resolved.project.id, resolved.repository.id))
-}
-
 pub(super) async fn ensure_iterations_supported(
     client: &std::sync::Arc<dyn port::PullRequestClient>,
     project_id: &str,
@@ -297,10 +287,6 @@ pub(super) async fn ensure_iterations_supported(
         ));
     }
     Ok(())
-}
-
-fn scope_token(project_id: &str, repository_id: &str, pull_request_id: i64) -> String {
-    format!("project:{project_id}:repository:{repository_id}:pull_request:{pull_request_id}")
 }
 
 fn decode_offset(cursor: Option<&str>, binding: &CursorBinding<'_>) -> Result<usize, PrError> {

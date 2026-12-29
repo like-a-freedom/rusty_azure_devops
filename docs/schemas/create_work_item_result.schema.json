@@ -3,6 +3,7 @@
     "RelationAttributes": {
       "properties": {
         "comment": {
+          "description": "Text attached to the relation.",
           "type": [
             "string",
             "null"
@@ -21,12 +22,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Optional metadata for this relation."
         },
         "rel": {
+          "description": "Relation reference name, such as System.LinkTypes.Related.",
           "type": "string"
         },
         "url": {
+          "description": "Target REST URL or hyperlink URL.",
           "type": "string"
         }
       },
@@ -40,12 +44,14 @@
       "additionalProperties": true,
       "properties": {
         "System.Description": {
+          "description": "Description in HTML when writing through MCP.",
           "type": [
             "string",
             "null"
           ]
         },
         "System.Title": {
+          "description": "Work item title. Required on creation.",
           "type": [
             "string",
             "null"
@@ -55,7 +61,7 @@
       "type": "object"
     }
   },
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "fields": {
       "$ref": "#/$defs/WorkItemFields"
@@ -68,7 +74,10 @@
       "items": {
         "$ref": "#/$defs/RelationDto"
       },
-      "type": "array"
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "url": {
       "type": "string"
@@ -79,6 +88,5 @@
     "url",
     "fields"
   ],
-  "title": "CreateWorkItemResult",
   "type": "object"
 }

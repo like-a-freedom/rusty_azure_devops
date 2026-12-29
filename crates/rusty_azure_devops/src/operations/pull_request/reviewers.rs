@@ -5,7 +5,8 @@ use azure_devops_client::pull_request as port;
 
 use super::comments::authenticated_guid;
 use super::queries::detail;
-use super::{PullRequestOperations, paginate, resolve_project, resolve_repository};
+use super::scope_token;
+use super::{PullRequestOperations, paginate, require_active_pull_request, resolve_scope};
 use crate::domain::pull_request::{
     AddPullRequestReviewerParams, CommitId, CursorBinding, ListPullRequestReviewersParams, Page,
     PrError, PrReason, PrWriteOutcome, PullRequestIdentity, RemovePullRequestReviewerParams,
@@ -89,7 +90,7 @@ impl PullRequestOperations {
             .await
             .map_err(not_applied)?;
 
-            ensure_active_pr(
+            require_active_pull_request(
                 client,
                 &project_id,
                 &repository_id,
@@ -226,7 +227,7 @@ impl PullRequestOperations {
             .await
             .map_err(not_applied)?;
 
-            ensure_active_pr(
+            require_active_pull_request(
                 client,
                 &project_id,
                 &repository_id,
@@ -348,18 +349,9 @@ impl PullRequestOperations {
                 .await
                 .map_err(not_applied)?;
 
-            let pr_raw = client
-                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
-                .await
-                .map_err(PrError::from)
-                .map_err(not_applied)?;
-            let pr = detail(pr_raw, &project_id, &repository_id).map_err(not_applied)?;
-            if pr.status.as_deref() != Some("active") {
-                return Err(not_applied(PrError::new(
-                    PrReason::InvalidTransition,
-                    "votes can only be cast on an active pull request",
-                )));
-            }
+            let pr = require_active_pull_request(
+                client, &project_id, &repository_id, pull_request_id, deadline.clone(),
+            ).await.map_err(not_applied)?;
             if pr.reviewers.iter().any(|reviewer| {
                 reviewer.identity.id.eq_ignore_ascii_case(&caller_id)
                     && reviewer.is_container == Some(true)
@@ -534,41 +526,6 @@ async fn observe_post_vote_head(
     }
 
     expected.as_str().to_string()
-}
-
-async fn resolve_scope(
-    client: &std::sync::Arc<dyn port::PullRequestClient>,
-    project_selector: &str,
-    repository_selector: &str,
-    deadline: port::PrRequestDeadline,
-) -> Result<(String, String), PrError> {
-    let project = resolve_project(client, project_selector, deadline.clone()).await?;
-    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
-    Ok((resolved.project.id, resolved.repository.id))
-}
-
-async fn ensure_active_pr(
-    client: &std::sync::Arc<dyn port::PullRequestClient>,
-    project_id: &str,
-    repository_id: &str,
-    pull_request_id: i64,
-    deadline: port::PrRequestDeadline,
-) -> Result<(), PrError> {
-    let pull_request = client
-        .get_pull_request(project_id, repository_id, pull_request_id, deadline)
-        .await
-        .map_err(PrError::from)?;
-    if pull_request.status.as_deref() != Some("active") {
-        return Err(PrError::new(
-            PrReason::InvalidTransition,
-            "reviewer assignments can only be changed on an active pull request",
-        ));
-    }
-    Ok(())
-}
-
-fn scope_token(project_id: &str, repository_id: &str, pull_request_id: i64) -> String {
-    format!("project:{project_id}:repository:{repository_id}:pull_request:{pull_request_id}")
 }
 
 pub(super) fn reviewer_from_port(reviewer: port::PullRequestReviewer) -> Result<Reviewer, PrError> {

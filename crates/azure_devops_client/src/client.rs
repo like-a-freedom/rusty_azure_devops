@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::{
-    AzureDevOpsClient, AzureError, Comment, OnPremFallback, Project, RetryStrategy, WorkItem,
-    http_error::HttpError,
+    AzureDevOpsClient, AzureError, AzureErrorExt, Comment, OnPremFallback, Project, RetryStrategy,
+    WorkItem, http_error::HttpError,
 };
 use azure_devops_rust_api::Credential;
 use azure_devops_rust_api::wit;
@@ -23,6 +23,7 @@ fn missing_project_error(work_item_id: i64) -> AzureError {
 #[derive(Clone)]
 pub struct AzureSdkClient {
     wit_client: wit::Client,
+    wit_write_client: wit::Client,
     core_client: azure_devops_rust_api::core::Client,
     org: String,
     project: Option<String>,
@@ -62,6 +63,39 @@ impl AzureSdkClient {
 
     fn effective_project(&self) -> String {
         self.project.clone().unwrap_or_default()
+    }
+}
+
+fn relations_from_sdk(relations: Vec<wit::models::WorkItemRelation>) -> Vec<crate::Relation> {
+    relations
+        .into_iter()
+        .map(|r| crate::Relation {
+            rel: Some(r.link.rel),
+            url: r.link.url,
+            attributes: Some(r.link.attributes),
+        })
+        .collect()
+}
+
+// The SDK defaults an omitted Relations array to empty. Only an expanded
+// read can establish that there really are no Relations.
+fn write_result(resp: wit::models::WorkItem) -> WorkItem {
+    WorkItem {
+        id: resp.id as i64,
+        rev: resp.rev.map(|r| r as u64),
+        fields: resp.fields,
+        comments: None,
+        relations: (!resp.relations.is_empty()).then(|| relations_from_sdk(resp.relations)),
+    }
+}
+
+fn select_fields(fields: &mut serde_json::Value, selected: Option<&[&str]>) {
+    if let (Some(selected), Some(object)) = (selected, fields.as_object_mut()) {
+        object.retain(|name, _| {
+            selected
+                .iter()
+                .any(|field| field.eq_ignore_ascii_case(name))
+        });
     }
 }
 
@@ -193,6 +227,22 @@ impl AzureSdkClientBuilder {
         }
         let wit_client = wit_builder.build();
 
+        let mut write_builder = wit::Client::builder(cred.clone())
+            .endpoint(endpoint_url.clone())
+            .scopes(&["vso.work"])
+            .per_try_policies(downgrade_policy.clone())
+            .retry(azure_core::http::RetryOptions::none());
+        let write_http_client = match custom_http_client.as_ref() {
+            Some(client) => client.clone(),
+            None => crate::resilience::work_item_http_builder()
+                .build()
+                .map_err(|_| AzureError::Config("cannot build write HTTP client".into()))?,
+        };
+        write_builder = write_builder.transport(azure_core::http::Transport::new(Arc::new(
+            write_http_client,
+        )));
+        let wit_write_client = write_builder.build();
+
         let mut core_builder = azure_devops_rust_api::core::Client::builder(cred)
             .endpoint(endpoint_url)
             .scopes(&["vso.core"])
@@ -221,6 +271,7 @@ impl AzureSdkClientBuilder {
 
         Ok(AzureSdkClient {
             wit_client,
+            wit_write_client,
             core_client,
             org: self.org,
             project: self.project,
@@ -237,10 +288,7 @@ fn build_ca_http_client(path: &str) -> Result<reqwest::Client, AzureError> {
     let certificate = reqwest::Certificate::from_pem(&certificate_bytes)
         .or_else(|_| reqwest::Certificate::from_der(&certificate_bytes))
         .map_err(|_| AzureError::Config("invalid custom CA certificate".to_string()))?;
-    reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
+    crate::resilience::work_item_http_builder()
         .add_root_certificate(certificate)
         .build()
         .map_err(|_| {
@@ -256,36 +304,27 @@ fn work_item_id_to_sdk_id(id: i64) -> Result<i32, AzureError> {
     })
 }
 
-/// Classify an `azure_core::Error` into `AzureError::Http(HttpError)`. When the
-/// error is a `Decode` (the SDK failed to parse the on-prem response body),
-/// return `Some(true)` so callers know to retry with an empty project
-/// parameter — the on-prem heuristic preserved from ADR-0001 → ADR-0008.
-///
-/// Lives outside `AzureSdkClient` so it is callable from any retry closure
-/// without a `self` borrow; classification has no state.
+/// Only read requests may retry a decode failure with an empty project.
 fn classify_sdk_error(e: azure_core::Error) -> (AzureError, bool) {
-    use azure_core::error::ErrorKind;
-    let kind = e.kind().clone();
-    let display = e.to_string();
-    let http = match kind {
-        ErrorKind::HttpResponse { status, .. } => match u16::from(status) {
-            404 => HttpError::NotFound,
-            409 => HttpError::Conflict,
-            _ => HttpError::Transport(format!("HTTP {status}: {display}")),
-        },
-        ErrorKind::DataConversion => HttpError::Decode(display),
-        ErrorKind::Connection | ErrorKind::Io => HttpError::Transport(display),
-        ErrorKind::Credential => HttpError::Transport(format!("credential: {display}")),
-        ErrorKind::Other => HttpError::Transport(display),
-    };
-    let retry_with_empty_project = matches!(http, HttpError::Decode(_));
-    (AzureError::Http(http), retry_with_empty_project)
+    let error = e.into_azure();
+    let retry_with_empty_project = matches!(error, AzureError::Http(HttpError::Decode(_)));
+    (error, retry_with_empty_project)
 }
 
-/// Thin wrapper for sites that want the classified `AzureError` and don't need
-/// the "decode → retry" flag.
-fn sdk_error_to_azure(e: azure_core::Error) -> AzureError {
-    classify_sdk_error(e).0
+fn sdk_write_error(e: azure_core::Error) -> AzureError {
+    use azure_core::error::ErrorKind;
+    match e.kind() {
+        ErrorKind::HttpResponse { status, .. } if (400..500).contains(&u16::from(*status)) => {
+            let error = match u16::from(*status) {
+                404 => HttpError::NotFound,
+                409 | 412 => HttpError::Conflict,
+                _ => HttpError::transport(format!("HTTP {status}")),
+            };
+            AzureError::Http(error)
+        }
+        ErrorKind::Credential => AzureError::Http(HttpError::transport("credential error")),
+        _ => AzureError::Http(HttpError::WriteOutcomeUnknown),
+    }
 }
 
 #[async_trait::async_trait]
@@ -333,8 +372,7 @@ impl AzureDevOpsClient for AzureSdkClient {
                         Ok(r) => Ok(r),
                         Err(e) => {
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            let (azure_err, _) = classify_sdk_error(e);
-                            Err(azure_err)
+                            Err(e.into_azure())
                         }
                     }
                 }
@@ -362,27 +400,13 @@ impl AzureDevOpsClient for AzureSdkClient {
         let project_s = project.to_string();
         let type_s = wi_type.to_string();
         let resp = self
-            .retry
-            .retry_policy()
-            .retry_async(|| {
-                let wit = self.wit_client.clone();
-                let org = org.clone();
-                let ops = ops.clone();
-                let project = project_s.clone();
-                let type_ = type_s.clone();
-                async move {
-                    let req = wit.work_items_client().create(org, ops, project, type_);
-                    req.into_future().await.map_err(sdk_error_to_azure)
-                }
-            })
-            .await?;
-        Ok(WorkItem {
-            id: resp.id as i64,
-            rev: resp.rev.map(|r| r as u64),
-            fields: resp.fields,
-            comments: None,
-            relations: None,
-        })
+            .wit_write_client
+            .work_items_client()
+            .create(org, ops, project_s, type_s)
+            .into_future()
+            .await
+            .map_err(sdk_write_error)?;
+        Ok(write_result(resp))
     }
 
     async fn get_work_item(
@@ -430,37 +454,37 @@ impl AzureDevOpsClient for AzureSdkClient {
                     let org = org.clone();
                     let project = project.clone();
                     let fc = fields_csv.clone();
-                    async move {
-                        let mut req = wit.work_items_client().get_work_item(
-                            org.clone(),
-                            id32,
-                            project.clone(),
-                        );
-                        if let Some(ref f) = fc {
-                            req = req.fields(f.as_str());
+                    let sdk_expand = expand_val.as_deref().and_then(|value| {
+                        if value.eq_ignore_ascii_case("relations") {
+                            Some(wit::models::WorkItemExpand::Relations)
+                        } else if value.eq_ignore_ascii_case("all") {
+                            Some(wit::models::WorkItemExpand::All)
+                        } else {
+                            None
                         }
-                        match req.into_future().await {
-                            Ok(r) => Ok(r),
-                            Err(e) => {
-                                let (azure_err, retry_with_empty_project) = classify_sdk_error(e);
-                                if retry_with_empty_project {
-                                    let mut req2 = wit.work_items_client().get_work_item(
-                                        org.clone(),
-                                        id32,
-                                        "".to_string(),
-                                    );
-                                    if let Some(ref f) = fc {
-                                        req2 = req2.fields(f.as_str());
-                                    }
-                                    req2.into_future().await.map_err(|e2| {
-                                        AzureError::Http(HttpError::transport(format!(
-                                            "fallback failed: {}",
-                                            e2
-                                        )))
-                                    })
-                                } else {
-                                    Err(azure_err)
+                    });
+                    async move {
+                        let request = |project: String| {
+                            let req =
+                                wit.work_items_client()
+                                    .get_work_item(org.clone(), id32, project);
+                            match (&sdk_expand, &fc) {
+                                (Some(value), _) => req.expand(value.clone()),
+                                (None, Some(fields)) => req.fields(fields.as_str()),
+                                (None, None) => req,
+                            }
+                        };
+                        match request(project).into_future().await {
+                            Ok(item) => Ok(item),
+                            Err(error) => {
+                                let (error, retry_with_empty_project) = classify_sdk_error(error);
+                                if !retry_with_empty_project {
+                                    return Err(error);
                                 }
+                                request(String::new())
+                                    .into_future()
+                                    .await
+                                    .map_err(AzureErrorExt::into_azure)
                             }
                         }
                     }
@@ -471,20 +495,7 @@ impl AzureDevOpsClient for AzureSdkClient {
         let expand_str = expand.unwrap_or("");
         let want_relations =
             expand_str.eq_ignore_ascii_case("relations") || expand_str.eq_ignore_ascii_case("All");
-        let relations = if want_relations && !resp.relations.is_empty() {
-            Some(
-                resp.relations
-                    .into_iter()
-                    .map(|r| crate::Relation {
-                        rel: Some(r.link.rel),
-                        url: r.link.url,
-                        attributes: Some(r.link.attributes),
-                    })
-                    .collect(),
-            )
-        } else {
-            None
-        };
+        let relations = want_relations.then(|| relations_from_sdk(resp.relations));
 
         let comments = if expand_str.eq_ignore_ascii_case("Comments")
             || expand_str.eq_ignore_ascii_case("All")
@@ -504,7 +515,7 @@ impl AzureDevOpsClient for AzureSdkClient {
                     let project = project.clone();
                     async move {
                         let req = wit.comments_client().get_comments(org, project, id32);
-                        req.into_future().await.map_err(sdk_error_to_azure)
+                        req.into_future().await.map_err(AzureErrorExt::into_azure)
                     }
                 })
                 .await?;
@@ -525,10 +536,14 @@ impl AzureDevOpsClient for AzureSdkClient {
             None
         };
 
+        let mut item_fields = resp.fields;
+        if !self.base_contains_collection && want_relations {
+            select_fields(&mut item_fields, fields);
+        }
         Ok(WorkItem {
             id: resp.id as i64,
             rev: resp.rev.map(|r| r as u64),
-            fields: resp.fields,
+            fields: item_fields,
             comments,
             relations,
         })
@@ -559,59 +574,20 @@ impl AzureDevOpsClient for AzureSdkClient {
         let project = self.effective_project();
         let id32 = work_item_id_to_sdk_id(id)?;
         let resp = self
-            .retry
-            .retry_policy()
-            .retry_async(|| {
-                let wit = self.wit_client.clone();
-                let org = org.clone();
-                let project = project.clone();
-                let ops = ops.clone();
-                async move {
-                    let req = wit.work_items_client().update(
-                        org.clone(),
-                        ops.clone(),
-                        id32,
-                        project.clone(),
-                    );
-                    match req.into_future().await {
-                        Ok(r) => Ok(r),
-                        Err(e) => {
-                            let (azure_err, retry_with_empty_project) = classify_sdk_error(e);
-                            if retry_with_empty_project {
-                                let req2 = wit.work_items_client().update(
-                                    org.clone(),
-                                    ops.clone(),
-                                    id32,
-                                    "".to_string(),
-                                );
-                                req2.into_future().await.map_err(|e2| {
-                                    AzureError::Http(HttpError::transport(format!(
-                                        "fallback failed: {}",
-                                        e2
-                                    )))
-                                })
-                            } else {
-                                Err(azure_err)
-                            }
-                        }
-                    }
-                }
-            })
-            .await?;
-        Ok(WorkItem {
-            id: resp.id as i64,
-            rev: resp.rev.map(|r| r as u64),
-            fields: resp.fields,
-            comments: None,
-            relations: None,
-        })
+            .wit_write_client
+            .work_items_client()
+            .update(org, ops, id32, project)
+            .into_future()
+            .await
+            .map_err(sdk_write_error)?;
+        Ok(write_result(resp))
     }
 
     async fn query_wiql(
         &self,
         project: &str,
         wiql: &str,
-        _limit: usize,
+        limit: usize,
     ) -> Result<Vec<i64>, AzureError> {
         let org = self.effective_org();
         let project_s = project.to_string();
@@ -634,19 +610,18 @@ impl AzureDevOpsClient for AzureSdkClient {
                         Ok(r) => Ok(r),
                         Err(e) => {
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            let (azure_err, _) = classify_sdk_error(e);
-                            Err(azure_err)
+                            Err(e.into_azure())
                         }
                     }
                 }
             })
             .await?;
-        Ok(resp
-            .work_items
-            .into_iter()
-            .take(_limit)
-            .filter_map(|it| it.id.map(|id| id as i64))
-            .collect())
+        Ok(
+            merge_query_result_ids(resp.work_items, resp.work_item_relations)
+                .into_iter()
+                .take(limit)
+                .collect(),
+        )
     }
 
     async fn query_by_id(&self, project: &str, query_id: &str) -> Result<Vec<i64>, AzureError> {
@@ -669,8 +644,7 @@ impl AzureDevOpsClient for AzureSdkClient {
                         Ok(r) => Ok(r),
                         Err(e) => {
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            let (azure_err, _) = classify_sdk_error(e);
-                            Err(azure_err)
+                            Err(e.into_azure())
                         }
                     }
                 }
@@ -696,8 +670,6 @@ impl AzureDevOpsClient for AzureSdkClient {
             .iter()
             .map(|&id| work_item_id_to_sdk_id(id))
             .collect::<std::result::Result<_, _>>()?;
-        let fields_owned: Option<Vec<String>> =
-            fields.map(|f| f.iter().map(|s| s.to_string()).collect());
         let resp = self
             .retry
             .retry_policy()
@@ -706,29 +678,33 @@ impl AzureDevOpsClient for AzureSdkClient {
                 let org = org.clone();
                 let project = project.clone();
                 let ids = ids_i32.clone();
-                let fields = fields_owned.clone();
                 async move {
                     let body = wit::models::WorkItemBatchGetRequest {
                         ids,
-                        fields: fields.unwrap_or_default(),
+                        expand: Some(wit::models::work_item_batch_get_request::Expand::Relations),
                         ..Default::default()
                     };
                     let req = wit
                         .work_items_client()
                         .get_work_items_batch(org, body, project);
-                    req.into_future().await.map_err(sdk_error_to_azure)
+                    req.into_future().await.map_err(AzureErrorExt::into_azure)
                 }
             })
             .await?;
         Ok(resp
             .value
             .into_iter()
-            .map(|w| WorkItem {
-                id: w.id as i64,
-                rev: w.rev.map(|r| r as u64),
-                fields: w.fields,
-                comments: None,
-                relations: None,
+            .map(|w| {
+                let mut item_fields = w.fields;
+                select_fields(&mut item_fields, fields);
+                let relations = Some(relations_from_sdk(w.relations));
+                WorkItem {
+                    id: w.id as i64,
+                    rev: w.rev.map(|r| r as u64),
+                    fields: item_fields,
+                    comments: None,
+                    relations,
+                }
             })
             .collect())
     }
@@ -756,11 +732,16 @@ impl AzureDevOpsClient for AzureSdkClient {
         if self.base_contains_collection {
             match self.add_comment_on_prem(work_item_id, comment).await {
                 Ok(created) => return Ok(created),
-                // The comments API being unreachable is the documented case
-                // for the history fallback below.
-                Err(AzureError::Http(_)) => {}
-                // A missing project cannot be fixed by the fallback, and it is
-                // the one case the user can act on.
+                Err(AzureError::Http(HttpError::UnsupportedRoute)) => {
+                    let patch = serde_json::json!([ { "op": "add", "path": "/fields/System.History", "value": comment.text } ]);
+                    self.update_work_item(work_item_id, &patch, None).await?;
+                    return Ok(Comment {
+                        id: None,
+                        author: None,
+                        text: comment.text.clone(),
+                        created_at: None,
+                    });
+                }
                 Err(other) => return Err(other),
             }
         }
@@ -770,49 +751,21 @@ impl AzureDevOpsClient for AzureSdkClient {
         let org = self.effective_org();
         let project = self.effective_project();
         let id32 = work_item_id_to_sdk_id(work_item_id)?;
-        let resp_res: Result<wit::models::Comment, AzureError> = self
-            .retry
-            .retry_policy()
-            .retry_async(|| {
-                let wit = self.wit_client.clone();
-                let org = org.clone();
-                let project = project.clone();
-                let cc = cc.clone();
-                async move {
-                    let req = wit.comments_client().add_comment(org, cc, project, id32);
-                    req.into_future().await.map_err(sdk_error_to_azure)
-                }
-            })
-            .await;
-
-        match resp_res {
-            Ok(resp) => Ok(Comment {
-                id: resp.id.map(|i| i as i64),
-                author: resp
-                    .created_by
-                    .and_then(|r| r.graph_subject_base.display_name.clone()),
-                text: resp.text.unwrap_or_default(),
-                created_at: resp.created_date.map(|d| d.to_string()),
-            }),
-            Err(_) => {
-                let patch = serde_json::json!([ { "op": "add", "path": "/fields/System.History", "value": comment.text } ]);
-                let _ = self
-                    .update_work_item(work_item_id, &patch, None)
-                    .await
-                    .map_err(|e| {
-                        AzureError::Http(HttpError::transport(format!(
-                            "fallback update failed: {}",
-                            e
-                        )))
-                    })?;
-                Ok(Comment {
-                    id: None,
-                    author: None,
-                    text: comment.text.clone(),
-                    created_at: None,
-                })
-            }
-        }
+        let resp = self
+            .wit_write_client
+            .comments_client()
+            .add_comment(org, cc, project, id32)
+            .into_future()
+            .await
+            .map_err(sdk_write_error)?;
+        Ok(Comment {
+            id: resp.id.map(|i| i as i64),
+            author: resp
+                .created_by
+                .and_then(|r| r.graph_subject_base.display_name),
+            text: resp.text.unwrap_or_default(),
+            created_at: resp.created_date.map(|d| d.to_string()),
+        })
     }
 }
 
@@ -947,7 +900,7 @@ impl AzureSdkClient {
                 let project = project.clone();
                 async move {
                     let req = wit.comments_client().get_comments(org, project, id32);
-                    req.into_future().await.map_err(sdk_error_to_azure)
+                    req.into_future().await.map_err(AzureErrorExt::into_azure)
                 }
             })
             .await?;
@@ -1123,6 +1076,257 @@ mod regression_tests {
     use crate::AzureDevOpsClient;
     use wiremock::matchers::{body_json, method, path, path_regex, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn drop_responses_after_receipt() -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let received = count.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut bytes = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let n = stream.read(&mut buffer).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buffer[..n]);
+                    if let Some(header_end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&bytes[..header_end]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (name, value) = line.split_once(':')?;
+                                name.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if bytes.len() >= header_end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                received.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        (endpoint, count, task)
+    }
+
+    #[tokio::test]
+    async fn create_lost_response_reports_unknown_without_replay() {
+        let (endpoint, count, task) = drop_responses_after_receipt().await;
+        let client = AzureSdkClient::builder(endpoint, "fake-pat", "org")
+            .build()
+            .unwrap();
+        let result = client
+            .create_work_item("Demo", "Task", &serde_json::json!([]))
+            .await;
+        assert!(matches!(
+            result,
+            Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
+        ));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn update_lost_response_reports_unknown_without_replay() {
+        let (endpoint, count, task) = drop_responses_after_receipt().await;
+        let client = AzureSdkClient::builder(endpoint, "fake-pat", "org")
+            .project("Demo")
+            .build()
+            .unwrap();
+        let result = client
+            .update_work_item(42, &serde_json::json!([]), None)
+            .await;
+        assert!(matches!(
+            result,
+            Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
+        ));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn on_prem_comment_lost_response_reports_unknown_without_replay() {
+        let (endpoint, count, task) = drop_responses_after_receipt().await;
+        let client = AzureSdkClient::builder(
+            format!("{endpoint}/tfs/DefaultCollection"),
+            "fake-pat",
+            "org",
+        )
+        .project("Demo")
+        .build()
+        .unwrap();
+        let comment = Comment {
+            id: None,
+            author: None,
+            text: "hello".into(),
+            created_at: None,
+        };
+        let result = client.add_comment(42, &comment).await;
+        assert!(matches!(
+            result,
+            Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
+        ));
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn create_does_not_repeat_on_client_error() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&mock)
+            .await;
+        let client = AzureSdkClient::builder(mock.uri(), "fake-pat", "org")
+            .build()
+            .unwrap();
+        let result = client
+            .create_work_item("Demo", "Task", &serde_json::json!([]))
+            .await;
+        assert!(result.is_err());
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn create_server_failure_is_unknown_and_not_retried_by_sdk() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let client = AzureSdkClient::builder(mock.uri(), "fake-pat", "org")
+            .build()
+            .unwrap();
+        assert!(matches!(
+            client
+                .create_work_item("Demo", "Task", &serde_json::json!([]))
+                .await,
+            Err(AzureError::Http(HttpError::WriteOutcomeUnknown))
+        ));
+    }
+
+    #[tokio::test]
+    async fn update_does_not_repeat_when_response_cannot_be_decoded() {
+        let mock = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+            .mount(&mock)
+            .await;
+        let client = AzureSdkClient::builder(mock.uri(), "fake-pat", "org")
+            .project("Demo")
+            .build()
+            .unwrap();
+        let result = client
+            .update_work_item(42, &serde_json::json!([]), None)
+            .await;
+        assert!(result.is_err());
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn on_prem_comment_refusal_does_not_fall_through_to_other_writes() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&mock)
+            .await;
+        let client = AzureSdkClient::builder(
+            format!("{}/tfs/DefaultCollection", mock.uri()),
+            "fake-pat",
+            "org",
+        )
+        .project("Demo")
+        .build()
+        .unwrap();
+        let comment = Comment {
+            id: None,
+            author: None,
+            text: "hello".into(),
+            created_at: None,
+        };
+        assert!(matches!(
+            client.add_comment(42, &comment).await,
+            Err(AzureError::Http(HttpError::Fallback { .. }))
+        ));
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn on_prem_comment_not_found_does_not_write_history() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&mock)
+            .await;
+        let client = AzureSdkClient::builder(
+            format!("{}/tfs/DefaultCollection", mock.uri()),
+            "fake-pat",
+            "org",
+        )
+        .project("Demo")
+        .build()
+        .unwrap();
+        let comment = Comment {
+            id: None,
+            author: None,
+            text: "hello".into(),
+            created_at: None,
+        };
+        assert!(matches!(
+            client.add_comment(42, &comment).await,
+            Err(AzureError::Http(HttpError::NotFound))
+        ));
+    }
+
+    #[tokio::test]
+    async fn on_prem_unsupported_comment_route_writes_history_once() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(405))
+            .expect(1)
+            .mount(&mock)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": 42, "rev": 2, "fields": {}, "url": format!("{}/workitems/42", mock.uri())})),
+            )
+            .expect(1)
+            .mount(&mock)
+            .await;
+        let client = AzureSdkClient::builder(
+            format!("{}/tfs/DefaultCollection", mock.uri()),
+            "fake-pat",
+            "org",
+        )
+        .project("Demo")
+        .build()
+        .unwrap();
+        let comment = Comment {
+            id: None,
+            author: None,
+            text: "hello".into(),
+            created_at: None,
+        };
+        assert!(client.add_comment(42, &comment).await.is_ok());
+    }
 
     #[tokio::test]
     async fn update_work_item_sends_expected_revision_test() {

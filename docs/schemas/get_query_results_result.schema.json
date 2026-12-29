@@ -1,17 +1,22 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
     "ids": {
       "items": {
+        "format": "int64",
         "type": "integer"
       },
       "type": "array"
     },
     "total": {
+      "format": "uint",
+      "minimum": 0,
       "type": "integer"
     }
   },
-  "required": ["ids", "total"],
-  "title": "GetQueryResult",
+  "required": [
+    "ids",
+    "total"
+  ],
   "type": "object"
 }
