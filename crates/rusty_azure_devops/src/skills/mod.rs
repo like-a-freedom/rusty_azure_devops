@@ -1,4 +1,4 @@
-//! Agent-facing usage guides served by the CLI, embedded in the binary.
+//! Agent-facing usage guides for CLI and MCP, embedded in the binary.
 //!
 //! A bounded context of its own: this module knows nothing about the Azure
 //! DevOps domain (WorkItem, Relation, Patch Document) and depends on neither
@@ -120,15 +120,7 @@ impl SkillCatalog {
 /// Returns `(name, description)`. Both are required by the Agent Skills
 /// specification; extra frontmatter keys are ignored.
 pub fn parse_frontmatter(content: &str) -> Result<(String, String), String> {
-    let trimmed = content.trim_start();
-    let rest = trimmed
-        .strip_prefix("---")
-        .ok_or_else(|| "missing frontmatter block".to_string())?;
-    let end = rest
-        .find("\n---")
-        .ok_or_else(|| "missing frontmatter block".to_string())?;
-    let yaml = &rest[..end];
-
+    let yaml = frontmatter_yaml(content)?;
     let value: serde_yaml::Value =
         serde_yaml::from_str(yaml).map_err(|e| format!("malformed frontmatter: {e}"))?;
     let mapping = value
@@ -146,6 +138,17 @@ pub fn parse_frontmatter(content: &str) -> Result<(String, String), String> {
     let description =
         field("description").ok_or_else(|| "frontmatter is missing 'description'".to_string())?;
     Ok((name, description))
+}
+
+pub(crate) fn frontmatter_yaml(content: &str) -> Result<&str, String> {
+    let trimmed = content.trim_start();
+    let rest = trimmed
+        .strip_prefix("---")
+        .ok_or_else(|| "missing frontmatter block".to_string())?;
+    let end = rest
+        .find("\n---")
+        .ok_or_else(|| "missing frontmatter block".to_string())?;
+    Ok(&rest[..end])
 }
 
 /// The catalog the CLI serves: the embedded skills, unless

@@ -28,7 +28,7 @@ Pull request extension — [Azure Repos pull requests](pull-requests-design.md) 
 - MCP — Model Context Protocol (rmcp implementation).
 - rmcp — the Rust crate for implementing MCP (supports stdio transport, tools, schema validation, etc.).
 - azure_devops_client — the library crate holding the `AzureDevOpsClient` and `DashboardClient` ports, their adapters, and the existing resilience seams.
-- Skill — an agent-facing usage guide served by `ado-cli skills` (FR-10).
+- Skill — a version-matched workflow exposed by the CLI or MCP Skills extension (FR-10).
 
 ## 3.1 Configuration
 
@@ -103,6 +103,8 @@ FR-9: Primary authorization (login)
 - Acceptance: without a TTY and without flags or env values, the command exits quickly with `missing_value` (exit code 1) instead of blocking on input; overwriting an existing config requires `--force` (otherwise `confirmation_required`, exit code 3); with `--json`, errors go to stderr as `{"ok":false,"reason","detail","hint"}` and stdout stays empty; the token is never printed in any mode.
 
 FR-10: Built-in agent skills
+- MCP uses the optional [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) with Resources. `skills/list` and direct `skills/get` publish metadata for `skill://azure-devops/SKILL.md`, including every file URI, SHA-256 digest and byte size. `resources/list` lists the entry point, including for legacy clients. `resources/read` returns one exact Markdown file. Unknown resources yield -32002 on legacy sessions and -32602 on 2026-07-28. Directory reads are not advertised.
+- The MCP tree in `crates/rusty_azure_devops/mcp-skills/` is compiled into the binary. Reads do not access the filesystem, CLI overrides or Azure DevOps. Server instructions point to the skill. Both CLI and MCP entry points route to individual references. Full CLI export requires explicit `--full`.
 - Description: `ado-cli skills` serves agent-facing usage guides embedded in the binary, so they always match the installed CLI version. Subcommands: `list`, `get <name> [--full] [--ref <path>]`, `path`. CLI-only, with no MCP tool (ADR-0017), like `login`/`logout`.
 - Implementation: skill files live in `crates/rusty_azure_devops/skills/<name>/SKILL.md` with optional `references/`, embedded at compile time via `include_dir!`. `ADO_CLI_SKILLS_DIR` replaces the bundled catalog for local iteration; an empty value is treated as unset, and a missing directory is an error rather than a silent fallback. The command is dispatched before credential loading.
 - Acceptance: `ado-cli skills get core` prints the skill markdown byte-exactly and works with no `ADO_TOKEN`, no config file, and no network; `ado-cli skills list --json` returns `{"ok":true,"skills":[…]}`; runtime errors go to stderr as `{"ok":false,"reason","detail","hint"}` with stable reasons `skill_not_found`, `reference_not_found`, `validation_failed`, `io_error` and exit code 1, stdout empty on failure; clap usage errors remain plain text with exit code 2 even under `--json`; a test guards that the skill documents every CLI command and no other.
@@ -327,9 +329,9 @@ the same envelope.
 Every pull request tool publishes MCP `annotations`. Read tools declare
 `readOnlyHint:true`, `destructiveHint:false`, `idempotentHint:true`. Create
 declares `false,false,false`; update and abandon declare `false,true,true`;
-reactivate declares `false,false,true`. All declare `openWorldHint:true`. The
+reactivation, thread status changes, draft changes and voting also declare `false,true,true` because they replace existing state. All declare `openWorldHint:true`. The
 hints are advisory per the MCP specification: the server still validates scope,
-status and transitions itself. Every tool with an `outputSchema` returns a
+status and transitions itself. Every pull request tool with an `outputSchema` returns a
 conforming `structuredContent` object on success and refusal alike.
 
 ## 8. StdIO tools (Tool Contracts): schemas (descriptive)

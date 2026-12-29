@@ -100,10 +100,11 @@ shadow it. Both commands report that via `shadow_warning`.
 _Avoid_: global config, settings.json
 
 **Skill**:
-An agent-facing usage guide served by `ado-cli skills`: a `SKILL.md` with YAML
+An agent-facing workflow served by `ado-cli skills` or MCP Skills: a `SKILL.md` with YAML
 frontmatter (`name`, `description`) plus optional `references/` files, embedded in
-the binary and rebuilt with the CLI it describes. Its directory name is its
-addressing key and must equal its frontmatter `name`.
+the binary. The CLI uses the directory name as its key. MCP uses a server-scoped
+URI and loads individual files via Resources. Both require the directory name
+to match the frontmatter `name`.
 _Avoid_: doc, guide, manual, playbook
 
 **Skill File**:

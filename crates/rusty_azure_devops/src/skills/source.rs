@@ -26,10 +26,7 @@ pub struct EmbeddedSource;
 
 impl SkillSource for EmbeddedSource {
     fn files(&self) -> Result<Vec<(String, Vec<u8>)>, SkillsError> {
-        let mut out = Vec::new();
-        collect_embedded(&EMBEDDED, "", &mut out);
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(out)
+        Ok(embedded_files(&EMBEDDED))
     }
 
     fn skill_directories(&self) -> Result<Vec<String>, SkillsError> {
@@ -116,6 +113,13 @@ pub(crate) fn is_hidden_segment(path: &str) -> bool {
 /// source has to do it here.
 pub(crate) fn normalize_separators(path: &str) -> String {
     path.replace('\\', "/")
+}
+
+pub(crate) fn embedded_files(dir: &include_dir::Dir<'_>) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    collect_embedded(dir, "", &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// Walk the embedded tree, accumulating `(relative path, bytes)`.

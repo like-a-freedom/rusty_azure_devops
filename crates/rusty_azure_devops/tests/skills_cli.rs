@@ -399,3 +399,38 @@ fn temp_dir(tag: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+#[test]
+fn discovery_and_entrypoints_route_to_individually_readable_references() {
+    fn read(args: &[&str]) -> serde_json::Value {
+        let reply = ado_cli().args(args).arg("--json").assert().success();
+        serde_json::from_slice(&reply.get_output().stdout).unwrap()
+    }
+    let list = read(&["skills", "list"]);
+    for skill in list["skills"].as_array().unwrap() {
+        let name = skill["name"].as_str().unwrap();
+        assert!(skill.get("content").is_none());
+        let guide = read(&["skills", "get", name]);
+        let entry = guide["content"].as_str().unwrap();
+        assert!(guide.get("files").is_none());
+        assert!(
+            entry.split_whitespace().count() < 250,
+            "{name} should route to details"
+        );
+        assert!(!entry.contains("--pull-request-id"));
+        assert!(!entry.contains("--full"));
+        for file in skill["files"].as_array().unwrap() {
+            assert!(file.get("content").is_none());
+            let path = file["path"].as_str().unwrap();
+            assert!(
+                entry.contains(&format!("({path})")),
+                "{name} does not link {path}"
+            );
+            let reference = read(&["skills", "get", name, "--ref", path]);
+            assert_eq!(reference["path"], path);
+            assert!(reference.get("files").is_none());
+            let content = reference["content"].as_str().unwrap();
+            assert!(!content.trim().is_empty() && !entry.contains(content));
+        }
+    }
+}

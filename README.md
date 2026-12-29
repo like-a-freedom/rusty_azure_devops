@@ -116,6 +116,12 @@ yet claimed. See [docs/pull-requests-design.md](docs/pull-requests-design.md),
 
 ## Agent skills
 
+For MCP hosts, `skills/list` returns a manifest with no file bodies. Read
+`skill://azure-devops/SKILL.md` via `resources/read`, then read only the
+linked reference for the current task. Hosts without the Skills extension
+can discover the same entry point through `resources/list`. The MCP guide
+uses tool names and is independent of the CLI catalog.
+
 The CLI ships usage guides for AI agents, embedded in the binary so they
 always match the installed version:
 

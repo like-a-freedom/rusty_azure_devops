@@ -1,7 +1,12 @@
 use rmcp::Json;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
-use rmcp::{tool, tool_router};
+use rmcp::model::{
+    CallToolResult, GetSkillRequestParams, GetSkillResult, ListResourcesResult, ListSkillsResult,
+    PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+};
+use rmcp::{ErrorData, RoleServer, service::RequestContext};
+
+use rmcp::{tool, tool_handler, tool_router};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -26,6 +31,8 @@ use crate::operations::{
     CommentOperations, DashboardOperations, LinkOperations, ProjectLookup, PullRequestOperations,
     QueryOperations, WorkItemOperations,
 };
+
+mod skills;
 
 /// Single source of truth for MCP tool names. The parity test in
 /// `tests/schema_validation.rs` asserts that every CLI command maps to a
@@ -1398,20 +1405,70 @@ impl AdoMcpHandler {
     }
 }
 
-use rmcp::tool_handler;
-
 #[tool_handler]
 impl rmcp::ServerHandler for AdoMcpHandler {
     fn get_info(&self) -> rmcp::model::ServerConfig {
         let capabilities = rmcp::model::ServerCapabilities::builder()
             .enable_tools()
+            .enable_resources()
+            .enable_skills()
             .build();
 
-        rmcp::model::ServerConfig::new(capabilities).with_server_info(rmcp::model::Implementation::new("ado-mcp", env!("CARGO_PKG_VERSION"))).with_instructions(format!(
-            "Use get_status to check Azure DevOps connectivity and find the default project. For dashboards, start with list_dashboards and keep the returned scope and ID. Look up widget types with list_dashboard_widget_types before adding widgets. Available tools include {}.",
-            Tool::all_names()
-        ))
+        rmcp::model::ServerConfig::new(capabilities)
+            .with_server_info(rmcp::model::Implementation::new("ado-mcp", env!("CARGO_PKG_VERSION")))
+            .with_instructions(format!(
+                "Use get_status for Azure DevOps connectivity and default project. For workflow guidance read {} and only the relevant reference. Verify the target before writes and reconcile uncertain outcomes before retrying.",
+                skills::ENTRY
+            ))
     }
+
+    async fn list_skills(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListSkillsResult, ErrorData> {
+        single_page(request)?;
+        Ok(ListSkillsResult::with_all_items(vec![
+            skills::guide()?.manifest.clone(),
+        ]))
+    }
+
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<GetSkillResult, ErrorData> {
+        if request.uri != skills::ENTRY {
+            return Err(ErrorData::invalid_params("Unknown skill URI", None));
+        }
+        Ok(GetSkillResult::new(skills::guide()?.manifest.clone()))
+    }
+
+    async fn list_resources(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        single_page(request)?;
+        Ok(ListResourcesResult::with_all_items(vec![
+            skills::guide()?.resource.clone(),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        skills::guide()?.read(&request.uri).map(Into::into)
+    }
+}
+
+fn single_page(request: Option<PaginatedRequestParams>) -> Result<(), ErrorData> {
+    if request.and_then(|params| params.cursor).is_some() {
+        return Err(ErrorData::invalid_params("Unknown cursor", None));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1427,7 +1484,8 @@ mod tests {
         assert!(info.instructions.is_some());
         let instructions = info.instructions.unwrap();
         assert!(instructions.contains("Azure DevOps"));
-        assert!(instructions.contains(&Tool::all_names()));
+        assert!(instructions.contains(skills::ENTRY));
+        assert!(!instructions.contains(&Tool::all_names()));
     }
 
     /// A dashboard surface that reports "not configured" on every call, so the

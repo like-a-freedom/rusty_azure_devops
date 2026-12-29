@@ -738,43 +738,140 @@ async fn legacy_context_with_modern_request_metadata() {
     harness.shutdown().await;
 }
 
-/// The server advertises only the tools capability. What an unadvertised
-/// capability's `list_*` answers is the wire behaviour this upgrade changes
-/// (rmcp #1446), so it is pinned on both sides of the version bump instead of
-/// being "fixed" to whichever revision is newer.
+const SKILL_URI: &str = "skill://azure-devops/SKILL.md";
+
 #[tokio::test]
-async fn unadvertised_capability_list_answers_are_pinned() {
+async fn legacy_host_can_discover_and_read_the_skill_without_the_extension() {
     let mut harness = Harness::start().await;
     let init = harness.initialize_legacy("2025-06-18").await;
-    assert_ok(&init, "initialize");
-
-    // The wire behaviour this upgrade changes (rmcp #1446). rmcp 3.10.0
-    // answered an empty list for an unadvertised capability; 3.12.0 answers
-    // `method_not_found`, because the server advertises tools only. Both
-    // answers are recorded here rather than "fixed" to whichever revision is
-    // newer — the baseline on 3.10.0 is in the Task 1 ledger entry, and Task 8
-    // turns this pair into a release note.
+    assert!(assert_ok(&init, "initialize")["capabilities"]["resources"].is_object());
     let prompts = harness.request("prompts/list", json!({})).await;
-    let resources = harness.request("resources/list", json!({})).await;
-
-    println!("prompts/list  => {prompts}");
-    println!("resources/list => {resources}");
-
-    let prompts_error = assert_error(&prompts, METHOD_NOT_FOUND, "prompts/list on rmcp 3.12.0");
+    assert_error(&prompts, METHOD_NOT_FOUND, "prompts/list");
+    let templates = harness.request("resources/templates/list", json!({})).await;
     assert_eq!(
-        prompts_error["message"], "prompts/list",
-        "rmcp 3.12.0 names the method in the error: {prompts}"
+        assert_ok(&templates, "templates")["resourceTemplates"],
+        json!([])
     );
-    let resources_error = assert_error(
-        &resources,
-        METHOD_NOT_FOUND,
-        "resources/list on rmcp 3.12.0",
-    );
+    let list = harness.request("resources/list", json!({})).await;
+    let entries = assert_ok(&list, "resources/list")["resources"]
+        .as_array()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["uri"], SKILL_URI);
+    assert_eq!(entries[0]["mimeType"], "text/markdown");
+    let read = harness
+        .request("resources/read", json!({"uri":SKILL_URI}))
+        .await;
+    let body = &assert_ok(&read, "resources/read")["contents"][0];
+    assert_eq!(body["uri"], SKILL_URI);
     assert_eq!(
-        resources_error["message"], "resources/list",
-        "rmcp 3.12.0 names the method in the error: {resources}"
+        body["text"].as_str().unwrap().len() as u64,
+        entries[0]["size"]
     );
+    let missing = harness
+        .request("resources/read", json!({"uri":"file:///etc/passwd"}))
+        .await;
+    assert_error(&missing, -32002, "legacy missing resource");
+    assert_eq!(harness.backend_calls().await, 0);
+    harness.shutdown().await;
+}
 
+#[tokio::test]
+async fn skill_discovery_exposes_metadata_then_one_verified_file_at_a_time() {
+    let mut harness =
+        Harness::start_with_env(vec![], &[("ADO_CLI_SKILLS_DIR", "/missing-cli-override")]).await;
+    let meta = Harness::modern_meta();
+    let discover = harness
+        .request("server/discover", json!({"_meta":meta}))
+        .await;
+    let info = assert_ok(&discover, "discover");
+    assert!(info["capabilities"]["resources"].is_object());
+    assert_eq!(
+        info["capabilities"]["extensions"]["io.modelcontextprotocol/skills"],
+        json!({})
+    );
+    let instructions = info["instructions"].as_str().unwrap();
+    assert!(instructions.contains(SKILL_URI));
+    assert!(!instructions.contains(&rusty_azure_devops::Tool::all_names()));
+    // Direct lookup works even if the client never listed the skills.
+    let get = harness
+        .request("skills/get", json!({"_meta":meta,"uri":SKILL_URI}))
+        .await;
+    let list = harness.request("skills/list", json!({"_meta":meta})).await;
+    for response in [&get, &list] {
+        let result = assert_ok(response, "skill metadata");
+        assert_eq!(result["resultType"], "complete");
+        assert!(result["ttlMs"].is_u64());
+        assert!(matches!(
+            result["cacheScope"].as_str(),
+            Some("public" | "private")
+        ));
+        assert!(!result.to_string().contains("---\\n"));
+    }
+    let skill = &get["result"]["skill"];
+    assert_eq!(list["result"]["skills"], json!([skill]));
+    assert_eq!(skill["uri"], SKILL_URI);
+    assert_eq!(skill["frontmatter"]["name"], "azure-devops");
+    let manifest = skill["resources"].as_array().unwrap();
+    let mut files = std::collections::BTreeMap::new();
+    for file in manifest {
+        let uri = file["uri"].as_str().unwrap();
+        let reply = harness
+            .request("resources/read", json!({"_meta":meta,"uri":uri}))
+            .await;
+        let contents = assert_ok(&reply, "resources/read")["contents"]
+            .as_array()
+            .unwrap();
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0]["uri"], uri);
+        assert_eq!(contents[0]["mimeType"], "text/markdown");
+        let text = contents[0]["text"].as_str().unwrap();
+        assert_eq!(file["size"], text.len() as u64);
+        let resource: rmcp::model::SkillResource = serde_json::from_value(file.clone()).unwrap();
+        resource.verify(text.as_bytes()).unwrap();
+        assert!(files.insert(uri, text.to_owned()).is_none());
+    }
+    let entry = &files[SKILL_URI];
+    let frontmatter: Value = serde_yaml::from_str(entry.split("---").nth(1).unwrap()).unwrap();
+    assert_eq!(frontmatter, skill["frontmatter"]);
+    assert!(entry.split_whitespace().count() < 250);
+    assert!(files.len() > 1);
+    for (uri, body) in &files {
+        assert!(!body.contains("ado-cli"));
+        if *uri != SKILL_URI {
+            let path = uri.strip_prefix("skill://azure-devops/").unwrap();
+            assert!(entry.contains(&format!("({path})")), "unreachable {uri}");
+            assert!(!entry.contains(body));
+        }
+    }
+    for name in EXPECTED_TOOLS {
+        let token = format!("`{name}`");
+        assert!(
+            files.values().any(|text| text.contains(&token)),
+            "no workflow for {name}"
+        );
+    }
+    for method in ["skills/list", "resources/list"] {
+        let reply = harness
+            .request(method, json!({"_meta":meta,"cursor":"unknown"}))
+            .await;
+        assert_error(&reply, INVALID_PARAMS, method);
+    }
+    for (method, uri) in [
+        ("skills/get", "skill://unknown/SKILL.md"),
+        ("resources/read", "skill://azure-devops/../core/SKILL.md"),
+        (
+            "resources/read",
+            "skill://azure-devops/%2e%2e/core/SKILL.md",
+        ),
+        ("resources/read", "file:///etc/passwd"),
+    ] {
+        let reply = harness
+            .request(method, json!({"_meta":meta,"uri":uri}))
+            .await;
+        assert_error(&reply, INVALID_PARAMS, method);
+    }
+    assert_eq!(harness.backend_calls().await, 0);
     harness.shutdown().await;
 }
 

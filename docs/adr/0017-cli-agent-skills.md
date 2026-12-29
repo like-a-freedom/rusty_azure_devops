@@ -94,3 +94,11 @@ home because the integration tests need to reach it.
 `ado-cli skills get on-prem` instead. The test guard covers the command map,
 not prose, so a developer working on the client reads the matrix from the
 skill: one command, one source of truth.
+
+## 2026-12-29 follow-up
+
+The CLI command stays local. MCP clients discover their own tool-oriented
+guide through the Skills extension and Resources. Both adapters share embedded
+file enumeration and frontmatter extraction. The MCP manifest preserves every
+frontmatter field and only serves compiled files. CLI directory overrides
+cannot add or replace MCP resources.

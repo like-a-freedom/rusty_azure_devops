@@ -8,4 +8,5 @@
 // crate, so the embedded tree always matches what is on disk.
 fn main() {
     println!("cargo:rerun-if-changed=skills");
+    println!("cargo:rerun-if-changed=mcp-skills");
 }

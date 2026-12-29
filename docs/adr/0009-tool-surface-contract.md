@@ -11,3 +11,10 @@ We introduced a single `pub enum Tool` in `tools.rs` as the source of truth: `Ge
 - `Tool` is now in CONTEXT.md. The CLI/MCP parameter asymmetry (`--field KEY=VALUE` vs `CreateWorkItemParams{relations, comments}`) is not a violation. The contract is over operation *names*, not *params*.
 - Adding a new tool requires one place (`enum Tool`) plus the corresponding `#[tool]` method; the `get_info` prose updates itself.
 - The still-open feature gap "CLI lacks `get_query_results`" is now a feature request, not an architectural drift. The parity test will regenerate its documentation.
+
+## 2026-12-29 follow-up
+
+With 51 tools, repeating the inventory in every handshake adds context before
+a host needs it. The wire parity test compares `tools/list` with `Tool::ALL`
+and the published schemas. Server instructions now point to the skill entry
+point. The CLI also supports `get-query-results`.
