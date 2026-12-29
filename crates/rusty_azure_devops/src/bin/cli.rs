@@ -289,7 +289,7 @@ enum Command {
         #[arg(long)]
         wiql: Option<String>,
 
-        /// Return full work item records (id, type, state, title, assignee) instead of just IDs.
+        /// Return work item summaries and Relations. Use --json to inspect the selected fields.
         /// Combine with --description to include System.Description.
         #[arg(long)]
         details: bool,

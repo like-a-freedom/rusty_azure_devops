@@ -1,8 +1,9 @@
 //! T12 reviewer assignment tests against a loopback REST backend.
 
 use rusty_azure_devops::domain::pull_request::{
-    AddPullRequestReviewerParams, ListPullRequestReviewersParams, PrReason, PrWriteOutcome,
-    PullRequestVote, RemovePullRequestReviewerParams, VotePullRequestParams,
+    AddPullRequestReviewerParams, CreatePullRequestThreadParams, ListPullRequestReviewersParams,
+    PrReason, PrWriteOutcome, PullRequestVote, RemovePullRequestReviewerParams,
+    VotePullRequestParams,
 };
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -64,6 +65,19 @@ async fn reviewer_writes_refuse_pull_request_from_another_scope() {
             .await
             .unwrap_err();
         assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        assert_eq!(error.reason, PrReason::ScopeUnverified);
+        let error = ops
+            .create_pull_request_thread(CreatePullRequestThreadParams {
+                project: "Delivery".into(),
+                repository: "web".into(),
+                pull_request_id: 42,
+                content: "Comment".into(),
+                anchor: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.write_outcome, Some(PrWriteOutcome::NotApplied));
+        assert_eq!(error.reason, PrReason::ScopeUnverified);
         let error = ops
             .remove_pull_request_reviewer(RemovePullRequestReviewerParams {
                 project: "Delivery".into(),
@@ -90,9 +104,9 @@ async fn reviewer_writes_refuse_pull_request_from_another_scope() {
         assert_eq!(error.reason, PrReason::ScopeUnverified);
         let requests = server.received_requests().await.unwrap();
         assert!(
-            !requests.iter().any(|r| r.url.path().ends_with("/reviewers")
-                || r.method == "PUT"
-                || r.method == "DELETE")
+            !requests
+                .iter()
+                .any(|r| r.url.path().ends_with("/reviewers") || r.method != "GET")
         );
     }
 }

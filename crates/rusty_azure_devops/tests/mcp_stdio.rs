@@ -1704,7 +1704,6 @@ fn work_item_cli(server: &MockServer) -> Command {
         .env("ADO_BASE_URL", server.uri())
         .env("ADO_TOKEN", "synthetic-pat")
         .env("ADO_DEFAULT_PROJECT", "Delivery")
-        .arg("--json")
         .kill_on_drop(true);
     command
 }
@@ -1718,6 +1717,7 @@ async fn ambiguous_create_gives_cli_callers_reconciliation_guidance() {
         .mount(&server)
         .await;
     let output = work_item_cli(&server)
+        .arg("--json")
         .args([
             "create-work-item",
             "--project",
@@ -1764,16 +1764,29 @@ async fn detailed_search_formats_relations_consistently_in_cli_and_mcp() {
             result["details"][0]["relations"][0]["url"], expected,
             "{response}"
         );
+        let args = [
+            "search",
+            "Delivery",
+            "--wiql",
+            wiql,
+            "--details",
+            "--format",
+            format,
+        ];
+        let human = work_item_cli(&harness.mock)
+            .args(args)
+            .output()
+            .await
+            .unwrap();
+        assert!(human.status.success());
+        let text = String::from_utf8(human.stdout).unwrap();
+        assert!(
+            text.contains(&format!("System.LinkTypes.Related -> {expected}")),
+            "{text}"
+        );
         let output = work_item_cli(&harness.mock)
-            .args([
-                "search",
-                "Delivery",
-                "--wiql",
-                wiql,
-                "--details",
-                "--format",
-                format,
-            ])
+            .arg("--json")
+            .args(args)
             .output()
             .await
             .unwrap();
@@ -1788,4 +1801,41 @@ async fn detailed_search_formats_relations_consistently_in_cli_and_mcp() {
         );
     }
     harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn explicit_comments_reuse_the_thread_returned_by_all_expansion() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex("/workitems/42$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":42, "fields":{}, "url":"https://example.test/workItems/42"
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("/comments$"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"comments":[{"id":1,"text":"hello"}]})),
+        )
+        .mount(&server)
+        .await;
+    let output = work_item_cli(&server)
+        .arg("--json")
+        .env(
+            "ADO_BASE_URL",
+            format!("{}/tfs/DefaultCollection", server.uri()),
+        )
+        .args(["get-work-item", "42", "--expand", "All", "--comments"])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let item: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(item["comments"][0]["text"], "hello");
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }

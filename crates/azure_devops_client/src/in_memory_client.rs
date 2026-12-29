@@ -241,7 +241,9 @@ impl AzureDevOpsClient for InMemoryAzureClient {
         self.apply_patch_to_fields(&mut fields_map, &mut relations, patch);
         wi.fields = serde_json::Value::Object(fields_map);
         wi.relations = Some(relations);
-        wi.rev = Some(wi.rev.unwrap_or(0) + 1);
+        wi.rev = Some(wi.rev.unwrap_or(0).checked_add(1).ok_or_else(|| {
+            AzureError::Http(crate::HttpError::decode("work item revision overflow"))
+        })?);
         work_items.insert(id, wi.clone());
         Ok(wi)
     }
@@ -273,21 +275,14 @@ impl AzureDevOpsClient for InMemoryAzureClient {
         if let Some(e) = &self.batch_get_work_items_error {
             return Err(e.clone());
         }
+        let items = self.work_items.lock().unwrap();
         Ok(ids
             .iter()
-            .filter_map(|id| {
-                self.work_items
-                    .lock()
-                    .unwrap()
+            .map(|id| {
+                items
                     .get(id)
                     .cloned()
-                    .or(Some(WorkItem {
-                        id: *id,
-                        rev: Some(1),
-                        fields: serde_json::json!({"System.Title": "title"}),
-                        comments: None,
-                        relations: None,
-                    }))
+                    .unwrap_or_else(|| Self::unseeded_item(*id))
             })
             .collect())
     }
@@ -389,6 +384,23 @@ mod tests {
         );
         assert_eq!(current.fields["System.Tags"], "urgent");
         assert!(current.relations.unwrap_or_default().is_empty());
+    }
+
+    #[tokio::test]
+    async fn exhausted_revision_does_not_wrap_or_persist_a_patch() {
+        let client = InMemoryAzureClient::default();
+        client.work_items.lock().unwrap().get_mut(&123).unwrap().rev = Some(u64::MAX);
+        let patch =
+            serde_json::json!([{"op":"replace","path":"/fields/System.Title","value":"bad"}]);
+        assert!(
+            client
+                .update_work_item(123, &patch, Some(u64::MAX))
+                .await
+                .is_err()
+        );
+        let item = client.get_work_item(123, None, None).await.unwrap();
+        assert_eq!(item.rev, Some(u64::MAX));
+        assert_eq!(item.fields["System.Title"], "title");
     }
 
     #[tokio::test]

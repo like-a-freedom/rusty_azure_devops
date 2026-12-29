@@ -273,3 +273,24 @@ async fn a_configured_project_costs_exactly_one_request() {
         "a configured project must not add a lookup request"
     );
 }
+
+#[tokio::test]
+async fn all_expansion_uses_the_on_prem_comment_route_and_the_project_already_read() {
+    let server = MockServer::start().await;
+    mount_work_item_with_project(&server, "Delivery").await;
+    mount_comments(&server, "Delivery").await;
+    let item = client_for(&server)
+        .get_work_item(42, None, Some("All"))
+        .await
+        .unwrap();
+    assert_eq!(item.comments.unwrap()[0].text, "hello");
+    assert!(item.relations.unwrap().is_empty());
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1]
+            .url
+            .query_pairs()
+            .any(|(key, value)| key == "api-version" && value == "6.0-preview")
+    );
+}

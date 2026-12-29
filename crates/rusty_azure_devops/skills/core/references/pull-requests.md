@@ -357,7 +357,7 @@ ado-cli complete-pull-request --project 'Delivery' --repository 'Web App' \
 
 - Completion requires `--confirm` (exit 3 otherwise), an active published pull
   request with auto-complete turned off, `state: no_known_blockers` from checks,
-  and unchanged source and target refs and commits. Both live branch heads must
+  an unchanged successful merge status, and unchanged source and target refs and commits. Both live branch heads must
   still match the checked commits immediately before the single PATCH.
 - Branch deletion, Work Item transitions, and policy bypass are always
   disabled (`false`). There is no `--force` flag.

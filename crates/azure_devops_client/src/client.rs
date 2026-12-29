@@ -66,6 +66,10 @@ impl AzureSdkClient {
     }
 }
 
+fn revision_from_sdk(rev: Option<i32>) -> Option<u64> {
+    rev.and_then(|r| u64::try_from(r).ok()).filter(|r| *r > 0)
+}
+
 fn relations_from_sdk(relations: Vec<wit::models::WorkItemRelation>) -> Vec<crate::Relation> {
     relations
         .into_iter()
@@ -82,7 +86,7 @@ fn relations_from_sdk(relations: Vec<wit::models::WorkItemRelation>) -> Vec<crat
 fn write_result(resp: wit::models::WorkItem) -> WorkItem {
     WorkItem {
         id: resp.id as i64,
-        rev: resp.rev.map(|r| r as u64),
+        rev: revision_from_sdk(resp.rev),
         fields: resp.fields,
         comments: None,
         relations: (!resp.relations.is_empty()).then(|| relations_from_sdk(resp.relations)),
@@ -492,6 +496,11 @@ impl AzureDevOpsClient for AzureSdkClient {
                 .await?
         };
 
+        if resp.id != id32 {
+            return Err(AzureError::Http(HttpError::decode(
+                "the response describes another work item",
+            )));
+        }
         let expand_str = expand.unwrap_or("");
         let want_relations =
             expand_str.eq_ignore_ascii_case("relations") || expand_str.eq_ignore_ascii_case("All");
@@ -500,38 +509,10 @@ impl AzureDevOpsClient for AzureSdkClient {
         let comments = if expand_str.eq_ignore_ascii_case("Comments")
             || expand_str.eq_ignore_ascii_case("All")
         {
-            let org = self.effective_org();
-            // The response in hand already carries `System.TeamProject`, so no
-            // second fetch is needed here.
             let project = self
                 .known_comments_project(Some(&resp.fields))
                 .ok_or_else(|| missing_project_error(id))?;
-            let creq = self
-                .retry
-                .retry_policy()
-                .retry_async(|| {
-                    let wit = self.wit_client.clone();
-                    let org = org.clone();
-                    let project = project.clone();
-                    async move {
-                        let req = wit.comments_client().get_comments(org, project, id32);
-                        req.into_future().await.map_err(AzureErrorExt::into_azure)
-                    }
-                })
-                .await?;
-            Some(
-                creq.comments
-                    .into_iter()
-                    .map(|c| Comment {
-                        id: c.id.map(|i| i as i64),
-                        author: c
-                            .created_by
-                            .and_then(|r| r.graph_subject_base.display_name.clone()),
-                        text: c.text.unwrap_or_default(),
-                        created_at: c.created_date.map(|d| d.to_string()),
-                    })
-                    .collect(),
-            )
+            Some(self.comments_in_project(id32, project).await?)
         } else {
             None
         };
@@ -542,7 +523,7 @@ impl AzureDevOpsClient for AzureSdkClient {
         }
         Ok(WorkItem {
             id: resp.id as i64,
-            rev: resp.rev.map(|r| r as u64),
+            rev: revision_from_sdk(resp.rev),
             fields: item_fields,
             comments,
             relations,
@@ -700,7 +681,7 @@ impl AzureDevOpsClient for AzureSdkClient {
                 let relations = Some(relations_from_sdk(w.relations));
                 WorkItem {
                     id: w.id as i64,
-                    rev: w.rev.map(|r| r as u64),
+                    rev: revision_from_sdk(w.rev),
                     fields: item_fields,
                     comments: None,
                     relations,
@@ -710,12 +691,9 @@ impl AzureDevOpsClient for AzureSdkClient {
     }
 
     async fn get_comments(&self, work_item_id: i64) -> Result<Vec<Comment>, AzureError> {
-        work_item_id_to_sdk_id(work_item_id)?;
-        if self.base_contains_collection {
-            self.get_comments_on_prem(work_item_id).await
-        } else {
-            self.get_comments_sdk(work_item_id).await
-        }
+        let id = work_item_id_to_sdk_id(work_item_id)?;
+        let project = self.comments_project(work_item_id).await?;
+        self.comments_in_project(id, project).await
     }
 
     async fn add_comment(
@@ -850,8 +828,11 @@ impl AzureSdkClient {
     /// On-prem: comments API requires `6.0-preview` but the SDK's
     /// `DowngradeApiVersionPolicy` rewrites `7.1-preview` → `6.0`.  Bypass
     /// the SDK and hit the REST endpoint directly via the fallback.
-    async fn get_comments_on_prem(&self, work_item_id: i64) -> Result<Vec<Comment>, AzureError> {
-        let project = self.comments_project(work_item_id).await?;
+    async fn get_comments_on_prem(
+        &self,
+        work_item_id: i32,
+        project: &str,
+    ) -> Result<Vec<Comment>, AzureError> {
         let path = format!("{}/_apis/wit/workItems/{}/comments", project, work_item_id,);
         let val = self
             .fallback
@@ -887,10 +868,15 @@ impl AzureSdkClient {
         Ok(comments)
     }
 
-    async fn get_comments_sdk(&self, work_item_id: i64) -> Result<Vec<Comment>, AzureError> {
+    async fn comments_in_project(
+        &self,
+        id32: i32,
+        project: String,
+    ) -> Result<Vec<Comment>, AzureError> {
+        if self.base_contains_collection {
+            return self.get_comments_on_prem(id32, &project).await;
+        }
         let org = self.effective_org();
-        let project = self.comments_project(work_item_id).await?;
-        let id32 = work_item_id_to_sdk_id(work_item_id)?;
         let creq = self
             .retry
             .retry_policy()

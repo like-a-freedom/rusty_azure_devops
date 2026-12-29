@@ -109,7 +109,8 @@ object the MCP tools return, so an agent can use one parser for both. `write_out
 `unknown` or `applied`; an `unknown` outcome means the change may have landed and
 must be reconciled by reading the target, not by repeating the write.
 
-Missing configuration also uses this envelope with `configuration_error` for every pull request command.
+Every pull request command reports missing configuration with the same
+`configuration_error` envelope.
 
 For WorkItem and Comment writes, a `write outcome unknown` error means the
 server may have applied the change. Search for a new WorkItem or read the
@@ -175,7 +176,8 @@ Link types: `System.LinkTypes.Related` (the default),
 `remove` is scoped to the given link type, so removing a `Hyperlink` needs
 `--link-type Hyperlink`.
 
-Removal checks the revision that supplied the Relation index. On conflict, read
+Removal requires a matching WorkItem ID and a positive revision from the
+read that supplied the Relation index. On conflict, read
 the WorkItem again before deciding whether to remove the Relation. A success
 with a readback warning means the change was applied. Re-read with
 `--expand relations` to see the current list.
@@ -186,14 +188,14 @@ Pass the project as the first positional argument or omit it to use the
 configured default. Use `--wiql` for the query. `--limit` caps the number of
 distinct IDs. `--details` fetches records with Relations, `--format urls`
 keeps full Relation URLs, and `--description` includes `System.Description`.
+The terminal lists Relations under each result. Use `--json` for all fields.
 
 ### `ado-cli comments` and `ado-cli add-comment`
 
 `comments` reads the discussion thread of a work item. `add-comment` appends
-to it. On on-prem servers `add-comment` falls back to the `System.History`
-field only when the server explicitly rejects the comments route as unsupported.
-`comments` has no such fallback
-and reports the failure instead.
+to it. On Azure DevOps Server, `add-comment` falls back to `System.History`
+only when the server explicitly rejects the comments route as unsupported.
+`comments` has no such fallback and reports the failure.
 
 ### `ado-cli get-query-results`
 

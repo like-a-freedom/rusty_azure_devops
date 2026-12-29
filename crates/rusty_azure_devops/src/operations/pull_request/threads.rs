@@ -9,9 +9,9 @@ use azure_devops_client::pull_request::{PrClientErrorKind, PrMutation};
 
 use super::changes::find_change_with_deadline;
 use super::comments::load_thread;
-use super::queries::detail;
 use super::require_active_pull_request;
-use super::{PrScope, PullRequestOperations, paginate, resolve_project, resolve_repository};
+use super::{PrScope, PullRequestOperations, paginate, resolve_scope};
+use super::{active_detail, scope_token};
 
 use crate::domain::pull_request::{
     Anchor, AnchorSide, Change, CreatePullRequestThreadParams, CursorBinding,
@@ -40,16 +40,15 @@ impl PullRequestOperations {
             let include_deleted = params.include_deleted.unwrap_or(false);
 
             let client = self.client()?;
-            let project = resolve_project(client, &project_selector, deadline.clone()).await?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
-                    .await?;
-            let project_id = resolved.project.id.clone();
-            let repository_id = resolved.repository.id.clone();
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await?;
 
-            let scope = format!(
-                "project:{project_id}:repository:{repository_id}:pull_request:{pull_request_id}"
-            );
+            let scope = scope_token(&project_id, &repository_id, pull_request_id);
             let filter = format!(
                 "status={};include_deleted={include_deleted}",
                 params.status.map(ThreadStatus::as_str).unwrap_or("")
@@ -101,12 +100,13 @@ impl PullRequestOperations {
             let thread_id = validated_thread_id(params.thread_id)?;
 
             let client = self.client()?;
-            let project = resolve_project(client, &project_selector, deadline.clone()).await?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
-                    .await?;
-            let project_id = resolved.project.id.clone();
-            let repository_id = resolved.repository.id.clone();
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await?;
 
             let raw = client
                 .get_pull_request_thread(
@@ -152,15 +152,10 @@ impl PullRequestOperations {
             }
 
             let client = self.client().map_err(not_applied)?;
-            let project = resolve_project(client, &project_selector, deadline.clone())
-                .await
-                .map_err(not_applied)?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
+            let (project_id, repository_id) =
+                resolve_scope(client, &project_selector, &repository_selector, deadline.clone())
                     .await
                     .map_err(not_applied)?;
-            let project_id = resolved.project.id.clone();
-            let repository_id = resolved.repository.id.clone();
 
             let raw_pull_request = client
                 .get_pull_request(
@@ -173,14 +168,7 @@ impl PullRequestOperations {
                 .map_err(PrError::from)
                 .map_err(not_applied)?;
             let supports_iterations = raw_pull_request.supports_iterations;
-            let pull_request =
-                detail(raw_pull_request, &project_id, &repository_id).map_err(not_applied)?;
-            if pull_request.status.as_deref() != Some("active") {
-                return Err(not_applied(PrError::new(
-                    PrReason::InvalidTransition,
-                    "discussion writes require an active pull request",
-                )));
-            }
+            active_detail(raw_pull_request, &project_id, &repository_id).map_err(not_applied)?;
 
             let port_anchor = match &params.anchor {
                 Some(anchor) => Some(
@@ -265,15 +253,10 @@ impl PullRequestOperations {
             let status = params.status;
 
             let client = self.client().map_err(not_applied)?;
-            let project = resolve_project(client, &project_selector, deadline.clone())
-                .await
-                .map_err(not_applied)?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
+            let (project_id, repository_id) =
+                resolve_scope(client, &project_selector, &repository_selector, deadline.clone())
                     .await
                     .map_err(not_applied)?;
-            let project_id = resolved.project.id.clone();
-            let repository_id = resolved.repository.id.clone();
 
             require_active_pull_request(
                 client,

@@ -163,6 +163,14 @@ async fn require_active_pull_request(
         .get_pull_request(project_id, repository_id, pull_request_id, deadline)
         .await
         .map_err(PrError::from)?;
+    active_detail(pull_request, project_id, repository_id)
+}
+
+fn active_detail(
+    pull_request: azure_devops_client::pull_request::PullRequest,
+    project_id: &str,
+    repository_id: &str,
+) -> Result<PullRequest, PrError> {
     let pull_request = queries::detail(pull_request, project_id, repository_id)?;
     if pull_request.status.as_deref() != Some("active") {
         return Err(PrError::new(
@@ -183,9 +191,19 @@ async fn resolve_scope(
     repository_selector: &str,
     deadline: PrRequestDeadline,
 ) -> Result<(String, String), PrError> {
-    let project = resolve_project(client, project_selector, deadline.clone()).await?;
-    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
+    let resolved =
+        resolve_repository_scope(client, project_selector, repository_selector, deadline).await?;
     Ok((resolved.project.id, resolved.repository.id))
+}
+
+async fn resolve_repository_scope(
+    client: &Arc<dyn PullRequestClient>,
+    project_selector: &str,
+    repository_selector: &str,
+    deadline: PrRequestDeadline,
+) -> Result<ResolvedRepository, PrError> {
+    let project = resolve_project(client, project_selector, deadline.clone()).await?;
+    resolve_repository(client, &project, repository_selector, deadline).await
 }
 
 /// Resolve a project selector to the verified project id.

@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 use super::changes::{
     change_from_port, ensure_iterations_supported, find_raw_change_with_deadline,
 };
-use super::{PrScope, PullRequestOperations, resolve_project, resolve_repository};
+use super::{PrScope, PullRequestOperations, resolve_scope};
 use crate::domain::pull_request::{
     FileDiff, GetPullRequestDiffParams, PrError, PrReason, observed_commit_id,
     validated_compare_to, validated_iteration, validated_pull_request_id, validated_selector,
@@ -63,13 +63,16 @@ impl PullRequestOperations {
             let change_tracking_id = validated_tracking_id(params.change_tracking_id)?;
 
             let client = self.client()?;
-            let project = resolve_project(client, &project_selector, deadline.clone()).await?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
-                    .await?;
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await?;
             let scope = PrScope {
-                project_id: resolved.project.id,
-                repository_id: resolved.repository.id,
+                project_id,
+                repository_id,
                 pull_request_id,
             };
 

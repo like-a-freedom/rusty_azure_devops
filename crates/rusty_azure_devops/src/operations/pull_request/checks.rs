@@ -5,7 +5,7 @@ use std::sync::Arc;
 use azure_devops_client::pull_request as port;
 
 use super::queries::detail;
-use super::{PullRequestOperations, resolve_project, resolve_repository};
+use super::{PullRequestOperations, resolve_scope};
 use crate::domain::pull_request::{
     CheckStatus, Checks, Evidence, GetPullRequestChecksParams, PolicyEvaluation, PrError,
     PullRequest, SourceError, StatusFreshness, StatusRequirement, classify, observed_commit_id,
@@ -25,12 +25,13 @@ impl PullRequestOperations {
             let pull_request_id = validated_pull_request_id(params.pull_request_id)?;
 
             let client = self.client()?;
-            let project = resolve_project(client, &project_selector, deadline.clone()).await?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
-                    .await?;
-            let project_id = resolved.project.id;
-            let repository_id = resolved.repository.id;
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await?;
 
             evaluate_checks(
                 client,

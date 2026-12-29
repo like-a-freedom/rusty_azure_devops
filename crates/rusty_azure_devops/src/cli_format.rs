@@ -109,19 +109,7 @@ pub fn format_work_item(result: &GetWorkItemResult, json: bool) {
             );
         }
     }
-    if let Some(ref relations) = result.relations
-        && !relations.is_empty()
-    {
-        println!("  Relations:");
-        for r in relations {
-            println!(
-                "    {} -> {} ({})",
-                escape_terminal(&r.rel),
-                escape_terminal(&r.url),
-                escape_terminal(&r.rel)
-            );
-        }
-    }
+    print_relations(result.relations.as_deref(), "  ");
     if let Some(ref comments) = result.comments
         && !comments.is_empty()
     {
@@ -156,16 +144,23 @@ pub fn format_link_result(result: &ManageWorkItemLinkResult, json: bool) {
     }
     if result.success {
         println!("Success");
+        if let Some(msg) = &result.message {
+            println!("{}", escape_terminal(msg));
+        }
     } else if let Some(ref msg) = result.message {
         println!("Failed: {}", escape_terminal(msg));
     }
-    if let Some(ref relations) = result.relations {
-        println!("Relations:");
-        for r in relations {
+    print_relations(result.relations.as_deref(), "");
+}
+
+fn print_relations(relations: Option<&[RelationDto]>, indent: &str) {
+    if let Some(relations) = relations.filter(|items| !items.is_empty()) {
+        println!("{indent}Relations:");
+        for relation in relations {
             println!(
-                "  {} -> {}",
-                escape_terminal(&r.rel),
-                escape_terminal(&r.url)
+                "{indent}  {} -> {}",
+                escape_terminal_inline(&relation.rel),
+                escape_terminal_inline(&relation.url)
             );
         }
     }
@@ -187,6 +182,7 @@ pub fn format_search(result: &SearchWorkItemsResult, json: bool) {
                 print!(" - {}", escape_terminal(title));
             }
             println!();
+            print_relations(wi.relations.as_deref(), "    ");
         }
     } else {
         for id in &result.ids {

@@ -265,13 +265,13 @@ impl WorkItemOperations {
         let mut wf = value_to_workitemfields(wi.fields);
         normalize_description_fields(&mut wf);
 
-        let comments = if p.include_comments.unwrap_or(false) {
-            let raw = self.client.get_comments(id).await?;
-            Some(raw.into_iter().map(|c| c.into()).collect())
-        } else {
-            wi.comments
-                .map(|cs| cs.into_iter().map(|c| c.into()).collect())
-        };
+        let comments = match wi.comments {
+            None if p.include_comments.unwrap_or(false) => {
+                Some(self.client.get_comments(id).await?)
+            }
+            existing => existing,
+        }
+        .map(|comments| comments.into_iter().map(Into::into).collect());
         let relations = wi
             .relations
             .map(|rs| rs.into_iter().map(|r| r.into()).collect());

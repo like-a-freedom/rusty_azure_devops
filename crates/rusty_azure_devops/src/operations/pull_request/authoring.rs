@@ -11,7 +11,7 @@ use azure_devops_client::pull_request::{
 };
 
 use super::queries::detail;
-use super::{PullRequestOperations, resolve_project, resolve_repository};
+use super::{PullRequestOperations, resolve_scope};
 
 use crate::domain::pull_request::{
     CreatePullRequestParams, PrError, PrReason, PrWriteOutcome, PullRequest,
@@ -52,15 +52,14 @@ impl PullRequestOperations {
             let is_draft = params.draft.unwrap_or(false);
 
             let client = self.client().map_err(not_applied)?;
-            let project = resolve_project(client, &project_selector, deadline.clone())
-                .await
-                .map_err(not_applied)?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
-                    .await
-                    .map_err(not_applied)?;
-            let project_id = resolved.project.id.clone();
-            let repository_id = resolved.repository.id.clone();
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await
+            .map_err(not_applied)?;
 
             for (field, ref_name) in [("source", &source), ("target", &target)] {
                 let short = ref_name.trim_start_matches("refs/heads/");
@@ -188,15 +187,10 @@ impl PullRequestOperations {
                 .map_err(not_applied)?;
 
             let client = self.client().map_err(not_applied)?;
-            let project = resolve_project(client, &project_selector, deadline.clone())
-                .await
-                .map_err(not_applied)?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
+            let (project_id, repository_id) =
+                resolve_scope(client, &project_selector, &repository_selector, deadline.clone())
                     .await
                     .map_err(not_applied)?;
-            let project_id = resolved.project.id.clone();
-            let repository_id = resolved.repository.id.clone();
 
             let current = client
                 .get_pull_request(

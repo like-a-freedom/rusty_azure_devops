@@ -4,7 +4,7 @@
 use azure_devops_client::pull_request as port;
 
 use super::scope_token;
-use super::{PullRequestOperations, paginate, resolve_project, resolve_repository};
+use super::{PullRequestOperations, paginate, resolve_repository_scope, resolve_scope};
 use crate::domain::pull_request::{
     CursorBinding, LinkPullRequestWorkItemParams, ListPullRequestWorkItemsParams, Page, PrError,
     PrReason, PrWriteOutcome, RelationState, UnlinkPullRequestWorkItemParams, WorkItemRef, Write,
@@ -25,7 +25,7 @@ impl PullRequestOperations {
             let pull_request_id = validated_pull_request_id(params.pull_request_id)?;
 
             let client = self.client()?;
-            let (project_id, _, repository_id) = resolve_scope(
+            let (project_id, repository_id) = resolve_scope(
                 client,
                 &project_selector,
                 &repository_selector,
@@ -83,7 +83,7 @@ impl PullRequestOperations {
 
             let client = self.client().map_err(not_applied)?;
             let links = self.links().map_err(not_applied)?;
-            let (project_id, project_name, repository_id) = resolve_scope(
+            let resolved = resolve_repository_scope(
                 client,
                 &project_selector,
                 &repository_selector,
@@ -92,6 +92,9 @@ impl PullRequestOperations {
             .await
             .map_err(not_applied)?;
 
+            let project_id = resolved.project.id;
+            let project_name = resolved.project.name;
+            let repository_id = resolved.repository.id;
             let pr = client
                 .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
                 .await
@@ -223,7 +226,7 @@ impl PullRequestOperations {
 
             let client = self.client().map_err(not_applied)?;
             let links = self.links().map_err(not_applied)?;
-            let (project_id, project_name, repository_id) = resolve_scope(
+            let resolved = resolve_repository_scope(
                 client,
                 &project_selector,
                 &repository_selector,
@@ -232,6 +235,9 @@ impl PullRequestOperations {
             .await
             .map_err(not_applied)?;
 
+            let project_id = resolved.project.id;
+            let project_name = resolved.project.name;
+            let repository_id = resolved.repository.id;
             let pr = client
                 .get_pull_request(&project_id, &repository_id, pull_request_id, deadline.clone())
                 .await
@@ -333,21 +339,6 @@ impl PullRequestOperations {
         })
         .await
     }
-}
-
-async fn resolve_scope(
-    client: &std::sync::Arc<dyn port::PullRequestClient>,
-    project_selector: &str,
-    repository_selector: &str,
-    deadline: port::PrRequestDeadline,
-) -> Result<(String, String, String), PrError> {
-    let project = resolve_project(client, project_selector, deadline.clone()).await?;
-    let resolved = resolve_repository(client, &project, repository_selector, deadline).await?;
-    Ok((
-        resolved.project.id,
-        resolved.project.name,
-        resolved.repository.id,
-    ))
 }
 
 fn work_item_ref_from_port(item: port::PullRequestWorkItemRef) -> Result<WorkItemRef, PrError> {

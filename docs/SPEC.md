@@ -56,7 +56,7 @@ FR-1: Create Work Item
 
 FR-2: Get Work Item
 - `get_work_item` reads one WorkItem by `id`. Use `include_comments` or `get_workitem_comments` for discussion on Server.
-- GET `/workitems/{id}` uses either `fields` or `$expand`. SDK reads with Relations or All select fields locally, including on an empty-project retry. On-prem expansion takes precedence over field selection. Expanded reads return an empty array when there are no Relations.
+- GET `/workitems/{id}` uses either `fields` or `$expand`. SDK reads with Relations or All select fields locally, including on an empty-project retry. On-prem expansion takes precedence over field selection. Expanded reads return an empty array when there are no Relations. Reject a response for a different WorkItem ID. Treat nonpositive revisions as unavailable.
 - Acceptance: requested fields and supported expansions are returned; unsupported on-prem comments expansion has an actionable alternative.
 
 FR-3: Update Work Item
@@ -67,13 +67,13 @@ FR-3: Update Work Item
 FR-4: Search Work Items
 - `search_work_items` accepts WIQL. Unsupported inputs such as `filters` produce an MCP tool error before any HTTP request. Omitting WIQL returns no matches for compatibility.
 - POST `/wit/wiql` combines flat hits with tree and one-hop source and target IDs using the saved Query rules. Preserve first occurrence and apply `limit` (default 100) after deduplication. There is no search cursor.
-- With `details=true`, POST `/wit/workitemsbatch` expands Relations, then selects the requested fields locally. `relations_format` selects WorkItem IDs or full URLs. CLI and MCP must agree.
+- With `details=true`, POST `/wit/workitemsbatch` expands Relations, then selects the requested fields locally. `relations_format` selects WorkItem IDs or full URLs. The CLI displays Relations in human-readable and JSON output. JSON and MCP must agree.
 
 FR-5: Manage Work Item Links
 - Description: `manage_work_item_link` adds and removes links between work items (link types: `System.LinkTypes.Related`, `System.LinkTypes.Hierarchy-Forward`/`Hierarchy-Reverse`, `System.LinkTypes.Dependency-Forward`, etc.). It supports `add` and `remove`.
 - Input parameters (MVP): `action` ("add" | "remove"), `source_id` (the id of the work item being changed), `target` (the id of the target work item), `link_type` (optional, defaults to `System.LinkTypes.Related`), `attributes` (optional).
-- Add appends to `/relations/-`. Removal finds the matching Relation and requires the revision from that same read. The PATCH tests `/rev` before removing `/relations/{index}`. A missing revision stops the write.
-- If the write response omits Relations, read them back. A failed readback after an applied write returns `success: true` with a warning and no Relation list.
+- Add appends to `/relations/-`. Removal finds the matching Relation and requires the revision from that same read. The PATCH tests `/rev` before removing `/relations/{index}`. A missing or invalid revision stops the write.
+- If the write response omits Relations, read them back. A failed readback after an applied write returns `success: true` with a warning and no Relation list. The human CLI displays the applied-write warning too.
 - Acceptance:
   - A successful `add` returns the updated list of relations in the result.
   - A successful `remove` deletes the relation and returns the updated list of relations.
@@ -349,7 +349,7 @@ Comments: MCP reads and writes comments through the Work Item Comments API (the 
 - The comments endpoint is `GET|POST /{collection}/{project}/_apis/wit/workItems/{id}/comments`. It needs the project segment: without it the server answers 404, even for a work item with an empty thread. The client uses `ADO_DEFAULT_PROJECT` when set, and otherwise reads `System.TeamProject` from the work item. When neither yields a project it fails with an actionable error rather than a bare 404.
 - On on-prem servers this endpoint accepts only `api-version=6.0-preview`, while the SDK sends `7.1-preview` and the downgrade policy rewrites it to the configured version. The client therefore bypasses the SDK for comment reads and writes on-prem.
 - In `create_work_item`, when `comments` are provided, MCP first creates the WI, then calls the Comments API for each comment (POST `/workItems/{id}/comments`).
-- Use `include_comments: true` to fetch comments through the dedicated API. On-prem servers reject `$expand=Comments`.
+- Use `include_comments: true` to fetch comments through the dedicated API. On-prem servers reject `$expand=Comments`. With `$expand=All`, resolve the discussion using the same API and reuse the result when `include_comments` is also true.
 - On-prem Comment writes may use the alternate Basic header after an explicit 401 or 403. Only HTTP 405 or 501 permits a `System.History` patch. A missing project, 404, or lost response never triggers a second write route.
 
 `get_work_item` — input:

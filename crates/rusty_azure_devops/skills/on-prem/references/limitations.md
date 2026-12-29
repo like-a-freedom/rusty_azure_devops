@@ -7,7 +7,7 @@ applies to Azure DevOps Server (on-prem TFS). Azure DevOps Services URLs at
 | Quirk | What happens | What to do instead |
 |---|---|---|
 | `$expand` and `fields` cannot be combined | The server rejects the combination, so the client drops `fields` when `expand` is set and the server returns every field | Use `--expand relations` on its own. Detailed search fetches Relations and selects fields locally |
-| `expand=Comments` is not supported | The request fails | Use `ado-cli comments <ID>`, which reads the thread through the dedicated comments API |
+| `expand=Comments` is not supported | The request fails | Use `ado-cli comments <ID>`, which reads the thread through the dedicated comments API. `--expand All` uses that same API and reuses the thread when combined with `--comments` |
 | The comments API needs a different API version | It requires `6.0-preview`, not `6.0` | Nothing to do. The client handles this. You never pass a version yourself |
 | The comments API needs the project in the URL | `…/{collection}/{project}/_apis/wit/workItems/{id}/comments`. Without the project segment the server answers 404, even when the thread is empty | Nothing to do. The client uses `ADO_DEFAULT_PROJECT` when it is set, and otherwise reads `System.TeamProject` from the work item itself |
 | `add-comment` may fall back to history | Only HTTP 405 or 501 on the comments route permits a write to `System.History`. A 404 can indicate a missing project or WorkItem | Check the project and WorkItem on 404. After a lost response check the thread before resubmitting |

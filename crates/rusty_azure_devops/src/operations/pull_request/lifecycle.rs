@@ -689,13 +689,15 @@ impl PullRequestOperations {
                     "pull request state changed before completion could be dispatched",
                 )));
             }
-            if latest.source_commit_id.as_deref().is_none_or(|sha| !sha.eq_ignore_ascii_case(expected_commit.as_str())) {
-                return Err(not_applied(PrError::new(PrReason::StaleSource, "pull request source commit changed before completion")));
+            if latest.source_commit_id != checked_pr.source_commit_id {
+                return Err(not_applied(PrError::new(
+                    PrReason::StaleSource,
+                    "pull request source commit changed before completion",
+                )));
             }
             if latest.merge_status != checked_pr.merge_status
                 || latest.source_ref_name != checked_pr.source_ref_name
                 || latest.target_ref_name != checked_pr.target_ref_name
-                || latest.source_commit_id != checked_pr.source_commit_id
                 || latest.target_commit_id != checked_pr.target_commit_id
                 || latest.fork_source_repository_id != checked_pr.fork_source_repository_id
                 || latest.repository.id != checked_pr.repository.id
@@ -705,7 +707,9 @@ impl PullRequestOperations {
                     "pull request merge status, branch identity or commits changed after checks",
                 )));
             }
-            self.verify_heads_with_deadline(&project_id, &latest, &expected_commit, true, deadline.clone())
+            self.verify_heads_with_deadline(
+                &project_id, &latest, &expected_commit, true, deadline.clone(),
+            )
                 .await
                 .map_err(not_applied)?;
 

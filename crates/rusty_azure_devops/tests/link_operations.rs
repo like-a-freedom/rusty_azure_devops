@@ -197,3 +197,64 @@ async fn add_uses_relations_confirmed_by_patch_without_another_read() {
         "https://example.com/workItems/101"
     );
 }
+
+#[tokio::test]
+async fn removal_requires_a_valid_revision_from_the_requested_work_item() {
+    for (id, rev) in [(200, 7), (100, -1), (100, 0)] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":id, "rev":rev, "fields":{}, "url":format!("https://example.com/workItems/{id}"),
+            "relations":[{"rel":"System.LinkTypes.Related","url":"https://example.com/workItems/101","attributes":{}}]
+        }))).mount(&server).await;
+        let result = service(&server)
+            .manage_work_item_link(params("remove"))
+            .await;
+        let requests = server.received_requests().await.unwrap();
+        assert!(
+            requests.iter().all(|r| r.method == "GET"),
+            "dispatched using id={id}, rev={rev}"
+        );
+        assert!(matches!(
+            result,
+            Err(AzureError::Http(HttpError::Decode(_)))
+        ));
+    }
+}
+
+#[tokio::test]
+async fn human_cli_reports_applied_write_when_readback_fails() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id":100, "rev":8, "fields":{}, "url":"https://example.com/workItems/100"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ado-cli"))
+        .env_clear()
+        .env(
+            "ADO_BASE_URL",
+            format!("{}/tfs/DefaultCollection", server.uri()),
+        )
+        .env("ADO_TOKEN", "synthetic-pat")
+        .env("ADO_DEFAULT_PROJECT", "Delivery")
+        .args(["manage-link", "add", "100", "101"])
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let message = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        message.contains("applied") && message.contains("could not be retrieved"),
+        "{message}"
+    );
+}

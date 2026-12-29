@@ -4,7 +4,9 @@
 use azure_devops_client::pull_request as port;
 use azure_devops_client::pull_request::{PullRequestSearch, PullRequestSearchStatus};
 
-use super::{PullRequestOperations, paginate_window, resolve_project, resolve_repository};
+use super::{
+    PullRequestOperations, paginate_window, resolve_project, resolve_repository, resolve_scope,
+};
 
 use crate::domain::pull_request::{
     CursorBinding, GetPullRequestParams, ListPullRequestsParams, Page, PrError, PrReason,
@@ -129,20 +131,18 @@ impl PullRequestOperations {
             let repository_selector = validated_selector(&params.repository, "repository")?;
             let pull_request_id = validated_pull_request_id(params.pull_request_id)?;
             let client = self.client()?;
-            let project = resolve_project(client, &project_selector, deadline.clone()).await?;
-            let resolved =
-                resolve_repository(client, &project, &repository_selector, deadline.clone())
-                    .await?;
+            let (project_id, repository_id) = resolve_scope(
+                client,
+                &project_selector,
+                &repository_selector,
+                deadline.clone(),
+            )
+            .await?;
             let upstream = client
-                .get_pull_request(
-                    &resolved.project.id,
-                    &resolved.repository.id,
-                    pull_request_id,
-                    deadline,
-                )
+                .get_pull_request(&project_id, &repository_id, pull_request_id, deadline)
                 .await
                 .map_err(PrError::from)?;
-            detail(upstream, &resolved.project.id, &resolved.repository.id)
+            detail(upstream, &project_id, &repository_id)
         })
         .await
     }
