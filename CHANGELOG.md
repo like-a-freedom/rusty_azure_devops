@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
 ### Added
 
-- MCP Skills discovery and five task references. CLI users can load one reference with `skills get core --ref references/commands.md`.
+- MCP hosts can discover the Azure DevOps guide and load five task references on demand. The CLI keeps its separate offline guides.
+- A quickstart for both binaries, a command map grouped by task and a Codecov badge in the README.
 - Stdio checks for tool names, argument validation, effect annotations and structured errors.
 - Loopback tests for SDK routes, comment pagination and guarded relation changes.
 
@@ -20,15 +23,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `WorkItemOperations::create_work_item` returns `CreateWorkItemError`. A failed follow-up comment preserves the created ID.
 - SDK writes stop after an ambiguous response. Reads verify returned identities and report incomplete discussions.
 - The in-memory adapter checks revisions and persists updates atomically.
-- Replace the deprecated `serde_yaml` dependency with `serde_yaml_ng`.
+- Replaced the deprecated `serde_yaml` dependency with `serde_yaml_ng`.
 
 ### Fixed
 
-- Stop on unreadable or malformed configuration instead of silently selecting a different account.
-- Route comments to the creation project. Remove duplicate organization and empty SDK path segments.
-- Preserve full hyperlink URLs and reject ambiguous removals. Warn if a confirmed change has no current readback.
-- Keep upstream response values out of CLI and MCP errors. Classify rejected field values as invalid input.
-- Keep stdio streams separate in the Compose example.
+- Both binaries stop on unreadable or malformed configuration instead of silently selecting a different account.
+- Comments use the creation project. SDK requests omit duplicate organization and empty path segments.
+- Hyperlinks keep their full URLs. Ambiguous removals fail before a write. Stale readbacks produce a warning.
+- CLI and MCP errors omit upstream response values. Rejected field values return `invalid_input`.
+- Docker Compose preserves separate stdout and stderr streams for MCP.
+
+### Upgrade notes
+
+- Remove unknown top-level arguments from MCP calls. Check `tools/list` for accepted names such as `expected_rev`.
+- If a comment fails after creation, use the returned `work_item_id` to inspect the discussion. Do not repeat the creation.
+- For `Hyperlink` removal, supply the full URL. If two Relations match, inspect both before making another change.
+- If startup reports an invalid `config.yaml`, correct the file beside the executable or in the user directory.
 
 ## [0.9.0] - 2026-12-16
 
@@ -167,5 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Notes
 - First public release.
 
+[Unreleased]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/like-a-freedom/rusty_azure_devops/compare/v0.7.2...v0.8.0
