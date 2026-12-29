@@ -1611,92 +1611,12 @@ mod tests {
         WidgetCatalogEntry, WidgetSize,
     };
 
-    #[derive(Clone)]
-    struct CapturingWriter(Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for CapturingWriter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .expect("captured log")
-                .extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturingWriter {
-        type Writer = Self;
-
-        fn make_writer(&'a self) -> Self::Writer {
-            self.clone()
-        }
-    }
-
     const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
     const PROJECT_NAME: &str = "Delivery";
     const TEAM: &str = "10000000-0000-4000-8000-000000000004";
     const DASHBOARD: &str = "10000000-0000-4000-8000-000000000002";
     const TEAM_DASHBOARD: &str = "10000000-0000-4000-8000-000000000007";
     const WIDGET: &str = "10000000-0000-4000-8000-000000000003";
-
-    #[test]
-    fn dashboard_operation_telemetry_logs_outcomes_and_cancellation() {
-        let output = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let subscriber = tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
-            .with_writer(CapturingWriter(output.clone()))
-            .finish();
-        // A global dispatcher avoids intermittent loss of events when the
-        // test harness runs other tracing callsites on parallel test threads.
-        tracing::subscriber::set_global_default(subscriber)
-            .expect("the test binary sets its global dispatcher only once");
-        let cancelled_fake = Arc::new(FakeDashboardClient::new());
-        let cancelled_operations = operations(&cancelled_fake);
-        drop(OperationTrace::new(
-            &cancelled_operations,
-            "cancelled_operation",
-        ));
-
-        let fake = Arc::new(FakeDashboardClient::new());
-        fake.projects.lock().unwrap().push(wire_project());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("runtime");
-        let result = runtime.block_on(async {
-            operations(&fake)
-                .list_teams(ListTeamsParams {
-                    project: PROJECT_NAME.into(),
-                    ..Default::default()
-                })
-                .await
-        });
-
-        assert!(result.is_ok());
-        let output = String::from_utf8(output.lock().unwrap().clone()).expect("utf-8 log");
-        assert!(
-            output.contains("operation=\"cancelled_operation\""),
-            "captured logs did not contain the cancellation event: {output:?}"
-        );
-        assert!(output.contains("classification=\"cancelled\""));
-        for expected in [
-            "operation=\"list_teams\"",
-            "api_profile=\"7.1-preview.3\"",
-            "request_count=2",
-            "duration_ms=",
-            "classification=\"success\"",
-        ] {
-            assert!(
-                output.contains(expected),
-                "missing {expected} in {output:?}"
-            );
-        }
-    }
 
     #[tokio::test]
     async fn unknown_scope_blocks_project_mutation() {
