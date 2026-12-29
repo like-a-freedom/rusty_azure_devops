@@ -424,9 +424,7 @@ async fn legacy_list_and_status_over_stdio() {
         }
     }
 
-    // Pin the read DTO every tool entry had before the upgrade. The dashboard
-    // tools added later also publish `annotations`; no other key is allowed, so
-    // a stray field cannot slip into the descriptor unnoticed.
+    // Pin the complete wire descriptor, including all four effect hints.
     for tool in &tools {
         assert!(
             tool["description"].as_str().is_some_and(|d| !d.is_empty()),
@@ -458,15 +456,14 @@ async fn legacy_list_and_status_over_stdio() {
             .collect();
         dto_keys.sort_unstable();
         assert!(
-            dto_keys == vec!["description", "inputSchema", "name", "outputSchema"]
-                || dto_keys
-                    == vec![
-                        "annotations",
-                        "description",
-                        "inputSchema",
-                        "name",
-                        "outputSchema"
-                    ],
+            dto_keys
+                == vec![
+                    "annotations",
+                    "description",
+                    "inputSchema",
+                    "name",
+                    "outputSchema"
+                ],
             "the tools/list read DTO changed: {tool}"
         );
     }
@@ -1082,14 +1079,14 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("create_pull_request", false, false),
         ("update_pull_request", false, true),
         ("abandon_pull_request", false, true),
-        ("reactivate_pull_request", false, false),
+        ("reactivate_pull_request", false, true),
         ("list_pull_request_threads", true, false),
         ("get_pull_request_thread", true, false),
         ("create_pull_request_thread", false, false),
         ("reply_pull_request_comment", false, false),
         ("update_pull_request_comment", false, true),
         ("delete_pull_request_comment", false, true),
-        ("update_pull_request_thread", false, false),
+        ("update_pull_request_thread", false, true),
         ("list_pull_request_changes", true, false),
         ("list_pull_request_commits", true, false),
         ("list_pull_request_iterations", true, false),
@@ -1097,12 +1094,12 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         ("list_pull_request_reviewers", true, false),
         ("add_pull_request_reviewer", false, false),
         ("remove_pull_request_reviewer", false, true),
-        ("vote_pull_request", false, false),
+        ("vote_pull_request", false, true),
         ("list_pull_request_work_items", true, false),
         ("link_pull_request_work_item", false, false),
         ("unlink_pull_request_work_item", false, true),
         ("get_pull_request_checks", true, false),
-        ("set_pull_request_draft", false, false),
+        ("set_pull_request_draft", false, true),
         ("set_pull_request_auto_complete", false, true),
         ("complete_pull_request", false, true),
     ] {
@@ -1138,8 +1135,8 @@ async fn pull_request_tools_publish_structured_results_over_stdio() {
         }
         if name == "reactivate_pull_request" {
             assert_eq!(
-                descriptor["annotations"]["destructiveHint"], false,
-                "reactivating is not destructive"
+                descriptor["annotations"]["destructiveHint"], true,
+                "reactivating changes existing PR state"
             );
         }
         if name == "create_pull_request_thread" {
@@ -1838,4 +1835,188 @@ async fn explicit_comments_reuse_the_thread_returned_by_all_expansion() {
     let item: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(item["comments"][0]["text"], "hello");
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn tool_hints_describe_external_reads_and_write_effects() {
+    let mut harness = Harness::start().await;
+    let list = harness
+        .request("tools/list", json!({"_meta":Harness::modern_meta()}))
+        .await;
+    let tools = assert_ok(&list, "tools/list")["tools"].as_array().unwrap();
+    let mut mismatches = vec![];
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let read =
+            name.starts_with("get_") || name.starts_with("list_") || name == "search_work_items";
+        let additive = matches!(
+            name,
+            "create_work_item"
+                | "add_comment"
+                | "create_dashboard"
+                | "add_dashboard_widget"
+                | "create_pull_request"
+                | "create_pull_request_thread"
+                | "reply_pull_request_comment"
+                | "add_pull_request_reviewer"
+                | "link_pull_request_work_item"
+        );
+        let repeatable = read
+            || matches!(
+                name,
+                "add_pull_request_reviewer"
+                    | "link_pull_request_work_item"
+                    | "abandon_pull_request"
+                    | "reactivate_pull_request"
+                    | "set_pull_request_draft"
+                    | "set_pull_request_auto_complete"
+                    | "update_pull_request"
+                    | "update_pull_request_comment"
+                    | "update_pull_request_thread"
+                    | "vote_pull_request"
+            );
+        let hints = &tool["annotations"];
+        if hints["readOnlyHint"] != read
+            || hints["destructiveHint"] != (!read && !additive)
+            || hints["idempotentHint"] != repeatable
+            || hints["openWorldHint"] != true
+        {
+            mismatches.push(name);
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "incorrect or absent tool hints: {mismatches:?}"
+    );
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn definitions_and_dispatch_agree_on_required_inputs_and_typos() {
+    let mut harness = Harness::start().await;
+    harness.initialize_legacy(NEWEST_WITH_INITIALIZE).await;
+    let list = harness.request("tools/list", json!({})).await;
+    let tools = assert_ok(&list, "tools/list")["tools"].as_array().unwrap();
+    let schema = |name: &str| &tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"];
+    let mut failures = vec![];
+    for (name, args) in [
+        ("get_work_item", json!({})),
+        ("get_work_item", json!({"id":null})),
+        (
+            "create_work_item",
+            json!({"project":"Demo","type":"Bug","fields":{}}),
+        ),
+        (
+            "create_work_item",
+            json!({"project":"Demo","type":"Task","fields":{"System.Title":null}}),
+        ),
+        ("get_query_results", json!({"project":"Demo"})),
+        ("get_query_results", json!({"url":null})),
+        ("update_work_item", json!({"id":42})),
+        ("update_work_item", json!({"id":42,"tags":null})),
+        ("update_work_item", json!({"id":42,"patch":{}})),
+        (
+            "update_work_item",
+            json!({"id":42,"tags":"new","expectedRev":4}),
+        ),
+        (
+            "manage_work_item_link",
+            json!({"source_id":42,"action":"add","target":43,"link_typ":"Related"}),
+        ),
+        (
+            "add_comment",
+            json!({"id":42,"text":"Hello","unexpected":true}),
+        ),
+    ] {
+        if jsonschema::is_valid(schema(name), &args) {
+            failures.push(format!("schema accepted {name} {args}"));
+        }
+        let before = harness.backend_calls().await;
+        let call = harness
+            .request("tools/call", json!({"name":name,"arguments":args}))
+            .await;
+        if assert_ok(&call, name)["isError"] != true || harness.backend_calls().await != before {
+            failures.push(format!("unexpected dispatch for {name} {args}"));
+        }
+    }
+    for (name, args) in [
+        (
+            "create_work_item",
+            json!({"project":"Demo","type":"Bug","fields":{"System.Title":"Example","Custom.Priority":1}}),
+        ),
+        ("update_work_item", json!({"id":42,"tags":""})),
+        (
+            "update_work_item",
+            json!({"id":42,"patch":[{"op":"remove","path":"/relations/0"}]}),
+        ),
+        (
+            "get_query_results",
+            json!({"project":"Demo","query_id":"0bed75ed-424b-46bb-87d0-99930d2bf953"}),
+        ),
+        (
+            "get_query_results",
+            json!({"url":"https://example.org/Demo/_queries/query/0bed75ed-424b-46bb-87d0-99930d2bf953"}),
+        ),
+        (
+            "manage_work_item_link",
+            json!({"source_id":42,"action":"add","target":43,"comment":"Related"}),
+        ),
+    ] {
+        assert!(jsonschema::is_valid(schema(name), &args), "{name} {args}");
+    }
+    for t in tools {
+        if t["inputSchema"]["additionalProperties"] != false {
+            failures.push(format!("{} accepts unknown keys", t["name"]));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn descriptions_route_similar_operations_and_explain_write_recovery() {
+    let mut harness = Harness::start().await;
+    let list = harness
+        .request("tools/list", json!({"_meta":Harness::modern_meta()}))
+        .await;
+    let tools = assert_ok(&list, "tools/list")["tools"].as_array().unwrap();
+    for (name, terms) in [
+        ("search_work_items", ["WIQL", "get_query_results"]),
+        ("get_query_results", ["saved query", "search_work_items"]),
+        ("create_work_item", ["System.Title", "search_work_items"]),
+        ("update_work_item", ["expected_rev", "get_work_item"]),
+        ("add_comment", ["get_workitem_comments", "System.History"]),
+        (
+            "get_workitem_comments",
+            ["work item", "list_pull_request_threads"],
+        ),
+    ] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        for term in terms {
+            assert!(
+                tool["description"].as_str().unwrap().contains(term),
+                "{name} lacks {term}"
+            );
+        }
+    }
+    harness.shutdown().await;
+}
+
+#[tokio::test]
+async fn hosts_see_the_installed_server_identity_on_both_lifecycles() {
+    let mut legacy = Harness::start().await;
+    let init = legacy.initialize_legacy(NEWEST_WITH_INITIALIZE).await;
+    let mut modern = Harness::start().await;
+    let discover = modern
+        .request("server/discover", json!({"_meta":Harness::modern_meta()}))
+        .await;
+    for info in [
+        &assert_ok(&init, "initialize")["serverInfo"],
+        &assert_ok(&discover, "discover")["_meta"]["io.modelcontextprotocol/serverInfo"],
+    ] {
+        assert_eq!(info["name"], "ado-mcp");
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    }
+    legacy.shutdown().await;
+    modern.shutdown().await;
 }

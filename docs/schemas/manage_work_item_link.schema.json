@@ -13,6 +13,7 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
   "examples": [
     {
       "action": "add",
@@ -31,6 +32,10 @@
     },
     "attributes": {
       "description": "Optional relation attributes. Use comment for the relation comment."
+    },
+    "comment": {
+      "description": "Shorthand for attributes.comment when attributes is omitted.",
+      "type": "string"
     },
     "link_type": {
       "description": "Relation reference name. Defaults to System.LinkTypes.Related.",

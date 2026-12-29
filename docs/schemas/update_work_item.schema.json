@@ -13,6 +13,29 @@
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "properties": {
+        "patch": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "patch"
+      ]
+    },
+    {
+      "properties": {
+        "tags": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tags"
+      ]
+    }
+  ],
   "examples": [
     {
       "expected_rev": null,
@@ -44,7 +67,15 @@
       "description": "Work item ID."
     },
     "patch": {
-      "description": "JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags."
+      "description": "JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags.",
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
     },
     "tags": {
       "description": "Replacement tags as a semicolon-separated string. Omit patch to use this option.",

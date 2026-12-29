@@ -1,6 +1,6 @@
 # SRS — rusty_azure_devops
 
-**Updated:** 2026-12-16
+**Updated:** 2026-12-29
 
 ## 1. Project overview
 
@@ -88,6 +88,8 @@ FR-6: Status and project discovery
 
 FR-7: StdIO / rmcp contract
 - Description: every MCP tool is registered with explicit JSON input and output schemas (schemars). CLI-only commands such as login/logout and skills remain outside the MCP tool surface.
+- Both legacy initialization and modern discovery identify `ado-mcp` at the package version. Every tool publishes read-only, destructive, idempotent and open-world hints. A tool that can replace or remove state advertises destructive potential. Hints never authorize a write or an automatic retry.
+- All tool arguments reject unknown top-level keys, including misspelled concurrency guards. WorkItem fields remain extensible. The schemas require an ID for reads, `System.Title` for creation, patch or tags for updates, and URL or project plus query ID for saved queries. The link comment shorthand remains supported.
 - Acceptance: schemas validate against runtime DTOs, and subprocess contract tests pin the stdio behavior for supported protocol revisions.
 
 FR-8: Errors and retry

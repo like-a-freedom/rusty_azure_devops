@@ -8,6 +8,7 @@ use super::dto::{RelationDto, RelationsFormat, WorkItemId};
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct GetStatusParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Include token presence, base URL, and default project.
@@ -22,6 +23,7 @@ pub struct GetStatusParams {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ListProjectsParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Number of projects to skip. Defaults to 0.
@@ -36,6 +38,7 @@ pub struct ListProjectsParams {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct CreateWorkItemParams {
     /// Target project name.
     pub project: String,
@@ -43,6 +46,7 @@ pub struct CreateWorkItemParams {
     /// Work item type in that project, such as Task or Bug.
     pub wi_type: String,
     /// Field values keyed by reference name. Include System.Title. Send System.Description as HTML.
+    #[schemars(extend("required" = ["System.Title"], "properties" = {"System.Title":{"type":"string"}}))]
     pub fields: super::dto::WorkItemFields,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Relations to add when creating the work item.
@@ -58,11 +62,17 @@ pub struct CreateWorkItemParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 #[schemars(example = update_work_item_params_example())]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [
+    {"required":["patch"],"properties":{"patch":{"type":"array"}}},
+    {"required":["tags"],"properties":{"tags":{"type":"string"}}}
+]))]
 pub struct UpdateWorkItemParams {
     /// Work item ID.
     pub id: WorkItemId,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// JSON Patch array. Use paths such as /fields/System.State or /relations/-. Takes precedence over tags.
+    #[schemars(with = "Option<Vec<serde_json::Map<String, serde_json::Value>>>")]
     pub patch: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Replacement tags as a semicolon-separated string. Omit patch to use this option.
@@ -96,6 +106,7 @@ fn update_work_item_params_example() -> UpdateWorkItemParams {
 
 #[derive(Debug, Serialize, JsonSchema, Clone)]
 #[schemars(example = manage_work_item_link_params_example())]
+#[schemars(deny_unknown_fields, transform = describe_link_comment)]
 pub struct ManageWorkItemLinkParams {
     /// Relation operation. Use add or remove.
     pub action: String,
@@ -109,6 +120,12 @@ pub struct ManageWorkItemLinkParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Optional relation attributes. Use comment for the relation comment.
     pub attributes: Option<serde_json::Value>,
+}
+
+fn describe_link_comment(schema: &mut schemars::Schema) {
+    schema.ensure_object()["properties"]["comment"] = serde_json::json!({
+        "type":"string", "description":"Shorthand for attributes.comment when attributes is omitted."
+    });
 }
 
 impl<'de> serde::Deserialize<'de> for ManageWorkItemLinkParams {
@@ -127,20 +144,9 @@ impl<'de> serde::Deserialize<'de> for ManageWorkItemLinkParams {
             ));
         }
 
-        let mut v = v.clone();
-        if obj.contains_key("comment")
-            && !obj.contains_key("attributes")
-            && let Some(comment_val) = obj.get("comment")
-        {
-            let attrs = serde_json::json!({"comment": comment_val.clone()});
-            if let Some(map) = v.as_object_mut() {
-                map.insert("attributes".to_string(), attrs);
-            }
-        }
-
-        let has_action = v.as_object().unwrap().contains_key("action");
-        let has_source = v.as_object().unwrap().contains_key("source_id");
-        let has_target = v.as_object().unwrap().contains_key("target");
+        let has_action = obj.contains_key("action");
+        let has_source = obj.contains_key("source_id");
+        let has_target = obj.contains_key("target");
 
         if has_action
             && has_source
@@ -179,6 +185,7 @@ impl<'de> serde::Deserialize<'de> for ManageWorkItemLinkParams {
         }
 
         #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct RawManageWorkItemLinkParams {
             action: String,
             source_id: WorkItemId,
@@ -187,6 +194,7 @@ impl<'de> serde::Deserialize<'de> for ManageWorkItemLinkParams {
             link_type: Option<String>,
             #[serde(default)]
             attributes: Option<serde_json::Value>,
+            comment: Option<String>,
         }
 
         let raw: RawManageWorkItemLinkParams =
@@ -196,7 +204,10 @@ impl<'de> serde::Deserialize<'de> for ManageWorkItemLinkParams {
             source_id: raw.source_id,
             target: raw.target,
             link_type: raw.link_type,
-            attributes: raw.attributes,
+            attributes: raw.attributes.or_else(|| {
+                raw.comment
+                    .map(|comment| serde_json::json!({"comment": comment}))
+            }),
         })
     }
 }
@@ -240,6 +251,11 @@ pub struct SearchWorkItemsParams {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("anyOf" = [
+    {"required":["url"],"properties":{"url":{"type":"string"}}},
+    {"required":["project","query_id"],"properties":{"project":{"type":"string"},"query_id":{"type":"string"}}}
+]))]
 pub struct GetQueryParams {
     /// Full saved query URL on Azure DevOps Services or Server.
     pub url: Option<String>,
@@ -259,8 +275,10 @@ pub struct GetQueryParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
 #[schemars(example = get_work_item_params_example())]
+#[serde(deny_unknown_fields)]
 pub struct GetWorkItemParams {
     /// Work item ID. Required for the request.
+    #[schemars(required)]
     pub id: Option<WorkItemId>,
     /// Field reference names. Use ["*"] for all fields or omit for the default summary.
     pub fields: Option<Vec<String>>,

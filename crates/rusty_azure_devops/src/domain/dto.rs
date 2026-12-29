@@ -202,6 +202,7 @@ pub struct ListProjectsResult {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct GetWorkitemCommentsParams {
     /// Work item ID.
     pub id: WorkItemId,
@@ -219,6 +220,7 @@ pub struct GetWorkitemCommentsResult {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct AddCommentParams {
     /// Work item ID.
     pub id: WorkItemId,

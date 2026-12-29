@@ -1,5 +1,32 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ]
+    },
+    {
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "query_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "query_id"
+      ]
+    }
+  ],
   "properties": {
     "limit": {
       "description": "Maximum IDs in this page. Defaults to 200.",

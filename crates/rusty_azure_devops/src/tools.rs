@@ -450,7 +450,13 @@ impl AdoMcpHandler {
 impl AdoMcpHandler {
     #[tool(
         name = "get_status",
-        description = "Check connectivity, project count, and the configured default project."
+        description = "Check connectivity, project count, and the configured default project.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn get_status(
         &self,
@@ -466,7 +472,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "list_projects",
-        description = "List Azure DevOps projects with optional pagination."
+        description = "List Azure DevOps projects with optional pagination.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn list_projects(
         &self,
@@ -482,7 +494,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "create_work_item",
-        description = "Create a work item with fields, optional relations, and optional comments."
+        description = "Create a work item with fields including System.Title, optional relations and follow-up comments. After an uncertain outcome, use search_work_items before retrying.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn create_work_item(
         &self,
@@ -498,7 +516,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "update_work_item",
-        description = "Update a work item with JSON Patch or replace its tags. Pass the observed revision to guard against concurrent edits."
+        description = "Apply JSON Patch or replace tags. Read the work item with get_work_item and pass its revision as expected_rev. After a conflict, read again before editing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn update_work_item(
         &self,
@@ -514,7 +538,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "manage_work_item_link",
-        description = "Add or remove a relation from a work item to another work item or a URL."
+        description = "Add or remove a relation from a work item to another work item or a URL.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn manage_work_item_link(
         &self,
@@ -530,7 +560,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "search_work_items",
-        description = "Find work items with WIQL. Returns IDs by default. Request details to inspect fields."
+        description = "Find work items with ad hoc WIQL. Omitting wiql returns no matches. Request details for fields. For a saved query use get_query_results.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn search_work_items(
         &self,
@@ -546,7 +582,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_work_item",
-        description = "Read a work item by ID. Request extra fields, relations, or discussion when needed."
+        description = "Read a work item by ID. Request extra fields, relations, or discussion when needed.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn get_work_item(
         &self,
@@ -562,7 +604,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_workitem_comments",
-        description = "Read a work item’s discussion, including comment text, author, and creation date."
+        description = "Read work item discussion with authors and timestamps. For pull request review use list_pull_request_threads.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn get_workitem_comments(
         &self,
@@ -578,7 +626,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "get_query_results",
-        description = "Run a saved query by URL or project and query ID. Use the returned IDs to read work items."
+        description = "Run a saved query by URL or project and query_id. Page through IDs with offset and limit. For ad hoc WIQL use search_work_items.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn get_query_results(
         &self,
@@ -594,7 +648,13 @@ impl AdoMcpHandler {
 
     #[tool(
         name = "add_comment",
-        description = "Post a work item comment. On Azure DevOps Server, the comment may be recorded in System.History when the Comments API is unavailable."
+        description = "Post one work item comment. On Server, an unsupported Comments route can fall back to System.History. After a lost response check get_workitem_comments and history before retrying.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     pub(crate) async fn add_comment(
         &self,
@@ -927,7 +987,7 @@ impl AdoMcpHandler {
         name = "reactivate_pull_request",
         description = "Reactivate an abandoned pull request. It returns to active status with the same ID and history. Completed pull requests are terminal and cannot be reactivated.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
     )]
     pub(crate) async fn reactivate_pull_request(
         &self,
@@ -1053,7 +1113,7 @@ impl AdoMcpHandler {
         name = "update_pull_request_thread",
         description = "Resolve, reopen or otherwise change the status of a review thread (active, fixed, wontFix, closed, byDesign, pending). The PATCH sends only status and requires an active pull request; a deleted thread is refused. The write is sent once.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::Thread>>(),
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
     )]
     pub(crate) async fn update_pull_request_thread(
         &self,
@@ -1197,7 +1257,7 @@ impl AdoMcpHandler {
         name = "vote_pull_request",
         description = "Cast or clear the authenticated caller's reviewer vote (approve, approve_with_suggestions, reset, wait, reject) on an active pull request after verifying expected_source_commit against the pull request and live source branch.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::VoteReceipt>>(),
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
     )]
     pub(crate) async fn vote_pull_request(
         &self,
@@ -1287,7 +1347,7 @@ impl AdoMcpHandler {
         name = "set_pull_request_draft",
         description = "Publish a draft pull request (draft=false) or convert an active pull request back to draft (draft=true). Refuses inactive pull requests and refuses converting to draft while auto-complete is enabled.",
         output_schema = rmcp::handler::server::tool::schema_for_output::<PullRequestToolResult<crate::domain::pull_request::PullRequest>>(),
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
+        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = true, open_world_hint = true)
     )]
     pub(crate) async fn set_pull_request_draft(
         &self,
@@ -1347,7 +1407,7 @@ impl rmcp::ServerHandler for AdoMcpHandler {
             .enable_tools()
             .build();
 
-        rmcp::model::ServerConfig::new(capabilities).with_instructions(format!(
+        rmcp::model::ServerConfig::new(capabilities).with_server_info(rmcp::model::Implementation::new("ado-mcp", env!("CARGO_PKG_VERSION"))).with_instructions(format!(
             "Use get_status to check Azure DevOps connectivity and find the default project. For dashboards, start with list_dashboards and keep the returned scope and ID. Look up widget types with list_dashboard_widget_types before adding widgets. Available tools include {}.",
             Tool::all_names()
         ))

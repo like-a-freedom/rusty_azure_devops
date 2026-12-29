@@ -6,20 +6,10 @@
         "urls"
       ],
       "type": "string"
-    },
-    "WorkItemId": {
-      "anyOf": [
-        {
-          "format": "int64",
-          "type": "integer"
-        },
-        {
-          "type": "string"
-        }
-      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
   "examples": [
     {
       "$expand": "relations",
@@ -51,10 +41,11 @@
     "id": {
       "anyOf": [
         {
-          "$ref": "#/$defs/WorkItemId"
+          "format": "int64",
+          "type": "integer"
         },
         {
-          "type": "null"
+          "type": "string"
         }
       ],
       "description": "Work item ID. Required for the request."
@@ -85,5 +76,8 @@
       "description": "Return related work item IDs (ids, default) or full URLs (urls)."
     }
   },
+  "required": [
+    "id"
+  ],
   "type": "object"
 }
