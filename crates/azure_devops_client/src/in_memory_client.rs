@@ -79,6 +79,16 @@ impl Default for InMemoryAzureClient {
 }
 
 impl InMemoryAzureClient {
+    fn unseeded_item(id: i64) -> WorkItem {
+        WorkItem {
+            id,
+            rev: Some(1),
+            fields: serde_json::json!({"System.Title": "title"}),
+            comments: None,
+            relations: None,
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -193,13 +203,7 @@ impl AzureDevOpsClient for InMemoryAzureClient {
             .unwrap()
             .get(&id)
             .cloned()
-            .unwrap_or(WorkItem {
-                id,
-                rev: Some(1),
-                fields: serde_json::json!({"System.Title": "title"}),
-                comments: None,
-                relations: None,
-            });
+            .unwrap_or_else(|| Self::unseeded_item(id));
         let expand_str = expand.unwrap_or("");
         if (expand_str.eq_ignore_ascii_case("Comments") || expand_str.eq_ignore_ascii_case("All"))
             && result.comments.is_none()
@@ -214,28 +218,20 @@ impl AzureDevOpsClient for InMemoryAzureClient {
         &self,
         id: i64,
         patch: &serde_json::Value,
-        _expected_rev: Option<u64>,
+        expected_rev: Option<u64>,
     ) -> Result<WorkItem, AzureError> {
         if let Some(e) = &self.update_work_item_error {
             return Err(e.clone());
         }
-        let mut wi = self
-            .work_items
-            .lock()
-            .unwrap()
+        let mut work_items = self.work_items.lock().unwrap();
+        let mut wi = work_items
             .get(&id)
             .cloned()
-            .unwrap_or(WorkItem {
-                id,
-                rev: Some(2),
-                fields: serde_json::json!({"System.Title": "updated"}),
-                comments: None,
-                relations: Some(vec![Relation {
-                    rel: Some("System.LinkTypes.Related".to_string()),
-                    url: format!("https://example.com/workItems/{}", id + 1),
-                    attributes: None,
-                }]),
-            });
+            .unwrap_or_else(|| Self::unseeded_item(id));
+
+        if expected_rev.is_some() && expected_rev != wi.rev {
+            return Err(AzureError::Http(crate::HttpError::Conflict));
+        }
 
         let mut fields_map = match wi.fields.as_object().cloned() {
             Some(m) => m,
@@ -246,6 +242,7 @@ impl AzureDevOpsClient for InMemoryAzureClient {
         wi.fields = serde_json::Value::Object(fields_map);
         wi.relations = Some(relations);
         wi.rev = Some(wi.rev.unwrap_or(0) + 1);
+        work_items.insert(id, wi.clone());
         Ok(wi)
     }
 
@@ -359,6 +356,93 @@ mod tests {
             .and_then(|v| v.as_str())
             .unwrap_or_default();
         assert_eq!(tags, "urgent");
+    }
+
+    #[tokio::test]
+    async fn update_work_item_persists_seeded_item() {
+        let client: Arc<dyn AzureDevOpsClient> = InMemoryAzureClient::default().build();
+        let patch = serde_json::json!([
+            {"op":"replace","path":"/fields/System.Title","value":"new title"}
+        ]);
+        let updated = client.update_work_item(123, &patch, Some(1)).await.unwrap();
+        let read = client.get_work_item(123, None, None).await.unwrap();
+        assert_eq!(read.fields["System.Title"], "new title");
+        assert_eq!(read.rev, Some(2));
+        assert_eq!(read.fields, updated.fields);
+        assert_eq!(read.rev, updated.rev);
+    }
+
+    #[tokio::test]
+    async fn unseeded_update_accepts_the_revision_returned_by_get() {
+        let client = InMemoryAzureClient::default();
+        let initial = client.get_work_item(456, None, None).await.unwrap();
+        let patch = serde_json::json!([{"op":"add","path":"/fields/System.Tags","value":"urgent"}]);
+        client
+            .update_work_item(456, &patch, initial.rev)
+            .await
+            .unwrap();
+        let current = client.get_work_item(456, None, None).await.unwrap();
+        assert_eq!(current.rev, Some(2));
+        assert_eq!(
+            current.fields["System.Title"],
+            initial.fields["System.Title"]
+        );
+        assert_eq!(current.fields["System.Tags"], "urgent");
+        assert!(current.relations.unwrap_or_default().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stale_revision_is_rejected_without_mutation() {
+        let client: Arc<dyn AzureDevOpsClient> = InMemoryAzureClient::default().build();
+        let patch = serde_json::json!([
+            {"op":"replace","path":"/fields/System.Title","value":"first"}
+        ]);
+        let updated = client.update_work_item(123, &patch, Some(1)).await.unwrap();
+        let stale_patch = serde_json::json!([
+            {"op":"replace","path":"/fields/System.Title","value":"stale"}
+        ]);
+        let error = client
+            .update_work_item(123, &stale_patch, Some(1))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            AzureError::Http(crate::HttpError::Conflict)
+        ));
+        let read = client.get_work_item(123, None, None).await.unwrap();
+        assert_eq!(read.fields, updated.fields);
+        assert_eq!(read.rev, updated.rev);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_updates_with_same_revision_allow_only_one_success() {
+        let client: Arc<dyn AzureDevOpsClient> = InMemoryAzureClient::default().build();
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for title in ["first", "second"] {
+            let client = Arc::clone(&client);
+            let barrier = Arc::clone(&barrier);
+            handles.push(tokio::spawn(async move {
+                let patch = serde_json::json!([
+                    {"op":"replace","path":"/fields/System.Title","value":title}
+                ]);
+                barrier.wait().await;
+                client.update_work_item(123, &patch, Some(1)).await
+            }));
+        }
+        let first = handles.remove(0).await.unwrap();
+        let second = handles.remove(0).await.unwrap();
+        let (updated, error) = match (first, second) {
+            (Ok(updated), Err(error)) | (Err(error), Ok(updated)) => (updated, error),
+            other => panic!("expected one success and one conflict, got {other:?}"),
+        };
+        assert!(matches!(
+            error,
+            AzureError::Http(crate::HttpError::Conflict)
+        ));
+        let read = client.get_work_item(123, None, None).await.unwrap();
+        assert_eq!(read.fields, updated.fields);
+        assert_eq!(read.rev, Some(2));
     }
 
     #[tokio::test]

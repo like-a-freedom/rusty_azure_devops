@@ -134,7 +134,7 @@ _Avoid_: skill failure, skill error, catalog error
 ## Test doubles
 
 **InMemoryAzureClient**:
-The test adapter for `AzureDevOpsClient`: holds work items, projects, comments, and query results in plain collections. Implements the trait directly without depending on `RetryStrategy` or `OnPremFallback`. Configurable per-method error injection through optional error fields. Sensible defaults via `Default`.
+The test adapter for `AzureDevOpsClient`: holds work items, projects, comments, and query results in plain collections. Implements the trait directly without depending on `RetryStrategy` or `OnPremFallback`. Updates check the expected revision and persist under the same lock. Optional error fields allow per-method error injection. Sensible defaults via `Default`.
 _Avoid_: MockAzureClient, MockBuilder, mock client
 
 ## Operations
